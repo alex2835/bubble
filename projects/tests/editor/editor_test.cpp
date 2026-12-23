@@ -5,6 +5,7 @@
 #include "bubble/editor/editor.hpp"
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/play_session.hpp"
+#include "bubble/world/game.hpp"
 #include "render/gpu_helpers.hpp"
 #include <doctest.h>
 #include <imgui.h>
@@ -109,6 +110,40 @@ TEST_CASE( "Ctrl+P stops the game in the middle of the editor's frame, and the f
     REQUIRE( whole.mProject->Run( "play.stop" ) );
     whole.Frames( 3 );
     CHECK_FALSE( whole.mProject->TryPlaying() );
+}
+
+TEST_CASE(
+    "While the game has the input the editor's UI goes without its keys, and its mouse while it holds the cursor" )
+{
+    Whole whole;
+    whole.Frames( 3 );
+    REQUIRE( whole.mProject->Run( "play.start" ) );
+    whole.Frames( 3 );
+    Editor& editor = *whole.mEditor;
+    // The arrows steer the game, and walk no list of the editor's; the way
+    // out - Ctrl+P, Shift+F1 - is the editor's too.
+    CHECK( editor.Handle( KeyDown{ .mKey = Key::Down, .mRepeat = false } ) );
+    CHECK( editor.Handle( KeyUp{ .mKey = Key::Down } ) );
+    CHECK( editor.Handle( TextInput{ .mText = "w" } ) );
+    CHECK_FALSE( editor.Handle( KeyDown{ .mKey = Key::LeftCtrl, .mRepeat = false } ) );
+    CHECK_FALSE( editor.Handle( KeyDown{ .mKey = Key::P, .mRepeat = false } ) );
+    // A mouse that shows still clicks elsewhere to take the input back; one
+    // the game holds, hidden, touches nothing of the editor.
+    const MouseMove move{ .mPosition = vec2( 100.0f ), .mDelta = vec2( 4.0f, 0.0f ) };
+    CHECK_FALSE( editor.Handle( move ) );
+    whole.mProject->TryPlaying()->GetWorld().Get<Game>().LockCursor( true );
+    CHECK( editor.Handle( move ) );
+    CHECK( editor.Handle( MouseDown{ .mButton = MouseButton::Left, .mPosition = vec2( 100.0f ) } ) );
+
+    // Taken back - Shift+F1 -, every key is the editor's again.
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Shift, true );
+    ImGui::GetIO().AddKeyEvent( ImGuiKey_F1, true );
+    whole.Frame();
+    ImGui::GetIO().AddKeyEvent( ImGuiKey_F1, false );
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Shift, false );
+    whole.Frames( 2 );
+    CHECK_FALSE( editor.Handle( KeyDown{ .mKey = Key::Down, .mRepeat = false } ) );
+    CHECK_FALSE( editor.Handle( move ) );
 }
 
 TEST_CASE( "Closing the project asks first when something is not saved, and says to close when nothing is" )

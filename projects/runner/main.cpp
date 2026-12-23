@@ -274,7 +274,12 @@ int main( int argc, char** argv )
         for ( const InputEvent& event : platform.Poll() )
         {
             audio->Resume();
-            if ( ui.Take( event ) )
+            // The cursor held for a camera, hidden: its pointer presses
+            // nothing of the UI.
+            const bool held = world->Get<Game>().CursorLocked() and
+                              ( holds_alternative<MouseMove>( event ) or holds_alternative<MouseDown>( event ) or
+                                holds_alternative<MouseUp>( event ) );
+            if ( not held and ui.Take( event ) )
                 continue;
             input.Handle( event );
         }

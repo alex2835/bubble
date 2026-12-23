@@ -163,3 +163,19 @@ TEST_CASE( "A snapshot of a vehicle driving plays on as the world did" )
     f.Steps( world, 90 );
     CHECK( positions( world ) == expected );
 }
+
+TEST_CASE( "A vehicle's tyres grip as their grip says on a floor with no rigid_body: it gets going, and up the gears" )
+{
+    PhysicsFixture f;
+    Scene scene;
+    Road( scene );
+    const Entity car = Car( scene, vec3( 0.0f, 1.0f, 150.0f ) );
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 60 );
+    Driver( world, car ).mThrottle = 1.0f;
+    // Six seconds: past 70 km/h, and out of the first gear.
+    f.Steps( world, 360 );
+    const VehicleGauges gauges = *world.Get<PhysicsWorld>().TryVehicle( car );
+    CHECK( gauges.mSpeed > 20.0f );
+    CHECK( gauges.mGear >= 2 );
+}

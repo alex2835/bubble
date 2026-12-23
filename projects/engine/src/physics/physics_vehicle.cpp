@@ -95,6 +95,10 @@ JPH::Ref<JPH::VehicleConstraint> MakeVehicle( const Vehicle& vehicle,
 
     JPH::Ref<JPH::VehicleConstraint> constraint = new JPH::VehicleConstraint( body, settings );
     constraint->SetVehicleCollisionTester( new JPH::VehicleCollisionTesterCastCylinder( layer ) );
+    // A tyre grips as its wheel's grip says, whatever it rolls on: Jolt's
+    // own mean with the ground's friction would halve it on a floor - a
+    // collider with no rigid_body has Jolt's 0.2 - and spin the wheels.
+    constraint->SetCombineFriction( []( JPH::uint, float&, float&, const JPH::Body&, const JPH::SubShapeID& ) {} );
     Steer( vehicle, *constraint );
     return constraint;
 }

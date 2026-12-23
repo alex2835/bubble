@@ -272,11 +272,10 @@ int main( int argc, char** argv )
         for ( const InputEvent& event : platform.Poll() )
         {
             audio->Resume();
-            ui.mInput->Handle( event );
-            // A game playing takes the player's input too, while it has the
-            // viewport.
-            if ( session.Ready() )
-                session.mEditor->Handle( event );
+            // A game playing takes the player's input first, while it has
+            // the viewport; the editor's UI gets what the game leaves it.
+            if ( not( session.Ready() and session.mEditor->Handle( event ) ) )
+                ui.mInput->Handle( event );
         }
         // The window closed: the editor asks about what is not saved first.
         if ( platform.TakeQuitRequest() )

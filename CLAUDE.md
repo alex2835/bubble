@@ -361,7 +361,8 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               window of its own for each material - its preview - and graph - its canvas -, docked
                               beside the viewport the first time; the inspector, undo and save follow the document
                               turned to last; the assets, the log; Play, Pause, Step, Stop on the menu's bar - Ctrl+P
-                              -, the game's input - Handle - and held cursor while it has the viewport, Shift+F1 or a
+                              -, the game's input - Handle, first: the editor's UI going without the game's keys and its
+                              held, hidden mouse - and held cursor while it has the viewport, Shift+F1 or a
                               click elsewhere taking them back; quitting with documents not saved asks - save all,
                               lose them, stay -; operators alone change anything), McpServer (the Model Context
                               Protocol for agents: Streamable HTTP on 127.0.0.1 alone, one JSON reply a request, a

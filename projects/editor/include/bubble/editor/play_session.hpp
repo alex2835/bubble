@@ -48,6 +48,9 @@ public:
     void Release();
 
 private:
+    // Whether `event` is the mouse's while the game holds the cursor: its
+    // UI goes without it.
+    bool PointerHeld( const InputEvent& event );
     // A world of every module over the played document, the project's
     // actions its input.
     void StartWorld( const AssetId& levelId );

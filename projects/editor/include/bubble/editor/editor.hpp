@@ -59,10 +59,13 @@ public:
     // What the window's title says: the project, the document, a * when it
     // is not saved.
     string Title();
-    // The player's input as the platform polled it, beside ImGui's: the
+    // The player's input as the platform polled it, before ImGui's: the
     // game's while it has the viewport; the mouse's moves the viewport's
-    // camera's too.
-    void Handle( const InputEvent& event );
+    // camera's too. True when the editor's own UI is to go without it - the
+    // game's keys, and its mouse while it holds the cursor -, so the arrows
+    // steering a car walk no list of the editor's, and a hidden pointer
+    // clicks nothing of it.
+    bool Handle( const InputEvent& event );
     // Whether the cursor is to be held - a camera turned by the mouse -: the
     // viewport flying or going round, or the game wanting it with the input
     // to hold it with.

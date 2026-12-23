@@ -152,6 +152,29 @@ void Editor::SetUpImGui( const AppearancePreferences& appearance, f32 displaySca
 
 namespace
 {
+// Whether the editor's own UI goes without `event` while the game has the
+// input: keys but those of the way out - Ctrl+P, Ctrl+Shift+P, Shift+F1 -,
+// text, and the mouse while the game holds the cursor, hidden; a mouse that
+// shows still clicks elsewhere to take the input back.
+bool GameAlone( const InputEvent& event, bool cursorHeld )
+{
+    const auto wayOut = []( Key key ) {
+        return key == Key::P or key == Key::F1 or key == Key::LeftCtrl or key == Key::RightCtrl or
+               key == Key::LeftShift or key == Key::RightShift or key == Key::LeftAlt or key == Key::RightAlt;
+    };
+    if ( const auto* down = get_if<KeyDown>( &event ) )
+        return not wayOut( down->mKey );
+    if ( const auto* up = get_if<KeyUp>( &event ) )
+        return not wayOut( up->mKey );
+    if ( holds_alternative<TextInput>( event ) or holds_alternative<GamepadButtonDown>( event ) or
+         holds_alternative<GamepadButtonUp>( event ) or holds_alternative<GamepadAxisMove>( event ) )
+        return true;
+    if ( holds_alternative<MouseMove>( event ) or holds_alternative<MouseDown>( event ) or
+         holds_alternative<MouseUp>( event ) or holds_alternative<MouseWheel>( event ) )
+        return cursorHeld;
+    return false;
+}
+
 string FileNameOf( string_view path )
 {
     return string( path.substr( path.rfind( '/' ) + 1 ) );
@@ -474,17 +497,25 @@ void Editor::GameInput()
     // Turned away, the game lets go of what was held: nothing stays down.
     if ( mGameInput and not gameInput and playMaybe )
         playMaybe->Release();
+    // Turned to, the editor's UI lets go: what it held down - the arrows,
+    // the mouse's buttons - comes up there, its ups going to the game.
+    if ( gameInput and not mGameInput )
+    {
+        ImGui::GetIO().ClearInputKeys();
+        ImGui::GetIO().ClearInputMouse();
+    }
     mGameInput = gameInput;
 }
 
-void Editor::Handle( const InputEvent& event )
+bool Editor::Handle( const InputEvent& event )
 {
     if ( const auto* move = get_if<MouseMove>( &event ) )
         mViewport.MouseMoved( move->mDelta );
-    if ( not mGameInput )
-        return;
-    if ( const auto playMaybe = mProject.TryPlaying() )
-        playMaybe->Handle( event );
+    const auto playMaybe = mProject.TryPlaying();
+    if ( not mGameInput or not playMaybe )
+        return false;
+    playMaybe->Handle( event );
+    return GameAlone( event, playMaybe->GetWorld().Get<Game>().CursorLocked() );
 }
 
 bool Editor::CursorLocked()

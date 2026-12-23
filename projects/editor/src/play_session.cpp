@@ -158,9 +158,18 @@ void PlaySession::Handle( const InputEvent& event )
     else if ( const auto* buttonUp = get_if<MouseUp>( &shown ) )
         erase( mButtonsDown, buttonUp->mButton );
 
-    if ( GetWorld().Get<UiWorld>().Take( shown ) )
+    if ( not( PointerHeld( shown ) ) and GetWorld().Get<UiWorld>().Take( shown ) )
         return;
     mInput.Handle( shown );
+}
+
+bool PlaySession::PointerHeld( const InputEvent& event )
+{
+    // The cursor held for a camera, hidden: its pointer is nowhere, and
+    // presses nothing of the game's UI.
+    return GetWorld().Get<Game>().CursorLocked() and
+           ( holds_alternative<MouseMove>( event ) or holds_alternative<MouseDown>( event ) or
+             holds_alternative<MouseUp>( event ) );
 }
 
 void PlaySession::Release()
