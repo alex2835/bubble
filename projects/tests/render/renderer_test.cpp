@@ -49,6 +49,8 @@ struct Drawing
 
     Drawing()
     {
+        // Flat, to tell what is drawn from what is not wherever the eye looks.
+        mView.SetBackground( Color{ .mR = 0.45f, .mG = 0.6f, .mB = 0.8f, .mA = 1.0f } );
         RegisterModelLoader( mAssets );
         mApp.AddModule( TransformModule() );
         mApp.AddModule( RenderModule( mAssets ) );
@@ -130,7 +132,7 @@ TEST_CASE( "A box under the sun is lit on top and shades the ground beside it" )
     World world( drawing.mApp, drawing.Level() );
     const vector<u8> pixels = drawing.Draw( world );
 
-    // Past the ground's edge: the sky behind it.
+    // Past the ground's edge: what is behind it.
     const vec3 sky = ColorAt( pixels, ivec2( 1, 1 ) );
     CHECK( sky.b > sky.r );
     // The sun shines down and away, to -X and -Z: the box's shadow falls

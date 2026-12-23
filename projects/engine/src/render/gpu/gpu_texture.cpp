@@ -43,11 +43,13 @@ GpuTexture::GpuTexture( const Gpu& gpu, const GpuTextureOptions& options )
     WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
     descriptor.label = ToGpuString( options.mLabel );
     descriptor.usage = options.mUsage;
-    descriptor.size = WGPUExtent3D{ static_cast<u32>( mSize.x ), static_cast<u32>( mSize.y ), 1 };
+    descriptor.size = WGPUExtent3D{ static_cast<u32>( mSize.x ), static_cast<u32>( mSize.y ), options.mCube ? 6u : 1u };
     descriptor.format = mFormat;
     descriptor.mipLevelCount = mMips;
     mTexture = GpuTextureHandle( wgpuDeviceCreateTexture( gpu.Device(), &descriptor ) );
-    mView = GpuTextureViewHandle( wgpuTextureCreateView( mTexture.Get(), nullptr ) );
+    WGPUTextureViewDescriptor view = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    view.dimension = options.mCube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D;
+    mView = GpuTextureViewHandle( wgpuTextureCreateView( mTexture.Get(), &view ) );
 }
 
 GpuTexture::GpuTexture( const Gpu& gpu, const TextureAsset& texture, string_view label )

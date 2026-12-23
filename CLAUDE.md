@@ -141,7 +141,7 @@ projects/engine/include/bubble/
                               one index buffer, LODs as index ranges, a skin's joints and weights in a second vertex
                               buffer, its rest pose's matrices), GpuAssets (the GPU's copies of the
                               registry's models and textures by id, made again after a reload, Collect),
-                              Renderer (one a process; Draw( view, scene, camera, target ): shadow map, opaque then
+                              Renderer (one a process; Draw( view, scene, camera, target ): shadow map, the sky, opaque then
                               transparent surfaces in rgba16float with reversed depth, ACES tonemapping; frustum
                               culling, each mesh's LOD by its error in pixels with hysteresis, meshes alike in one
                               instanced call; skinned meshes through their own pipelines - vs_skinned -, each
@@ -149,11 +149,15 @@ projects/engine/include/bubble/
                               debug drawing's lines; a UiScene's world canvases among the surfaces and its screen
                               canvases over the tonemapped picture, batched by texture; materials
                               built from their bases, shader and textures in src/render/gpu/gpu_materials - the
-                              standard one while they load, a magenta placeholder when they fail), RenderView (one
+                              standard one while they load, a magenta placeholder when they fail; the sky in
+                              src/render/gpu/gpu_sky: a view's two cube maps of it - reflections by roughness, diffuse
+                              light - drawn again when its colors change, lit.wgsl's group 3), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, Stats), EngineShader (the WGSL of
                               projects/engine/shaders, built in by cmake/embed_shaders.cmake); WGPU types stop here
-    render/                   render_scene: camera, directional_light, point_light, spot_light, model (asset,
+    render/                   render_scene: camera, directional_light, point_light, spot_light, sky (colors overhead, at the
+                              horizon and below, the first directional light its sun; a world's first, the renderer's
+                              own with none; light: how much of it reaches surfaces), model (asset,
                               materials by mesh, tint); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); material_layout: TryReflectMaterial - what a
@@ -222,8 +226,8 @@ projects/engine/include/bubble/
 projects/engine/src/...       same tree; ScriptRuntime's .cpp is spread over src/scripts/runtime/
 projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gives, the vertex stage - vs_skinned for
                               a skin -, PBR lighting, the shadow; built after a material's own), standard_material,
-                              shadow, pick (each with a skinned vertex stage too), tonemap, ui (images and MSDF
-                              glyphs)
+                              sky (behind everything, and the cube maps it lights with), shadow, pick (each with a
+                              skinned vertex stage too), tonemap, ui (images and MSDF glyphs)
 projects/import/include/bubble/import/
                               bubble_import, on the engine and never included by it: ProjectFiles (the project's
                               files: read, list with stamps, a save replaces the file whole, remove, move), ImportFile

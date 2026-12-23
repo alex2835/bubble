@@ -17,6 +17,8 @@ string_view IconOf( const Scene& scene, Entity entity )
         return Icon::cPrefab;
     if ( const auto markerMaybe = TryMarkerOf( scene, entity ) )
         return *markerMaybe;
+    if ( scene.Has<Sky>( entity ) )
+        return Icon::cCloudSun;
     if ( scene.Has<Camera>( entity ) )
         return Icon::cVideo;
     if ( scene.Has<CharacterController>( entity ) )

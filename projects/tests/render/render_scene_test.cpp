@@ -104,6 +104,26 @@ const RenderLight& LightOf( const RenderScene& scene, RenderLightKind kind )
 }
 }
 
+TEST_CASE( "A world's first sky is gathered in linear light, and none when it has none" )
+{
+    Fixture f;
+    World world( f.mApp, f.Level() );
+    world.Frame( 1.0 / 60.0 );
+    CHECK_FALSE( world.Get<RenderScene>().mSkyMaybe );
+
+    Scene& data = world.GetScene();
+    const Entity sky = CreateChild( data, data.Root(), Make( "sky" ) );
+    data.Add<Sky>( sky, Sky{ .mZenith = { .mR = 1.0f, .mG = 0.5f, .mB = 0.0f, .mA = 1.0f }, .mIntensity = 2.0f } );
+    world.Frame( 1.0 / 60.0 );
+    const auto& skyMaybe = world.Get<RenderScene>().mSkyMaybe;
+    REQUIRE( skyMaybe );
+    CHECK( Near( skyMaybe->mZenith, vec3( 2.0f, SrgbToLinear( 0.5f ) * 2.0f, 0.0f ) ) );
+
+    data.Remove<Sky>( sky );
+    world.Frame( 1.0 / 60.0 );
+    CHECK_FALSE( world.Get<RenderScene>().mSkyMaybe );
+}
+
 TEST_CASE( "A world's cameras, lights and models are gathered once a frame" )
 {
     Fixture f;

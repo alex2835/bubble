@@ -34,7 +34,8 @@ public:
                     string_view label,
                     bool trusted,
                     WGPUBindGroupLayout frame,
-                    WGPUBindGroupLayout objects );
+                    WGPUBindGroupLayout objects,
+                    WGPUBindGroupLayout skyLight );
 
     // Takes the check's answer when it has come.
     State Poll();
@@ -80,7 +81,8 @@ public:
                   AssetRegistry& assets,
                   GpuAssets& gpuAssets,
                   WGPUBindGroupLayout frame,
-                  WGPUBindGroupLayout objects );
+                  WGPUBindGroupLayout objects,
+                  WGPUBindGroupLayout skyLight );
     ~GpuMaterials();
     GpuMaterials( const GpuMaterials& ) = delete;
     GpuMaterials& operator=( const GpuMaterials& ) = delete;
@@ -147,6 +149,7 @@ private:
     GpuAssets& mGpuAssets;
     WGPUBindGroupLayout mFrameLayout;
     WGPUBindGroupLayout mObjectsLayout;
+    WGPUBindGroupLayout mSkyLightLayout;
     u64 mFrame = 0;
     u32 mGenerations = 0;
 

@@ -46,6 +46,24 @@ struct SpotLight
     f32 mOuterAngle = 0.6981317f; // 40°
 };
 
+// What is behind everything and lights it from all around: a color overhead,
+// one at the horizon, one below it, and the first directional light as the
+// sun. Metals reflect it. A world's first is its sky; one with none has the
+// renderer's own.
+struct Sky
+{
+    Color mZenith{ .mR = 0.16f, .mG = 0.38f, .mB = 0.76f, .mA = 1.0f };
+    Color mHorizon{ .mR = 0.68f, .mG = 0.8f, .mB = 0.92f, .mA = 1.0f };
+    Color mGround{ .mR = 0.34f, .mG = 0.33f, .mB = 0.32f, .mA = 1.0f };
+    // How bright it is, what it lights with it.
+    f32 mIntensity = 1.0f;
+    // How much of it lights surfaces and shows in them: less in a level
+    // indoors, whose walls do not keep it out.
+    f32 mLight = 1.0f;
+    // The sun's radius, in radians, edited as degrees; 0 shows none.
+    f32 mSunSize = 0.02f;
+};
+
 // A model drawn where its entity is: each of its meshes with the material
 // in its slot - a mesh past the list, or with none, in the standard one -
 // its color times `tint`, which changes this one alone and keeps it drawn
@@ -90,6 +108,17 @@ struct RenderCamera
     f32 mFar = 1000.0f;
 };
 
+// The sky as the renderer takes it: in linear light, times its intensity.
+struct RenderSky
+{
+    vec3 mZenith{ 0.0f };
+    vec3 mHorizon{ 0.0f };
+    vec3 mGround{ 0.0f };
+    f32 mLight = 1.0f;
+    f32 mSunSize = 0;
+};
+RenderSky ToRenderSky( const Sky& sky );
+
 // One model to draw. It may be loading still: the renderer draws what has
 // come.
 struct RenderItem
@@ -117,6 +146,7 @@ struct RenderScene
     // The items' skin poses, one after another (SkinPose).
     vector<mat4> mSkins;
     vector<RenderLight> mLights;
+    opt<RenderSky> mSkyMaybe;
     // In the order their components lie; the game looks through the first.
     vector<RenderCamera> mCameras;
     // The world's time in seconds, its fixed steps' and the part of the
@@ -126,7 +156,7 @@ struct RenderScene
     vector<DebugLine> mLines;
 };
 
-// The camera, light and model components, and the RenderScene gathered
+// The camera, light, sky and model components, and the RenderScene gathered
 // from them, the DebugDraw's lines with them - both the world's services;
 // models come from `assets`, which outlives every world.
 ModuleType RenderModule( AssetRegistry& assets );

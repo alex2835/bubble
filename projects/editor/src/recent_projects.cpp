@@ -138,7 +138,7 @@ expected<OsPath, string> TryCreateProject( const OsPath& parent, string_view nam
                                                     .mValue = Json( Json::Object{ Json::Member{
                                                         .mKey = "path", .mValue = Json( "levels/main.scene"s ) } } ) },
                                       Json::Member{ .mKey = "actions", .mValue = Json( Json::Object{} ) } } );
-    // A sun from above and to the side, and a camera looking down at the
+    // A sun from above and to the side, a sky, and a camera looking down at the
     // origin from behind it.
     const string level = format( R"({{
   "version": 1,
@@ -150,6 +150,12 @@ expected<OsPath, string> TryCreateProject( const OsPath& parent, string_view nam
         "components": {{
           "transform": {{ "rotation": [-0.9, 0.6, 0] }},
           "directional_light": {{ "color": [1, 0.97, 0.92, 1], "intensity": 2.4, "shadows": true }}
+        }}
+      }},
+      {{
+        "name": "sky",
+        "components": {{
+          "sky": {{}}
         }}
       }},
       {{

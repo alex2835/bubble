@@ -16,10 +16,12 @@ struct GpuTextureOptions
     WGPUTextureFormat mFormat = WGPUTextureFormat_RGBA8UnormSrgb;
     // What it is for: sampled, drawn into, copied from or to.
     WGPUTextureUsage mUsage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    // Six square faces, seen as a cube map: +X, -X, +Y, -Y, +Z, -Z.
+    bool mCube = false;
     string_view mLabel;
 };
 
-// A 2D texture on the GPU and the view of all its levels, which is what
+// A 2D texture on the GPU, or a cube map, and the view of all its levels, which is what
 // shaders sample and passes draw into.
 class GpuTexture
 {

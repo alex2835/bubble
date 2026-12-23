@@ -73,7 +73,8 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                 string_view label,
                                 bool trusted,
                                 WGPUBindGroupLayout frame,
-                                WGPUBindGroupLayout objects )
+                                WGPUBindGroupLayout objects,
+                                WGPUBindGroupLayout skyLight )
 {
     auto layoutMaybe = TryReflectMaterial( source, label );
     if ( not layoutMaybe )
@@ -108,7 +109,7 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                  .mShader = mModule.Get(),
                                  .mVertexEntry = skinned ? "vs_skinned" : "vs_main",
                                  .mFragmentEntry = "fs_main",
-                                 .mBindGroupLayouts = { frame, objects, mGroupLayout.Get() },
+                                 .mBindGroupLayouts = { frame, objects, mGroupLayout.Get(), skyLight },
                                  .mVertexBuffers =
                                      skinned ? vector<GpuVertexBufferLayout>{ ModelVertexLayout(), ModelSkinLayout() }
                                              : vector<GpuVertexBufferLayout>{ ModelVertexLayout() },
@@ -155,12 +156,14 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
                             AssetRegistry& assets,
                             GpuAssets& gpuAssets,
                             WGPUBindGroupLayout frame,
-                            WGPUBindGroupLayout objects )
+                            WGPUBindGroupLayout objects,
+                            WGPUBindGroupLayout skyLight )
     : mGpu( gpu ),
       mAssets( assets ),
       mGpuAssets( gpuAssets ),
       mFrameLayout( frame ),
-      mObjectsLayout( objects )
+      mObjectsLayout( objects ),
+      mSkyLightLayout( skyLight )
 {
     WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
     sampler.label = ToGpuString( "material" );
@@ -175,8 +178,8 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
     mBlack = OneTexel( gpu, { 0, 0, 0, 255 }, "black" );
     mFlatNormal = OneTexel( gpu, { 128, 128, 255, 255 }, "flat normal" );
 
-    mStandardShader =
-        CreateScope<MaterialShader>( gpu, EngineShader( cStandardLabel ), cStandardLabel, true, frame, objects );
+    mStandardShader = CreateScope<MaterialShader>( gpu, EngineShader( cStandardLabel ), cStandardLabel, true, frame,
+                                                   objects, skyLight );
     if ( mStandardShader->Poll() == MaterialShader::State::Failed )
         throw logic_error( format( "the standard material does not keep the contract: {}", mStandardShader->Error() ) );
     const MaterialAsset none;
@@ -251,7 +254,7 @@ GpuMaterials::ShaderCopy& GpuMaterials::ShaderFor( const AssetRef<ShaderAsset>& 
     if ( not copy.mShader or copy.mVersion != shaderEntry.Version() )
     {
         copy.mShader = CreateScope<MaterialShader>( mGpu, shaderRef.TryGet()->mSource, shaderEntry.Path().View(), false,
-                                                    mFrameLayout, mObjectsLayout );
+                                                    mFrameLayout, mObjectsLayout, mSkyLightLayout );
         copy.mVersion = shaderEntry.Version();
         copy.mGeneration = ++mGenerations;
     }

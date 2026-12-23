@@ -128,6 +128,7 @@ Scene Level( RenderFixture& f )
 TEST_CASE( "The renderer draws its scene as the reference picture has it" )
 {
     RenderFixture f( cSize );
+    f.mView.SetBackground( nullopt );
     World world( f.mApp, Level( f ) );
     world.AddStep( Phase::Update, [&]( f32 ) { world.Get<DebugDraw>().Axes( mat4( 1.0f ), 1.5f ); } );
     const vector<u8> pixels = f.Draw( world );

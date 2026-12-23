@@ -66,6 +66,7 @@ private:
         mScene.mSkins.clear();
         mScene.mLights.clear();
         mScene.mCameras.clear();
+        mScene.mSkyMaybe.reset();
         mScene.mLines = mDebug.Take();
         mScene.mTime = static_cast<f32>( static_cast<f64>( mWorld.Steps() ) + mWorld.Alpha() ) * mWorld.FixedDt();
         scene.ForEach<ModelRuntime, Model>( [&]( Entity entity, const ModelRuntime& runtime, const Model& model ) {
@@ -114,6 +115,10 @@ private:
                                                    .mOuterCos = cos( light.mOuterAngle ),
                                                    .mShadows = false } );
         } );
+        scene.ForEach<Sky>( [&]( Entity, const Sky& sky ) {
+            if ( not mScene.mSkyMaybe )
+                mScene.mSkyMaybe = ToRenderSky( sky );
+        } );
         scene.ForEach<Camera>( [&]( Entity entity, const Camera& camera ) {
             mScene.mCameras.push_back( RenderCamera{
                 .mWorld = WorldOf( entity ), .mFov = camera.mFov, .mNear = camera.mNear, .mFar = camera.mFar } );
@@ -125,6 +130,15 @@ private:
     RenderScene mScene;
     DebugDraw mDebug;
 };
+}
+
+RenderSky ToRenderSky( const Sky& sky )
+{
+    return RenderSky{ .mZenith = vec3( ToLinear( sky.mZenith ) ) * sky.mIntensity,
+                      .mHorizon = vec3( ToLinear( sky.mHorizon ) ) * sky.mIntensity,
+                      .mGround = vec3( ToLinear( sky.mGround ) ) * sky.mIntensity,
+                      .mLight = sky.mLight,
+                      .mSunSize = sky.mSunSize };
 }
 
 ModuleType RenderModule( AssetRegistry& assets )
@@ -153,6 +167,19 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&SpotLight::mRange>( "range" )
                     .Field<&SpotLight::mInnerAngle>( "inner_angle", angle )
                     .Field<&SpotLight::mOuterAngle>( "outer_angle", angle );
+                reflection.Type<Sky>( "sky" )
+                    .Field<&Sky::mZenith>( "zenith", color )
+                    .Field<&Sky::mHorizon>( "horizon", color )
+                    .Field<&Sky::mGround>( "ground", color )
+                    .Field<&Sky::mIntensity>( "intensity", { .mMin = 0, .mMax = 10, .mTooltip = "How bright it is." } )
+                    .Field<&Sky::mLight>( "light", { .mMin = 0,
+                                                     .mMax = 4,
+                                                     .mTooltip = "How much of it lights surfaces and shows in them: "
+                                                                 "less for a level indoors." } )
+                    .Field<&Sky::mSunSize>( "sun_size", { .mMin = 0,
+                                                          .mMax = 45,
+                                                          .mFlags = FieldInfo::Angle,
+                                                          .mTooltip = "The sun's radius; 0 shows none." } );
                 reflection.Type<Model>( "model" )
                     .Field<&Model::mAsset>( "asset", { .mAssetKind = cModelKind.data() } )
                     .Field<&Model::mMaterials>( "materials", { .mAssetKind = cMaterialKind.data() } )
@@ -169,6 +196,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                 componentTypes.Add<DirectionalLight>( "lighting" );
                 componentTypes.Add<PointLight>( "lighting" );
                 componentTypes.Add<SpotLight>( "lighting" );
+                componentTypes.Add<Sky>( "lighting" );
                 componentTypes.Add<Model>( "rendering" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Render>( world, assets ); },

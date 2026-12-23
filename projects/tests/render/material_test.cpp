@@ -36,6 +36,8 @@ struct Drawing : RenderFixture
         const Entity sun = CreateChild( scene, scene.Root(), Make( "sun" ) );
         scene.Add<Transform>( sun, Transform{ .mRotation = { glm::radians( -50.0f ), glm::radians( 30.0f ), 0.0f } } );
         scene.Add<DirectionalLight>( sun );
+        // Dim: the colors here are the materials' own, not the sky's in them.
+        scene.Add<Sky>( CreateChild( scene, scene.Root(), Make( "sky" ) ), Sky{ .mLight = 0.2f } );
         const Entity eye = CreateChild( scene, scene.Root(), Make( "eye" ) );
         scene.Add<Transform>(
             eye, Transform{ .mPosition = { 0.0f, 12.0f, 0.0f }, .mRotation = { glm::radians( -90.0f ), 0.0f, 0.0f } } );

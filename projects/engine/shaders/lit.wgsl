@@ -11,7 +11,6 @@ struct Frame
     shadow_view_projection: mat4x4f,
     camera_position: vec3f,
     light_count: u32,
-    ambient: vec3f,
     // The light the shadow map is of; light_count or past it when none is.
     shadow_light: u32,
     // How far along its normal a surface is looked up in the shadow map, in
@@ -19,6 +18,8 @@ struct Frame
     shadow_normal_offset: f32,
     // The world's time in seconds.
     time: f32,
+    // How much of the sky lights surfaces.
+    sky_light: f32,
 }
 
 struct Light
@@ -56,6 +57,11 @@ struct Object
 // Each skinned object's joints, a matrix each: the joint's pose times its
 // inverse bind, in the model's space.
 @group( 1 ) @binding( 1 ) var<storage, read> skins: array<mat4x4f>;
+// The sky's light (sky.wgsl): what is reflected, blurrier by level with
+// roughness, and what reaches a rough surface. Group 2 is the material's.
+@group( 3 ) @binding( 0 ) var sky_specular: texture_cube<f32>;
+@group( 3 ) @binding( 1 ) var sky_diffuse: texture_cube<f32>;
+@group( 3 ) @binding( 2 ) var sky_sampler: sampler;
 
 // What a material's surface() is told of the point it shades.
 struct SurfaceInput
@@ -217,10 +223,9 @@ fn fresnel_schlick( v_dot_h: f32, f0: vec3f ) -> vec3f
     return f0 + ( 1.0 - f0 ) * pow( 1.0 - v_dot_h, 5.0 );
 }
 
-// The sheen the light from all around gives a surface, with no picture of
-// the sky to reflect: Karis's fit of the split sum's second term. Without
-// it a metal would be black wherever the sun does not glint on it.
-fn ambient_specular( f0: vec3f, roughness: f32, n_dot_v: f32 ) -> vec3f
+// How much of what a surface reflects of the sky reaches the eye: Karis's
+// fit of the split sum's second term.
+fn reflected_share( f0: vec3f, roughness: f32, n_dot_v: f32 ) -> vec3f
 {
     let r = roughness * vec4f( -1.0, -0.0275, -0.572, 0.022 ) + vec4f( 1.0, 0.0425, 1.04, -0.04 );
     let a004 = min( r.x * r.x, exp2( -9.28 * n_dot_v ) ) * r.x + r.y;
@@ -274,7 +279,12 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     let f0 = mix( vec3f( 0.04 ), shaded.albedo, shaded.metallic );
     let diffuse_color = shaded.albedo * ( 1.0 - shaded.metallic );
 
-    var color = frame.ambient * ( diffuse_color + ambient_specular( f0, roughness, n_dot_v ) ) * shaded.occlusion +
+    let last_level = f32( textureNumLevels( sky_specular ) - 1u );
+    let reflected =
+        textureSampleLevel( sky_specular, sky_sampler, reflect( -v, n ), roughness * last_level ).rgb;
+    let around = textureSampleLevel( sky_diffuse, sky_sampler, n, 0.0 ).rgb;
+    var color = ( around * diffuse_color + reflected * reflected_share( f0, roughness, n_dot_v ) ) *
+                    frame.sky_light * shaded.occlusion +
                 shaded.emissive;
     for ( var i = 0u; i < frame.light_count; i++ )
     {

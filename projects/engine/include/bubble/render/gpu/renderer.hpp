@@ -20,12 +20,8 @@ struct RenderTarget
 
 struct RendererOptions
 {
-    // Behind everything, as picked.
-    Color mBackground{ .mR = 0.45f, .mG = 0.6f, .mB = 0.8f, .mA = 1.0f };
-    // What lights every surface from all around, as picked, times its
-    // intensity: the sky, until there is one.
-    Color mAmbient{ .mR = 0.6f, .mG = 0.7f, .mB = 0.9f, .mA = 1.0f };
-    f32 mAmbientIntensity = 0.25f;
+    // For a scene with none of its own.
+    Sky mSky;
     u32 mShadowMapSize = 2048;
     // How far, in pixels, a level of detail may stray from the full mesh
     // on screen: the coarsest that keeps within it is drawn.
@@ -48,6 +44,7 @@ struct RenderStats
 };
 
 class GpuMaterials;
+class GpuSky;
 struct GpuMaterial;
 
 // One place a world is seen from, drawn each frame: the game's window, the
@@ -76,9 +73,19 @@ public:
 
     const RenderStats& Stats() const { return mStats; }
 
-    // Behind everything in this view instead of the renderer's background -
-    // an editor's thumbnails on a neutral grey -; none, the renderer's.
+    // Behind everything in this view instead of the sky, which lights it all
+    // the same - an editor's thumbnails on a neutral grey -; none, the sky.
     void SetBackground( opt<Color> backgroundMaybe ) { mBackgroundMaybe = backgroundMaybe; }
+
+    // What the view's surfaces are lit with from its sky: gpu_sky's.
+    struct SkyLight
+    {
+        GpuTexture mSpecular;
+        GpuTexture mDiffuse;
+        GpuBindGroupHandle mGroup;
+        // The colors they were drawn of.
+        opt<array<vec3, 3>> mDrawnOf;
+    };
 
     // A pick on its way back from the GPU: shared with the map's callback.
     struct PickState;
@@ -99,6 +106,7 @@ private:
     GpuTexture mHdr;
     GpuTexture mDepth;
     GpuBindGroupHandle mTonemapGroup;
+    SkyLight mSkyLight;
     // Made at the first pick.
     GpuTexture mPickIds;
     opt<ivec2> mPickWanted;
@@ -110,7 +118,7 @@ private:
 };
 
 // Draws what a world gathered - its RenderScene - as one camera sees it,
-// into a view's target: the shadowed directional light's shadow map, the
+// into a view's target: the shadowed directional light's shadow map, the sky, the
 // opaque surfaces in linear light (rgba16float, depth reversed), the
 // transparent ones over them from the farthest, the debug drawing's lines,
 // then tonemapping into the target. Models come as GpuAssets has them - one
@@ -248,6 +256,7 @@ private:
 
     GpuBuffer mLineVertices;
 
+    Scope<GpuSky> mSky;
     // After the layouts it builds its pipelines with.
     Scope<GpuMaterials> mMaterials;
 

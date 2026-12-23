@@ -20,7 +20,7 @@ namespace
 // A cached picture's file: "BTHM", its version, the key it was drawn for,
 // its size, its RGBA8 pixels.
 constexpr u32 cMagic = 0x4D485442;
-constexpr u32 cVersion = 1;
+constexpr u32 cVersion = 2;
 // Jobs loading at once.
 constexpr size_t cJobs = 4;
 // A material's bases followed at most this far: past it they go round.

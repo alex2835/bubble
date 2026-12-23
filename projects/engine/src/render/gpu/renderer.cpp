@@ -7,6 +7,7 @@
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 #include "gpu_materials.hpp"
+#include "gpu_sky.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 
 namespace bubble
@@ -17,17 +18,15 @@ struct Renderer::FrameUniforms
     mat4 mShadowViewProjection{ 1.0f };
     vec3 mCameraPosition{ 0.0f };
     u32 mLightCount = 0;
-    vec3 mAmbient{ 0.0f };
     u32 mShadowLight = 0;
     f32 mShadowNormalOffset = 0;
     f32 mTime = 0;
-    array<f32, 2> mPadding{};
+    f32 mSkyLight = 1;
 };
-static_assert( sizeof( Renderer::FrameUniforms ) == 176 );
+static_assert( sizeof( Renderer::FrameUniforms ) == 160 );
 static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 128 );
-static_assert( offsetof( Renderer::FrameUniforms, mAmbient ) == 144 );
-static_assert( offsetof( Renderer::FrameUniforms, mShadowNormalOffset ) == 160 );
-static_assert( offsetof( Renderer::FrameUniforms, mTime ) == 164 );
+static_assert( offsetof( Renderer::FrameUniforms, mShadowLight ) == 144 );
+static_assert( offsetof( Renderer::FrameUniforms, mSkyLight ) == 156 );
 
 struct Renderer::LightData
 {
@@ -358,7 +357,9 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     Fit( mObjects, sizeof( ObjectData ), "objects" );
     Fit( mSkins, sizeof( mat4 ), "skins" );
     MakeBindGroups();
-    mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get() );
+    mSky = CreateScope<GpuSky>( gpu );
+    mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
+                                            mSky->LightLayout() );
 }
 
 Renderer::~Renderer() = default;
@@ -745,15 +746,15 @@ void Renderer::Draw( RenderView& view,
     Collect( scene );
 
     const vec3 eye( camera.mWorld[3] );
+    const RenderSky sky = scene.mSkyMaybe.value_or( ToRenderSky( mOptions.mSky ) );
     FrameUniforms frame{ .mViewProjection = ViewProjection( camera, target.mSize ),
                          .mShadowViewProjection = mat4( 1.0f ),
                          .mCameraPosition = eye,
                          .mLightCount = static_cast<u32>( scene.mLights.size() ),
-                         .mAmbient = vec3( ToLinear( mOptions.mAmbient ) ) * mOptions.mAmbientIntensity,
                          .mShadowLight = cNoShadow,
                          .mShadowNormalOffset = 0,
                          .mTime = scene.mTime,
-                         .mPadding = {} };
+                         .mSkyLight = sky.mLight };
     // The first directional light that casts shadows, when there is
     // anything to cast them.
     if ( not mItems.empty() )
@@ -877,6 +878,14 @@ void Renderer::Draw( RenderView& view,
         mUiVertices.Write( mGpu, 0, AsBytes( mUiVertexData ) );
 
     const GpuCommandEncoderHandle encoder( wgpuDeviceCreateCommandEncoder( mGpu.Device(), nullptr ) );
+    {
+        // The way each point of the screen looks: the camera's turn alone.
+        RenderCamera turned = camera;
+        turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
+        const auto sun = ranges::find( scene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
+        mSky->Prepare( encoder.Get(), view.mSkyLight, sky, glm::inverse( ViewProjection( turned, target.mSize ) ),
+                       sun == scene.mLights.end() ? OptRef<const RenderLight>() : OptRef<const RenderLight>( *sun ) );
+    }
     // The calls; with their materials, or - the shadow's - with the
     // pipeline already set.
     const auto drawBatches = [&]( WGPURenderPassEncoder pass, const vector<DrawCall>& draws, const vector<u32>& order,
@@ -926,7 +935,7 @@ void Renderer::Draw( RenderView& view,
     }
 
     {
-        const vec4 background = ToLinear( view.mBackgroundMaybe.value_or( mOptions.mBackground ) );
+        const vec4 background = ToLinear( view.mBackgroundMaybe.value_or( Color() ) );
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         color.view = view.mHdr.View();
         color.loadOp = WGPULoadOp_Clear;
@@ -943,8 +952,11 @@ void Renderer::Draw( RenderView& view,
         descriptor.colorAttachments = &color;
         descriptor.depthStencilAttachment = &depth;
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
+        if ( not view.mBackgroundMaybe )
+            mSky->Draw( pass.Get() );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
+        wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );
         drawBatches( pass.Get(), mDraws, mOrder, mBatches, true );
         if ( not mLineData.empty() )
         {

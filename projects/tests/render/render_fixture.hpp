@@ -49,6 +49,8 @@ struct RenderFixture
                                       .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc,
                                       .mLabel = "target" } )
     {
+        // Flat, to tell what is drawn from what is not wherever the eye looks.
+        mView.SetBackground( Color{ .mR = 0.45f, .mG = 0.6f, .mB = 0.8f, .mA = 1.0f } );
         RegisterModelLoader( mAssets );
         RegisterMaterialLoader( mAssets );
         RegisterShaderLoader( mAssets );
