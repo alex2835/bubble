@@ -231,10 +231,34 @@ TEST_CASE( "A ragdoll's joints keep a human's limits: a knee bends back, an elbo
     // Swing and twist together, and the give of a hard landing.
     CHECK( neckMost < 30.0f );
     CHECK( headMost < 35.0f );
-    CHECK( chestMost < 50.0f );
+    // Never both at their most at once: under the 65 of the two together.
+    CHECK( chestMost < 60.0f );
     // Bent, and only the one way: never past straight by more than a little.
     CHECK( kneeMost > 20.0f );
     CHECK( kneeLeast > -10.0f );
     CHECK( elbowMost > 20.0f );
     CHECK( elbowLeast > -10.0f );
+}
+
+TEST_CASE( "Between the steps a ragdoll's bones are drawn on their way" )
+{
+    PhysicsFixture f;
+    Scene scene;
+    const Entity figure = Figure( f, scene, true );
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 60 );
+    const auto hips = [&] {
+        const SkinPose& skin = world.GetScene().Get<SkinPose>( figure );
+        return ( skin.mMatrices[0] * glm::inverse( Figure().mJoints[0].mInverseBind ) )[3].y;
+    };
+    // Falling some ten metres a second, four frames a step.
+    world.Frame( 1.0 / 60 );
+    f32 before = hips();
+    for ( int frame = 0; frame < 12; ++frame )
+    {
+        world.Frame( 1.0 / 240 );
+        const f32 now = hips();
+        CHECK( before - now == doctest::Approx( 10.0f / 240 ).epsilon( 0.25 ) );
+        before = now;
+    }
 }

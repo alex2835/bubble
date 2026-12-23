@@ -13,7 +13,7 @@ class GraphView;
 string FieldLabel( string_view name );
 
 // What a value of `type` starts as when a list grows by one: false, 0, an
-// empty text, no asset; a record with each field so.
+// empty text, the name "new", no asset; a record with each field so.
 Value DefaultOf( const ValueType& type );
 
 // The component types of one category the entity has none of yet, for the

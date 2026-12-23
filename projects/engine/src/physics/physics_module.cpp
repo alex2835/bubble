@@ -23,6 +23,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -107,12 +108,56 @@ struct JoltStarted
 
 // ---- layers: what meets what ------------------------------------------------
 
-namespace Layers
+// Jolt's layer of a body says what kind it is, in its low bits, and who it
+// meets: which of CollisionGroups it is of, in the rest.
+enum class LayerKind : u8
 {
-// What stands still meets only what moves.
-constexpr JPH::ObjectLayer cStatic = 0;
-constexpr JPH::ObjectLayer cMoving = 1;
+    // What stands still meets only what moves.
+    Static = 0,
+    Moving = 1,
+    // Meets nothing: who is in it is asked each step.
+    Trigger = 2,
+};
+
+LayerKind KindOf( JPH::ObjectLayer layer )
+{
+    return static_cast<LayerKind>( layer & 3 );
 }
+
+// The layers and what they ignore, as the world's collision components have
+// put them together so far: few, found again by their number.
+class CollisionGroups
+{
+public:
+    JPH::ObjectLayer LayerOf( const Collision& collision, LayerKind kind )
+    {
+        size_t at = 0;
+        while ( at < mGroups.size() and
+                ( mGroups[at].mLayer != collision.mLayer or mGroups[at].mIgnores != collision.mIgnores ) )
+            ++at;
+        if ( at == mGroups.size() )
+            mGroups.push_back( Group{ collision.mLayer, collision.mIgnores } );
+        return static_cast<JPH::ObjectLayer>( ( at << 2 ) | static_cast<size_t>( kind ) );
+    }
+
+    bool Meet( JPH::ObjectLayer a, JPH::ObjectLayer b ) const
+    {
+        const Group& first = mGroups[a >> 2];
+        const Group& second = mGroups[b >> 2];
+        return not ranges::contains( first.mIgnores, second.mLayer ) and
+               not ranges::contains( second.mIgnores, first.mLayer );
+    }
+
+    Name NameOf( JPH::ObjectLayer layer ) const { return mGroups[layer >> 2].mLayer; }
+
+private:
+    struct Group
+    {
+        Name mLayer;
+        vector<Name> mIgnores;
+    };
+    vector<Group> mGroups;
+};
 
 const JPH::BroadPhaseLayer cStaticBroad( 0 );
 const JPH::BroadPhaseLayer cMovingBroad( 1 );
@@ -123,7 +168,7 @@ public:
     JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer( JPH::ObjectLayer layer ) const override
     {
-        return layer == Layers::cStatic ? cStaticBroad : cMovingBroad;
+        return KindOf( layer ) == LayerKind::Static ? cStaticBroad : cMovingBroad;
     }
 #if defined( JPH_EXTERNAL_PROFILE ) || defined( JPH_PROFILE_ENABLED )
     const char* GetBroadPhaseLayerName( JPH::BroadPhaseLayer layer ) const override
@@ -138,17 +183,59 @@ class LayerVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter
 public:
     bool ShouldCollide( JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad ) const override
     {
-        return layer != Layers::cStatic or broad == cMovingBroad;
+        return KindOf( layer ) == LayerKind::Moving or
+               ( KindOf( layer ) == LayerKind::Static and broad == cMovingBroad );
     }
 };
 
 class LayerPairs final : public JPH::ObjectLayerPairFilter
 {
 public:
+    explicit LayerPairs( const CollisionGroups& groups ) : mGroups( groups ) {}
+
     bool ShouldCollide( JPH::ObjectLayer a, JPH::ObjectLayer b ) const override
     {
-        return a != Layers::cStatic or b != Layers::cStatic;
+        if ( KindOf( a ) == LayerKind::Trigger or KindOf( b ) == LayerKind::Trigger )
+            return false;
+        return ( KindOf( a ) == LayerKind::Moving or KindOf( b ) == LayerKind::Moving ) and mGroups.Meet( a, b );
     }
+
+private:
+    const CollisionGroups& mGroups;
+};
+
+// What a query of the world finds: bodies that are no triggers, but for
+// those on the layers it is told to miss.
+class QueryLayers final : public JPH::ObjectLayerFilter
+{
+public:
+    QueryLayers( const CollisionGroups& groups, span<const Name> ignores ) : mGroups( groups ), mIgnores( ignores ) {}
+
+    bool ShouldCollide( JPH::ObjectLayer layer ) const override
+    {
+        return KindOf( layer ) != LayerKind::Trigger and
+               ( mIgnores.empty() or not ranges::contains( mIgnores, mGroups.NameOf( layer ) ) );
+    }
+
+private:
+    const CollisionGroups& mGroups;
+    span<const Name> mIgnores;
+};
+
+// What a trigger finds: what moves and does not pass it by.
+class TriggerLayers final : public JPH::ObjectLayerFilter
+{
+public:
+    TriggerLayers( const CollisionGroups& groups, JPH::ObjectLayer trigger ) : mGroups( groups ), mTrigger( trigger ) {}
+
+    bool ShouldCollide( JPH::ObjectLayer layer ) const override
+    {
+        return KindOf( layer ) == LayerKind::Moving and mGroups.Meet( layer, mTrigger );
+    }
+
+private:
+    const CollisionGroups& mGroups;
+    JPH::ObjectLayer mTrigger;
 };
 
 // Snapshots keep what moves: what stands still is made again as it was.
@@ -220,6 +307,12 @@ mat4 PlacementIn( const Scene& scene, Entity owner, Entity part )
         if ( const auto transformMaybe = scene.TryGet<Transform>( at ) )
             placement = LocalMatrix( *transformMaybe ) * placement;
     return glm::scale( mat4( 1.0f ), WorldScale( scene, owner ) ) * placement;
+}
+
+Collision CollisionOf( const Scene& scene, Entity entity )
+{
+    const auto collisionMaybe = scene.TryGet<Collision>( entity );
+    return collisionMaybe ? *collisionMaybe : Collision{};
 }
 
 // True while it lives.
@@ -350,11 +443,13 @@ public:
     PhysicsSnapshot( string state,
                      vector<pair<Entity, JPH::uint32>> bodies,
                      vector<KeptJoint> joints,
-                     vector<pair<u64, JPH::uint32>> bones )
+                     vector<pair<u64, JPH::uint32>> bones,
+                     hmap<Entity, vector<Entity>> inside )
         : mState( std::move( state ) ),
           mBodies( std::move( bodies ) ),
           mJoints( std::move( joints ) ),
-          mBones( std::move( bones ) )
+          mBones( std::move( bones ) ),
+          mInside( std::move( inside ) )
     {
     }
 
@@ -363,12 +458,15 @@ public:
     const vector<KeptJoint>& Joints() const { return mJoints; }
     // A ragdoll's bones' bodies, by JointedPairs::KeyOf.
     const vector<pair<u64, JPH::uint32>>& Bones() const { return mBones; }
+    // Who was in each trigger: they do not enter it again.
+    const hmap<Entity, vector<Entity>>& Inside() const { return mInside; }
 
 private:
     string mState;
     vector<pair<Entity, JPH::uint32>> mBodies;
     vector<KeptJoint> mJoints;
     vector<pair<u64, JPH::uint32>> mBones;
+    hmap<Entity, vector<Entity>> mInside;
 };
 
 // An active ragdoll's bodies and joints, bone by bone; none while it is off
@@ -378,6 +476,8 @@ struct RagdollState
     AssetRef<ModelAsset> mModel;
     RagdollSkeleton mSkeleton;
     vector<JPH::BodyID> mBodies;
+    // Where the bodies were as the last step began: frames ease them from it.
+    vector<Pose> mBefore;
     vector<JPH::Ref<JPH::TwoBodyConstraint>> mJoints;
     // From the model's units to metres.
     f32 mScale = 1;
@@ -450,6 +550,12 @@ public:
         Watch<CapsuleCollider>( { "radius"_n, "height"_n }, rebuild );
         Watch<ConvexCollider>( { "model"_n }, rebuild );
         Watch<MeshCollider>( { "model"_n }, rebuild );
+        Watch<Collision>( { "layer"_n, "ignores"_n, "trigger"_n, "friction"_n, "restitution"_n },
+                          [this]( Entity entity ) {
+                              MarkDirty( entity );
+                              if ( mRagdolls.contains( entity ) )
+                                  MarkConstraint( KeyOf( entity, Slot::Ragdoll ) );
+                          } );
         Watch<RigidBody>( { "mass"_n, "friction"_n, "restitution"_n, "linear_damping"_n, "angular_damping"_n,
                             "gravity_scale"_n, "kinematic"_n },
                           rebuild );
@@ -563,7 +669,7 @@ public:
                 bones.emplace_back( JointedPairs::KeyOf( entity, bone + 1 ),
                                     ragdoll.mBodies[bone].GetIndexAndSequenceNumber() );
         return CreateRef<PhysicsSnapshot>( recorder.GetData(), std::move( bodies ), std::move( joints ),
-                                           std::move( bones ) );
+                                           std::move( bones ), mInside );
     }
 
     void Restoring( OptRef<const ModuleSnapshot> snapshotMaybe ) override
@@ -591,6 +697,7 @@ public:
         mPartOf.clear();
         mCharacters.clear();
         mWaiting.clear();
+        mInside.clear();
         mRestoringState.reset();
         mKeptIds.clear();
         if ( not snapshotMaybe )
@@ -598,6 +705,7 @@ public:
         // Made by this module's type, in this world or another of the App.
         const auto& snapshot = static_cast<const PhysicsSnapshot&>( *snapshotMaybe );
         mRestoringState = snapshot.State();
+        mInside = snapshot.Inside();
         for ( const auto& [entity, bodyId] : snapshot.Bodies() )
             mKeptIds[entity] = JPH::BodyID( bodyId );
         for ( const auto& [key, bodyId] : snapshot.Bones() )
@@ -640,18 +748,18 @@ public:
 
     // ---- PhysicsWorld ------------------------------------------------------------
 
-    opt<RayHit> TryRaycast( vec3 from, vec3 to ) override
+    opt<RayHit> TryRaycast( vec3 from, vec3 to, span<const Name> ignores ) override
     {
         BuildDirty();
-        return TryCastRay( from, to );
+        return TryCastRay( from, to, ignores );
     }
 
     // The bodies as they are, none made first: what building them asks.
-    opt<RayHit> TryCastRay( vec3 from, vec3 to )
+    opt<RayHit> TryCastRay( vec3 from, vec3 to, span<const Name> ignores = {} )
     {
         const JPH::RRayCast ray{ JPH::RVec3( ToJolt( from ) ), ToJolt( to - from ) };
         JPH::RayCastResult hit;
-        if ( not mSystem.GetNarrowPhaseQuery().CastRay( ray, hit ) )
+        if ( not mSystem.GetNarrowPhaseQuery().CastRay( ray, hit, {}, QueryLayers( mGroups, ignores ) ) )
             return nullopt;
         const JPH::BodyLockRead lock( mSystem.GetBodyLockInterface(), hit.mBodyID );
         if ( not lock.Succeeded() )
@@ -664,15 +772,15 @@ public:
                        .mDistance = hit.mFraction * glm::length( to - from ) };
     }
 
-    vector<Entity> OverlapSphere( vec3 centre, f32 radius ) override
+    vector<Entity> OverlapSphere( vec3 centre, f32 radius, span<const Name> ignores ) override
     {
         BuildDirty();
         JPH::SphereShape sphere( radius );
         sphere.SetEmbedded();
         JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-        mSystem.GetNarrowPhaseQuery().CollideShape( &sphere, JPH::Vec3::sReplicate( 1.0f ),
-                                                    JPH::RMat44::sTranslation( JPH::RVec3( ToJolt( centre ) ) ),
-                                                    JPH::CollideShapeSettings(), JPH::RVec3::sZero(), collector );
+        mSystem.GetNarrowPhaseQuery().CollideShape(
+            &sphere, JPH::Vec3::sReplicate( 1.0f ), JPH::RMat44::sTranslation( JPH::RVec3( ToJolt( centre ) ) ),
+            JPH::CollideShapeSettings(), JPH::RVec3::sZero(), collector, {}, QueryLayers( mGroups, ignores ) );
         vector<Entity> touched;
         const JPH::BodyLockInterface& locks = mSystem.GetBodyLockInterface();
         for ( const JPH::CollideShapeResult& hit : collector.mHits )
@@ -818,6 +926,15 @@ private:
         // them as they are.
         if ( mBuilding )
             return;
+        if ( mDirty.empty() and mDirtyConstraints.empty() )
+            return;
+        // A script asking in the middle of a frame finds transforms shown on
+        // their way: bodies are made where the steps have them.
+        mWorld.AtStep( [this] { BuildNow(); } );
+    }
+
+    void BuildNow()
+    {
         const ScopedFlag building( mBuilding );
         if ( mDirty.empty() )
         {
@@ -943,6 +1060,7 @@ private:
         for ( u32 bone = 0; bone < ragdoll.mBodies.size(); ++bone )
             ForEachApart( entity, bones, bone, [&]( u64 a, u64 b ) { mPairs->Keep( a, b, false ); } );
         ragdoll.mBodies.clear();
+        ragdoll.mBefore.clear();
     }
 
     void RemoveRagdolls()
@@ -1086,7 +1204,7 @@ private:
                     core )
                     .Create();
             JPH::BodyCreationSettings body( shape.Get(), JPH::RVec3( ToJolt( position ) ), ToJolt( rotation ),
-                                            JPH::EMotionType::Dynamic, Layers::cMoving );
+                                            JPH::EMotionType::Dynamic, LayerOf( entity, LayerKind::Moving ) );
             body.mUserData = UserDataOf( entity );
             body.mCollisionGroup =
                 JPH::CollisionGroup( mPairs, static_cast<JPH::uint32>( UserDataOf( entity ) ), bone + 1 );
@@ -1135,10 +1253,18 @@ private:
 
     // Each active ragdoll's model drawn as its bones lie, after its animator
     // posed it.
+    Pose PoseOfBody( JPH::BodyID bodyId )
+    {
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        mSystem.GetBodyInterface().GetPositionAndRotation( bodyId, position, rotation );
+        return Pose{ .mPosition = FromJolt( JPH::Vec3( position ) ), .mRotation = FromJolt( rotation ) };
+    }
+
     void PoseRagdolls()
     {
         Scene& scene = mWorld.GetScene();
-        JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
+        const f32 alpha = mWorld.ShownAlpha();
         for ( auto& [entity, ragdoll] : mRagdolls )
         {
             if ( ragdoll.mBodies.empty() or not scene.Alive( entity ) )
@@ -1149,12 +1275,16 @@ private:
             ragdoll.mPoses.resize( model.mJoints.size() );
             for ( u32 bone = 0; bone < ragdoll.mBodies.size(); ++bone )
             {
-                JPH::RVec3 position;
-                JPH::Quat rotation;
-                bodies.GetPositionAndRotation( ragdoll.mBodies[bone], position, rotation );
-                const vec3 at = back * ( FromJolt( JPH::Vec3( position ) ) - placed.mPosition ) / ragdoll.mScale;
+                Pose now = PoseOfBody( ragdoll.mBodies[bone] );
+                if ( ragdoll.mBefore.size() == ragdoll.mBodies.size() )
+                {
+                    const Pose& before = ragdoll.mBefore[bone];
+                    now.mPosition = glm::mix( before.mPosition, now.mPosition, alpha );
+                    now.mRotation = glm::slerp( before.mRotation, now.mRotation, alpha );
+                }
+                const vec3 at = back * ( now.mPosition - placed.mPosition ) / ragdoll.mScale;
                 ragdoll.mPoses[ragdoll.mSkeleton.mBones[bone].mJoint] =
-                    glm::translate( mat4( 1.0f ), at ) * glm::mat4_cast( back * FromJolt( rotation ) );
+                    glm::translate( mat4( 1.0f ), at ) * glm::mat4_cast( back * now.mRotation );
             }
             const auto skinMaybe = scene.TryGet<SkinPose>( entity );
             SkinPose& skin = skinMaybe ? *skinMaybe : scene.Add<SkinPose>( entity );
@@ -1235,7 +1365,7 @@ private:
             mWheelOf[wheel] = entity;
         }
         JPH::Body& made = *mSystem.GetBodyLockInterfaceNoLock().TryGetBody( body->second );
-        state.mConstraint = MakeVehicle( *vehicleMaybe, places, made, Layers::cMoving );
+        state.mConstraint = MakeVehicle( *vehicleMaybe, places, made, made.GetObjectLayer() );
         state.mConstraint->SetUserData( KeyOf( entity, Slot::Vehicle ) );
         state.mSaid = false;
         mSystem.AddConstraint( state.mConstraint );
@@ -1681,9 +1811,11 @@ private:
         // A body of meshes alone stands still; a moving one leaves them out.
         const bool meshesAlone = ranges::all_of( parts, isMesh );
         JPH::EMotionType motion = JPH::EMotionType::Static;
+        const Collision collision = CollisionOf( scene, entity );
+        const bool trigger = collision.mTrigger;
         if ( bodyMaybe and not meshesAlone )
-            motion = bodyMaybe->mKinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
-        else if ( bodyMaybe )
+            motion = bodyMaybe->mKinematic or trigger ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
+        else if ( bodyMaybe and not trigger )
             LogError( "{}: a mesh_collider never moves: its rigid_body is not heard - a convex_collider moves",
                       Describe( scene, entity ) );
 
@@ -1722,7 +1854,14 @@ private:
         if ( waiting or used == 0 )
             return false;
         for ( const Entity part : parts )
+        {
             mPartOf[part] = entity;
+            if ( part != entity and scene.Has<Collision>( part ) )
+                LogWarning(
+                    "{}: collision is not heard on a part of a body: it goes on {}, whose body it is - or with a "
+                    "rigid_body of its own",
+                    Describe( scene, part ), Describe( scene, entity ) );
+        }
         JPH::RefConst<JPH::Shape> shape;
         if ( used == 1 and single )
             shape = *single;
@@ -1744,9 +1883,13 @@ private:
             shape = offset.Get();
         }
 
-        JPH::BodyCreationSettings settings( shape, JPH::RVec3( ToJolt( pose.mPosition ) ), ToJolt( pose.mRotation ),
-                                            motion,
-                                            motion == JPH::EMotionType::Static ? Layers::cStatic : Layers::cMoving );
+        JPH::BodyCreationSettings settings(
+            shape, JPH::RVec3( ToJolt( pose.mPosition ) ), ToJolt( pose.mRotation ), motion,
+            LayerOf( entity, trigger                              ? LayerKind::Trigger
+                             : motion == JPH::EMotionType::Static ? LayerKind::Static
+                                                                  : LayerKind::Moving ) );
+        settings.mFriction = collision.mFriction;
+        settings.mRestitution = collision.mRestitution;
         settings.mUserData = UserDataOf( entity );
         settings.mCollisionGroup = JPH::CollisionGroup( mPairs, static_cast<JPH::uint32>( UserDataOf( entity ) ), 0 );
         if ( bodyMaybe )
@@ -1799,6 +1942,9 @@ private:
         mCharacters[entity] = new JPH::CharacterVirtual( &settings, JPH::RVec3( ToJolt( pose.mPosition ) ),
                                                          JPH::Quat::sIdentity(), UserDataOf( entity ), &mSystem );
         mStepHeights[entity] = controller.mStepHeight;
+        if ( CollisionOf( scene, entity ).mTrigger )
+            LogError( "{}: a character_controller is no trigger: collision.trigger is not heard",
+                      Describe( scene, entity ) );
     }
 
     // A transform set from outside - a script, the editor - moves the body
@@ -1877,14 +2023,20 @@ private:
         for ( const Entity entity : scene.EntitiesWith<CharacterController>() )
             if ( const auto found = mCharacters.find( entity ); found != mCharacters.end() )
             {
+                const JPH::ObjectLayer layer = LayerOf( entity, LayerKind::Moving );
                 JPH::CharacterVirtual::ExtendedUpdateSettings settings;
                 settings.mWalkStairsStepUp = JPH::Vec3( 0.0f, mStepHeights[entity], 0.0f );
-                found->second->ExtendedUpdate( dt, mSystem.GetGravity(), settings,
-                                               mSystem.GetDefaultBroadPhaseLayerFilter( Layers::cMoving ),
-                                               mSystem.GetDefaultLayerFilter( Layers::cMoving ), JPH::BodyFilter(),
-                                               JPH::ShapeFilter(), mTempAllocator );
+                found->second->ExtendedUpdate(
+                    dt, mSystem.GetGravity(), settings, mSystem.GetDefaultBroadPhaseLayerFilter( layer ),
+                    mSystem.GetDefaultLayerFilter( layer ), JPH::BodyFilter(), JPH::ShapeFilter(), mTempAllocator );
             }
 
+        for ( auto& [entity, ragdoll] : mRagdolls )
+        {
+            ragdoll.mBefore.clear();
+            for ( const JPH::BodyID bone : ragdoll.mBodies )
+                ragdoll.mBefore.push_back( PoseOfBody( bone ) );
+        }
         SteerVehicles();
         (void)mContacts.Take();
         const JPH::EPhysicsUpdateError error = mSystem.Update( dt, 1, &mTempAllocator, &mJobs );
@@ -1895,6 +2047,104 @@ private:
         WriteBack();
         PlaceWheels();
         TellContacts();
+        TellTriggers();
+    }
+
+    JPH::ObjectLayer LayerOf( Entity entity, LayerKind kind )
+    {
+        return mGroups.LayerOf( CollisionOf( mWorld.GetScene(), entity ), kind );
+    }
+
+    // ---- triggers ----------------------------------------------------------------
+
+    // Who is in the trigger now, each once, by their numbers: Jolt finds them
+    // in an order a snapshot does not keep.
+    vector<Entity> InTrigger( Entity entity, const JPH::Body& body )
+    {
+        const Scene& scene = mWorld.GetScene();
+        const JPH::BodyLockInterface& locks = mSystem.GetBodyLockInterfaceNoLock();
+        const TriggerLayers layers( mGroups, body.GetObjectLayer() );
+        const JPH::Shape& shape = *body.GetShape();
+        const JPH::Mat44 placed = body.GetCenterOfMassTransform().ToMat44();
+        const JPH::Vec3 whole = JPH::Vec3::sReplicate( 1.0f );
+        vector<Entity> inside;
+        const auto found = [&]( Entity other ) {
+            if ( scene.Alive( other ) and other != entity and not IsAncestor( scene, other, entity ) and
+                 not ranges::contains( inside, other ) )
+                inside.push_back( other );
+        };
+
+        JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> bodies;
+        mSystem.GetNarrowPhaseQuery().CollideShape( &shape, whole, body.GetCenterOfMassTransform(), {},
+                                                    JPH::RVec3::sZero(), bodies, {}, layers );
+        for ( const JPH::CollideShapeResult& hit : bodies.mHits )
+            if ( const JPH::Body* other = locks.TryGetBody( hit.mBodyID2 ) )
+                found( EntityOf( other->GetUserData() ) );
+
+        // Characters are no bodies of Jolt's: each asked in turn.
+        const JPH::AABox bounds = shape.GetWorldSpaceBounds( placed, whole );
+        for ( const auto& [other, character] : mCharacters )
+        {
+            const JPH::Mat44 stands = character->GetCenterOfMassTransform().ToMat44();
+            if ( not layers.ShouldCollide( LayerOf( other, LayerKind::Moving ) ) or
+                 not bounds.Overlaps( character->GetShape()->GetWorldSpaceBounds( stands, whole ) ) )
+                continue;
+            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> touched;
+            JPH::CollisionDispatch::sCollideShapeVsShape( &shape, character->GetShape(), whole, whole, placed, stands,
+                                                          {}, {}, {}, touched );
+            if ( touched.HadHit() )
+                found( other );
+        }
+        ranges::sort( inside, {}, &UserDataOf );
+        return inside;
+    }
+
+    // Who came into each trigger in the step and who left, to its script and
+    // to theirs. One that is gone is told of as an entity no more alive.
+    void TellTriggers()
+    {
+        const Scene& scene = mWorld.GetScene();
+        const auto tell = [&]( Entity to, Name callback, Entity other ) {
+            if ( scene.Alive( to ) )
+                mWorld.GetEvents().Emit( ScriptCall{ to, callback, { other } } );
+        };
+        const auto tellBoth = [&]( Entity trigger, Name callback, Entity other ) {
+            tell( trigger, callback, other );
+            tell( other, callback, trigger );
+        };
+        vector<Entity> triggers;
+        for ( const Entity entity : scene.EntitiesWith<Collision>() )
+            if ( scene.Get<Collision>( entity ).mTrigger and mBodies.contains( entity ) )
+                triggers.push_back( entity );
+        ranges::sort( triggers, {}, &UserDataOf );
+
+        // A trigger that is none any more lets everyone out.
+        vector<Entity> ended;
+        for ( const auto& [trigger, inside] : mInside )
+            if ( not ranges::binary_search( triggers, UserDataOf( trigger ), {}, &UserDataOf ) )
+                ended.push_back( trigger );
+        ranges::sort( ended, {}, &UserDataOf );
+        for ( const Entity trigger : ended )
+        {
+            for ( const Entity other : mInside.at( trigger ) )
+                tellBoth( trigger, "on_trigger_exit"_n, other );
+            mInside.erase( trigger );
+        }
+
+        for ( const Entity trigger : triggers )
+        {
+            const JPH::Body* body = mSystem.GetBodyLockInterfaceNoLock().TryGetBody( mBodies.at( trigger ) );
+            if ( body == nullptr )
+                continue;
+            vector<Entity> now = InTrigger( trigger, *body );
+            const vector<Entity> before = std::exchange( mInside[trigger], now );
+            for ( const Entity other : before )
+                if ( not ranges::binary_search( now, UserDataOf( other ), {}, &UserDataOf ) )
+                    tellBoth( trigger, "on_trigger_exit"_n, other );
+            for ( const Entity other : now )
+                if ( not ranges::binary_search( before, UserDataOf( other ), {}, &UserDataOf ) )
+                    tellBoth( trigger, "on_trigger_enter"_n, other );
+        }
     }
 
     // What the step moved, into the entities' transforms - written as data
@@ -1959,7 +2209,8 @@ private:
     // What the system is made with outlives it.
     BroadPhaseLayers mBroadPhaseLayers;
     LayerVsBroadPhase mLayerVsBroadPhase;
-    LayerPairs mLayerPairs;
+    CollisionGroups mGroups;
+    LayerPairs mLayerPairs{ mGroups };
     ContactLog mContacts;
     JPH::TempAllocatorImpl mTempAllocator{ 16 * 1024 * 1024 };
     // One thread: the same every time, and what a replay repeats. Jobs'
@@ -1969,6 +2220,8 @@ private:
     hmap<Entity, JPH::BodyID> mBodies;
     hmap<Entity, JPH::Ref<JPH::CharacterVirtual>> mCharacters;
     hmap<Entity, f32> mStepHeights;
+    // Who was in each trigger after the last step.
+    hmap<Entity, vector<Entity>> mInside;
     // Colliders whose models load.
     hmap<Entity, AssetRef<ModelAsset>> mWaiting;
     // The colliders that are parts of a body, and whose: a part's change or
@@ -2008,6 +2261,23 @@ PhysicsWorld& PhysicsOf( World& world )
 {
     throw LuaError( format( "{}: {} with nothing to move - a collider is missing, or it stands still",
                             Describe( world.GetScene(), entity ), what ) );
+}
+
+// The layers a script tells a query to miss: { "player", "bullet" }.
+vector<Name> LayersOf( const opt<LuaTable>& ignoresMaybe, string_view what )
+{
+    vector<Name> layers;
+    if ( not ignoresMaybe )
+        return layers;
+    for ( const auto& [key, value] : ignoresMaybe->Pairs() )
+    {
+        const auto textMaybe = value.TryAs<string>();
+        const auto nameMaybe = textMaybe ? Name::TryFrom( *textMaybe ) : unexpected( value.Describe() );
+        if ( not nameMaybe )
+            throw LuaError( format( "{}: not a layer's name: {}", what, nameMaybe.error() ) );
+        layers.push_back( *nameMaybe );
+    }
+    return layers;
 }
 
 void ScriptsOfPhysics( ScriptApi& api )
@@ -2083,8 +2353,9 @@ void ScriptsOfPhysics( ScriptApi& api )
     api.AddGlobals(
         []( LuaState& lua, World& world ) {
             LuaTable physics = lua.NewTable();
-            physics["raycast"] = [&lua, &world]( vec3 from, vec3 to ) {
-                const auto hitMaybe = PhysicsOf( world ).TryRaycast( from, to );
+            physics["raycast"] = [&lua, &world]( vec3 from, vec3 to, opt<LuaTable> ignoresMaybe ) {
+                const auto hitMaybe =
+                    PhysicsOf( world ).TryRaycast( from, to, LayersOf( ignoresMaybe, "physics.raycast" ) );
                 if ( not hitMaybe )
                     return LuaValue();
                 LuaTable hit = lua.NewTable();
@@ -2094,9 +2365,10 @@ void ScriptsOfPhysics( ScriptApi& api )
                 hit["distance"] = static_cast<f64>( hitMaybe->mDistance );
                 return LuaValue( hit );
             };
-            physics["overlap_sphere"] = [&lua, &world]( vec3 centre, f32 radius ) {
+            physics["overlap_sphere"] = [&lua, &world]( vec3 centre, f32 radius, opt<LuaTable> ignoresMaybe ) {
                 LuaTable touched = lua.NewTable();
-                for ( const Entity entity : PhysicsOf( world ).OverlapSphere( centre, radius ) )
+                for ( const Entity entity : PhysicsOf( world ).OverlapSphere(
+                          centre, radius, LayersOf( ignoresMaybe, "physics.overlap_sphere" ) ) )
                     touched.Append( lua.Value( entity ) );
                 return touched;
             };
@@ -2104,13 +2376,16 @@ void ScriptsOfPhysics( ScriptApi& api )
             lua.Globals()["physics"] = physics;
         },
         "declare physics: {\n"
-        "    raycast: (from: vector, to: vector) -> { entity: entity, point: vector, normal: vector, distance: number "
+        "    raycast: (from: vector, to: vector, ignores: { string }?) -> { entity: entity, point: vector, normal: "
+        "vector, distance: number "
         "}?,\n"
-        "    overlap_sphere: (centre: vector, radius: number) -> { entity },\n"
+        "    overlap_sphere: (centre: vector, radius: number, ignores: { string }?) -> { entity },\n"
         "    gravity: () -> vector,\n"
         "}\n" );
 
     api.AddCallback( "on_collision", "on_collision( self, other: entity, point: vector, normal: vector )" );
+    api.AddCallback( "on_trigger_enter", "on_trigger_enter( self, other: entity )" );
+    api.AddCallback( "on_trigger_exit", "on_trigger_exit( self, other: entity )" );
 
     api.ExtendComponent(
         Name::Declare( "joint" ),
@@ -2164,6 +2439,22 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                     .Field<&ConvexCollider::mModel>( "model", { .mAssetKind = cModelKind.data() } );
                 reflection.Type<MeshCollider>( "mesh_collider" )
                     .Field<&MeshCollider::mModel>( "model", { .mAssetKind = cModelKind.data() } );
+                reflection.Type<Collision>( "collision" )
+                    .Field<&Collision::mLayer>( "layer", { .mTooltip = "Any name: \"player\", \"bullet\"" } )
+                    .Field<&Collision::mIgnores>( "ignores", { .mTooltip = "The layers it passes through" } )
+                    .Field<&Collision::mTrigger>(
+                        "trigger",
+                        { .mTooltip = "Stops nothing, tells who is in it: on_trigger_enter, on_trigger_exit" } )
+                    .Field<&Collision::mFriction>(
+                        "friction", { .mMin = 0,
+                                      .mMax = 1,
+                                      .mFlags = FieldInfo::Slider,
+                                      .mTooltip = "Of a body that stands still: a rigid_body has its own" } )
+                    .Field<&Collision::mRestitution>(
+                        "restitution", { .mMin = 0,
+                                         .mMax = 1,
+                                         .mFlags = FieldInfo::Slider,
+                                         .mTooltip = "Of a body that stands still: a rigid_body has its own" } );
                 reflection.Type<RigidBody>( "rigid_body" )
                     .Field<&RigidBody::mMass>( "mass" )
                     .Field<&RigidBody::mFriction>( "friction", { .mMin = 0, .mMax = 1, .mFlags = FieldInfo::Slider } )
@@ -2246,6 +2537,7 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                 componentTypes.Add<CapsuleCollider>( "colliders" );
                 componentTypes.Add<ConvexCollider>( "colliders" );
                 componentTypes.Add<MeshCollider>( "colliders" );
+                componentTypes.Add<Collision>( "colliders" );
                 componentTypes.Add<RigidBody>( "physics" );
                 componentTypes.Add<CharacterController>( "physics" );
                 componentTypes.Add<Joint>( "physics" );

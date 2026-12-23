@@ -129,7 +129,8 @@ Value DefaultOf( const ValueType& type )
         case ValueKind::Text: return Value( Text() );
         case ValueKind::Vec3: return Value( vec3( 0.0f ) );
         case ValueKind::Color: return Value( Color{ .mR = 1, .mG = 1, .mB = 1, .mA = 1 } );
-        case ValueKind::Name: return Value( Name() );
+        // An empty name is none a file reads back.
+        case ValueKind::Name: return Value( Name::Declare( "new" ) );
         case ValueKind::Asset: return Value( AssetId() );
         case ValueKind::Entity: return Value( EntityPath{} );
         case ValueKind::List: return Value( Value::List{} );

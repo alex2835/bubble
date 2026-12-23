@@ -1,5 +1,6 @@
 #include "bubble/world/world.hpp"
 #include "bubble/core/profile.hpp"
+#include "step_blend.hpp"
 
 namespace bubble
 {
@@ -33,6 +34,7 @@ World::World( Borrowed, App& app, Scene& scene, WorldOptions options )
 
 void World::Start()
 {
+    mBlend = CreateScope<StepBlend>();
     mScene.ListenToFields( mFieldWatch );
     for ( const ModuleType& type : mApp.Modules() )
         if ( type.mCreate and ( type.mInEditor or not mEditing ) )
@@ -76,10 +78,21 @@ void World::Frame( f64 elapsed )
         throw logic_error( format( "World::Frame( {} ): time goes forward", elapsed ) );
     const u32 due = mPaused or mEditing ? 0 : mClock.Advance( elapsed );
     for ( u32 i = 0; i < due; ++i )
-        Step();
+    {
+        const bool last = i + 1 == due;
+        if ( last )
+            mBlend->Before( mScene );
+        StepOnce();
+        if ( last )
+            mBlend->After( mScene );
+        mShownWhole = false;
+    }
 
     mFrameActions = mInput.mLatchFrame ? mInput.mLatchFrame() : Actions();
     DeliverDataEvents();
+    // The data events above were about where things are; the frame's own
+    // code sees where they are shown.
+    mBlend->Show( mScene, Alpha() );
     // What came since the last step - a click the UI took between frames,
     // an event the last frame's own code emitted - is heard now, paused or
     // not: a menu works while the game stands.
@@ -88,13 +101,33 @@ void World::Frame( f64 elapsed )
     for ( const Phase phase :
           { Phase::Update, Phase::Animation, Phase::Transforms, Phase::Ui, Phase::Audio, Phase::Render } )
         Run( phase, dt );
+    mBlend->Hide( mScene );
 }
 
 void World::Step()
 {
-    BUBBLE_PROFILE_ZONE();
     if ( mEditing )
         throw logic_error( "World::Step: an editing world never steps" );
+    StepOnce();
+    mBlend->Clear();
+    mShownWhole = true;
+}
+
+void World::AtStep( const function<void()>& fn )
+{
+    if ( not mBlend->Showing() )
+    {
+        fn();
+        return;
+    }
+    mBlend->Hide( mScene );
+    fn();
+    mBlend->Show( mScene, Alpha() );
+}
+
+void World::StepOnce()
+{
+    BUBBLE_PROFILE_ZONE();
     const f32 dt = mClock.Dt();
     mStepActions = mInput.mLatchStep ? mInput.mLatchStep() : Actions();
     mInStep = true;
@@ -115,7 +148,7 @@ WorldSnapshot World::Snapshot()
     for ( const Scope<Module>& module : mModules )
         modules.push_back( module->TrySnapshot() );
     return WorldSnapshot( SceneSnapshot( mScene, mApp.GetComponentTypes() ), mClock, mRandom, mSteps,
-                          mEvents.CopyWaiting(), std::move( modules ) );
+                          mEvents.CopyWaiting(), CreateRef<StepMoves>( mBlend->Moves() ), std::move( modules ) );
 }
 
 void World::Restore( const WorldSnapshot& snapshot )
@@ -138,6 +171,8 @@ void World::Restore( const WorldSnapshot& snapshot )
     mClock = snapshot.mClock;
     mRandom = snapshot.mRandom;
     mSteps = snapshot.mSteps;
+    mBlend->SetMoves( *snapshot.mMoves );
+    mShownWhole = true;
     mEvents.RestoreWaiting( snapshot.mEvents );
     for ( const Scope<Module>& module : mModules )
         module->Restored();

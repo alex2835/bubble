@@ -54,6 +54,8 @@ struct WorldInput
 };
 
 class World;
+class StepBlend;
+struct StepMoves;
 
 // A world as it stands, copied in memory: what rewind goes back to, a
 // checkpoint. The scene's data (SceneSnapshot), the clock part-way to the
@@ -69,12 +71,14 @@ private:
                    Random random,
                    u64 steps,
                    vector<Events::Emitted> events,
+                   Ref<const StepMoves> moves,
                    vector<Ref<const ModuleSnapshot>> modules )
         : mScene( std::move( scene ) ),
           mClock( clock ),
           mRandom( random ),
           mSteps( steps ),
           mEvents( std::move( events ) ),
+          mMoves( std::move( moves ) ),
           mModules( std::move( modules ) )
     {
     }
@@ -84,6 +88,8 @@ private:
     Random mRandom;
     u64 mSteps = 0;
     vector<Events::Emitted> mEvents;
+    // What the last step moved: the frames until the next show it on its way.
+    Ref<const StepMoves> mMoves;
     // By the module's place in App's list; null where it keeps nothing.
     vector<Ref<const ModuleSnapshot>> mModules;
 };
@@ -124,9 +130,14 @@ public:
     // A frame `elapsed` real seconds after the last: the fixed steps that
     // time makes due, then the frame's own phases. Negative or NaN time is a
     // logic_error.
+    //
+    // The phases find each transform the last step moved Alpha() of the way
+    // through it - drawn a step late and smooth at any frame rate, and a
+    // script's on_update reads what is drawn -; after them it is where the
+    // step left it, unless the frame's code set it.
     void Frame( f64 elapsed );
-    // One fixed step now, paused or not: the editor's "step" button. In an
-    // editing world it is a logic_error.
+    // One fixed step now, paused or not: the editor's "step" button; frames
+    // show it done, not on its way. In an editing world it is a logic_error.
     void Step();
     // Paused, a frame runs its own phases but no fixed steps: logic and
     // physics stand, and a menu still works.
@@ -159,6 +170,14 @@ public:
     u64 Steps() const { return mSteps; }
     f32 FixedDt() const { return mClock.Dt(); }
     f32 Alpha() const { return mClock.Alpha(); }
+    // How far through its last step a frame shows the world: Alpha(), or 1
+    // after a step made by hand or a snapshot restored. For a module that
+    // eases what is not a transform: a ragdoll's bones.
+    f32 ShownAlpha() const { return mShownWhole ? 1.0f : Alpha(); }
+    // Runs `fn` with every transform where the steps have it, though a frame
+    // shows them on their way: for a module making its runtime from them in
+    // the middle of one.
+    void AtStep( const function<void()>& fn );
 
     // Data events: a module hears components of T come, change and go - T
     // being described in App's reflection. They are delivered at the start
@@ -283,6 +302,7 @@ private:
                      function<void( Scene&, ComponentListener& )> stopListening );
     // What both constructors do once the scene is there.
     void Start();
+    void StepOnce();
     void Queue( DataEventKind kind, Name component, Entity entity, Name field = {} );
     void DeliverDataEvents();
     void Run( Phase phase, f32 dt );
@@ -308,6 +328,8 @@ private:
     FieldWatch mFieldWatch{ *this };
     vector<DataEvent> mPending;
     bool mDelivering = false;
+    Scope<StepBlend> mBlend;
+    bool mShownWhole = true;
     array<vector<function<void( f32 )>>, cPhases> mPhases;
     bool mRunning = false;
     bool mPaused = false;

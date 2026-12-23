@@ -311,7 +311,7 @@ function on_fixed_update( self: Self, dt: number )
     local body = self.entity.character_controller
     local fall = if body.on_ground then 0 else body.velocity.y + physics.gravity().y * dt
     body.velocity = vector.create( 0, fall, 0 ) + body.ground_velocity
-    local hit = physics.raycast( vector.zero, vector.create( 0, -10, 0 ) )
+    local hit = physics.raycast( vector.zero, vector.create( 0, -10, 0 ), { "glass" } )
     if hit then
         hit.entity.rigid_body:apply_impulse( hit.normal * self.jump )
     end
@@ -319,6 +319,10 @@ end
 
 function on_collision( self: Self, other: entity, point: vector, normal: vector )
     other.rigid_body.velocity = normal
+end
+
+function on_trigger_enter( self: Self, other: entity )
+    other.collision.layer = "caught"
 end
 )";
     const auto importedMaybe = importer.mImport( source, Json(), *AssetPath::TryFrom( "scripts/hero.luau" ) );

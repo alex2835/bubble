@@ -3,6 +3,7 @@
 // events - a drag one step however many frames it takes, a script's props
 // from its file, the ones set in the scene kept apart.
 #include "bubble/audio/audio.hpp"
+#include "bubble/data/value_json.hpp"
 #include "bubble/editor/editor.hpp"
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/inspector.hpp"
@@ -289,4 +290,18 @@ TEST_CASE( "Components to add come by category, without what the entity has, a f
     const vector<ComponentGroup> spot = ComponentsToAdd( types, ui.GetScene(), lamp, "spot" );
     REQUIRE( spot.size() == 1 );
     CHECK( spot[0].mTypes == vector<Name>{ "spot_light"_n } );
+}
+
+TEST_CASE( "What a list grows by is written and read back, a name too" )
+{
+    const AssetCatalog none;
+    for ( const ValueKind kind :
+          { ValueKind::Bool, ValueKind::Number, ValueKind::Text, ValueKind::Vec3, ValueKind::Name, ValueKind::Entity } )
+    {
+        const ValueType type = ValueType::Of( kind );
+        const auto writtenMaybe = TryValueToJson( DefaultOf( type ), type, "it", none );
+        REQUIRE( writtenMaybe );
+        const auto readMaybe = TryValueFromJson( *writtenMaybe, type, "it", none );
+        REQUIRE_MESSAGE( readMaybe, readMaybe.error() );
+    }
 }

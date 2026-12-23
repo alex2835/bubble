@@ -212,6 +212,26 @@ struct VehicleGauges
     i32 mGear = 0;
 };
 
+// How the entity's body - or its character - meets the others: on the entity
+// whose body it is, not on a part of one. With none, a body is on the layer
+// "default" and ignores nothing.
+struct Collision
+{
+    // Any name; bodies are told apart by it, and rays told what to miss.
+    Name mLayer = "default"_n;
+    // The layers it passes through. Either of two bodies ignoring the
+    // other's layer is enough.
+    vector<Name> mIgnores;
+    // It stops nothing and tells who is in it: on_trigger_enter and
+    // on_trigger_exit, to its script and to theirs - bodies that move and
+    // characters, not what it is a child of. With a rigid_body it goes where
+    // its transform does, as a kinematic one. Rays miss it.
+    bool mTrigger = false;
+    // Of a body that stands still, with no rigid_body to say its own.
+    f32 mFriction = 0.5f;
+    f32 mRestitution = 0;
+};
+
 // What a ray met first.
 struct RayHit
 {
@@ -240,10 +260,11 @@ class PhysicsWorld
 public:
     virtual ~PhysicsWorld() = default;
 
-    // Bodies only: a character is not in the way of a ray.
-    virtual opt<RayHit> TryRaycast( vec3 from, vec3 to ) = 0;
-    // The bodies touching a sphere, each once.
-    virtual vector<Entity> OverlapSphere( vec3 centre, f32 radius ) = 0;
+    // Bodies only: a character is not in the way of a ray, nor a trigger, nor
+    // a body on a layer of `ignores`.
+    virtual opt<RayHit> TryRaycast( vec3 from, vec3 to, span<const Name> ignores = {} ) = 0;
+    // The bodies touching a sphere, each once; the same ones left out.
+    virtual vector<Entity> OverlapSphere( vec3 centre, f32 radius, span<const Name> ignores = {} ) = 0;
 
     virtual opt<vec3> TryVelocity( Entity entity ) = 0;
     virtual bool TrySetVelocity( Entity entity, vec3 velocity ) = 0;
@@ -268,7 +289,7 @@ public:
     virtual bool TryPushRagdoll( Entity entity, vec3 impulse ) = 0;
 };
 
-// The colliders, rigid_body, character_controller and joint on Jolt, stepped in
+// The colliders, collision, rigid_body, character_controller and joint on Jolt, stepped in
 // Phase::Physics: what moved written to the entities' transforms, contacts
 // to their scripts' on_collision; physics.raycast and physics.overlap_sphere
 // and the bodies' and characters' velocities for scripts. A world's

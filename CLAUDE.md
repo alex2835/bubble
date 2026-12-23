@@ -13,7 +13,7 @@ new formats, and holds three projects: `test` - the game stages 7 to 9 are
 checked against -, `features` - the showcase, every feature of the engine
 at a station of its own along one avenue; a feature that lands gets its
 station - and `physics` - a level for each of bodies of parts, joints, a
-vehicle and a ragdoll, written by `tools/make_physics.py [level]`. The old one, `E:\projects\bubble_sand_box`, is read only: its
+vehicle, a ragdoll, and triggers with layers, written by `tools/make_physics.py [level]`. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
 
 ## Build and test
@@ -113,7 +113,10 @@ projects/engine/include/bubble/
                               connected body kept when a body is made again; the two bodies kept from colliding by
                               JointedPairs); vehicle + vehicle_wheel (physics_vehicle: Jolt's wheeled vehicle,
                               throttle/steer/brake/handbrake set by scripts, gauges speed/rpm/gear, the wheels'
-                              children turned by ParentOffset, mass_offset); ragdoll (physics_ragdoll: a skinned
+                              children turned by ParentOffset, mass_offset); collision (on the body's entity: layer - any name - and the
+                              layers it ignores, CollisionGroups; trigger: on_trigger_enter/exit to both scripts, asked by
+                              shape each step - characters are no Jolt bodies -; a still body's friction, 0.5 with none;
+                              raycast and overlap_sphere take layers to miss); ragdoll (physics_ragdoll: a skinned
                               model's bones as capsules - ModelJoint::mParent - held by a human's limits by Mixamo's bone names -
                               knees and elbows one-way hinges, facing from the toe - or swing/twist; on from the
                               pose it had, SkinPose written in Phase::Transforms after the animator's, push; let go, its entity
@@ -200,7 +203,9 @@ projects/engine/include/bubble/
                               in Phase::Ui
     world/                    App (one a process: Jobs, reflection, component types, modules), World (a scene and its
                               modules: data events - added, changed, removed - delivered at the world's turns, the
-                              frame's phases in one list, FixedClock, Services by type, Events queued - delivered
+                              frame's phases in one list, FixedClock, StepBlend - the phases find what the last step moved
+                              Alpha() of the way, in Transform itself, so scripts read what is drawn; back after them, what
+                              they set staying; AtStep for a module that builds from the steps' own -, Services by type, Events queued - delivered
                               after each step's physics and before the frame's phases, a paused world's too -;
                               Snapshot/Restore - runtime built again from the data, a module's own state through
                               Module::TrySnapshot/Restoring/Restored -, WorldInput: the actions a step and a frame
