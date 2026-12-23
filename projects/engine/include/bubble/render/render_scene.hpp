@@ -25,6 +25,9 @@ struct DirectionalLight
     Color mColor;
     f32 mIntensity = 2.0f;
     bool mShadows = true;
+    // How far from the camera its shadows are drawn, in meters: the nearer
+    // the end, the finer they are.
+    f32 mShadowDistance = 100.0f;
 };
 
 // A light at its entity, fading out by `range`.
@@ -113,6 +116,8 @@ struct RenderLight
     f32 mInnerCos = -1;
     f32 mOuterCos = -1;
     bool mShadows = false;
+    // A directional light's.
+    f32 mShadowDistance = 100.0f;
 };
 
 struct RenderCamera

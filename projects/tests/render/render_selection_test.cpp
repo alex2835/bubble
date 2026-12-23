@@ -82,8 +82,8 @@ TEST_CASE( "What the camera does not see is not drawn, and it still casts its sh
     CHECK( stats.mDrawCalls == 1 );
     CHECK( stats.mInstances == 1 );
     CHECK( stats.mTriangles == 12 );
-    // Both in the light's box: one call for the two.
-    CHECK( stats.mShadowDrawCalls == 1 );
+    // Both along the light for each cascade's own box: one call a cascade.
+    CHECK( stats.mShadowDrawCalls == RendererOptions().mShadowCascades );
 }
 
 TEST_CASE( "Meshes alike are drawn in one call, each where its own item is" )

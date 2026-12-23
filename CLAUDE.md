@@ -141,8 +141,8 @@ projects/engine/include/bubble/
                               one index buffer, LODs as index ranges, a skin's joints and weights in a second vertex
                               buffer, its rest pose's matrices), GpuAssets (the GPU's copies of the
                               registry's models and textures by id, made again after a reload, Collect),
-                              Renderer (one a process; Draw( view, scene, camera, target ): shadow map, the sky, opaque then
-                              transparent surfaces in rgba16float with reversed depth, ACES tonemapping; frustum
+                              Renderer (one a process; Draw( view, scene, camera, target ): the shadow views, the sky, opaque
+                              then transparent surfaces in rgba16float with reversed depth, ACES tonemapping; frustum
                               culling, each mesh's LOD by its error in pixels with hysteresis, meshes alike in one
                               instanced call; skinned meshes through their own pipelines - vs_skinned -, each
                               instance's joint matrices in one storage buffer, its pose's or its model's rest; the
@@ -151,7 +151,9 @@ projects/engine/include/bubble/
                               built from their bases, shader and textures in src/render/gpu/gpu_materials - the
                               standard one while they load, a magenta placeholder when they fail; the sky in
                               src/render/gpu/gpu_sky: a view's two cube maps of it - reflections by roughness, diffuse
-                              light - drawn again when its colors change, lit.wgsl's group 3), RenderView (one
+                              light - drawn again when its colors change, lit.wgsl's group 3; shadows are views - a matrix, a layer of the
+                              one map - a light has a run of: the first shadowed directional light its cascades,
+                              lamps to come), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, Stats), EngineShader (the WGSL of
                               projects/engine/shaders, built in by cmake/embed_shaders.cmake); WGPU types stop here
@@ -162,7 +164,9 @@ projects/engine/include/bubble/
                               a smaller zone over a larger), model (asset,
                               materials by mesh, tint); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
-                              lines, boxes, spheres, axes for one frame); material_layout: TryReflectMaterial - what a
+                              lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
+                              into slices out to the light's shadow_distance, each view moved by whole texels -;
+                              material_layout: TryReflectMaterial - what a
                               material's WGSL declares, against the contract (group 2, one uniform struct, textures,
                               samplers, fn surface; @default and @color in a line's comment)
     scene/                    Entity, EntityPath, Scene (an EnTT registry; components by type; listeners of a type's

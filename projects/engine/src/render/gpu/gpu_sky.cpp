@@ -135,13 +135,7 @@ void GpuSky::Bake( WGPUCommandEncoder encoder, RenderView::SkyLight& light )
     const auto draw = [&]( const GpuTexture& cube, WGPURenderPipeline pipeline ) {
         for ( u32 passIndex = 0; passIndex < cube.Mips() * cFaces; ++passIndex )
         {
-            WGPUTextureViewDescriptor face = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-            face.dimension = WGPUTextureViewDimension_2D;
-            face.baseMipLevel = passIndex / cFaces;
-            face.mipLevelCount = 1;
-            face.baseArrayLayer = passIndex % cFaces;
-            face.arrayLayerCount = 1;
-            const GpuTextureViewHandle view( wgpuTextureCreateView( cube.Get(), &face ) );
+            const GpuTextureViewHandle view = cube.MakeLayerView( passIndex % cFaces, passIndex / cFaces );
             WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
             color.view = view.Get();
             color.loadOp = WGPULoadOp_Clear;

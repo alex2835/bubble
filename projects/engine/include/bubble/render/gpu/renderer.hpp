@@ -23,6 +23,9 @@ struct RendererOptions
     // For a scene with none of its own.
     Sky mSky;
     u32 mShadowMapSize = 2048;
+    // The slices of the camera's view the sun's shadows are drawn in, each
+    // with a map of its own (shadow_views.hpp).
+    u32 mShadowCascades = 4;
     // How far, in pixels, a level of detail may stray from the full mesh
     // on screen: the coarsest that keeps within it is drawn.
     f32 mLodPixels = 1.0f;
@@ -118,7 +121,7 @@ private:
 };
 
 // Draws what a world gathered - its RenderScene - as one camera sees it,
-// into a view's target: the shadowed directional light's shadow map, the sky, the
+// into a view's target: the first shadowed directional light's cascades, the sky, the
 // opaque surfaces in linear light (rgba16float, depth reversed), the
 // transparent ones over them from the farthest, the debug drawing's lines,
 // then tonemapping into the target. Models come as GpuAssets has them - one
@@ -152,6 +155,7 @@ public:
     struct LightData;
     struct ObjectData;
     struct SkyZoneData;
+    struct ShadowViewData;
     // An item whose model has come, as this frame takes it.
     struct Item;
     struct LineVertex;
@@ -187,6 +191,16 @@ private:
         size_t mDraw = 0;
         u32 mFirstInstance = 0;
         u32 mInstances = 0;
+    };
+
+    // A shadow map's layer this frame: who looks, and what it draws. A light
+    // has its views one after another, first and count in its LightData.
+    struct ShadowPass
+    {
+        mat4 mViewProjection{ 1.0f };
+        vector<DrawCall> mDraws;
+        vector<u32> mOrder;
+        vector<Batch> mBatches;
     };
 
     void Resize( RenderView& view, ivec2 size );
@@ -246,9 +260,14 @@ private:
     hmap<u32, GpuRenderPipelineHandle> mTonemapPipelines;
 
     GpuSamplerHandle mShadowSampler;
+    // A layer a view.
     GpuTexture mShadowMap;
+    vector<GpuTextureViewHandle> mShadowLayers;
     GpuBuffer mFrame;
+    // The views' matrices as the passes take them, each at an offset, and
+    // as the surfaces look them up.
     GpuBuffer mShadowFrame;
+    GpuBuffer mShadowViews;
     GpuBuffer mLights;
     GpuBuffer mObjects;
     GpuBuffer mSkins;
@@ -270,11 +289,11 @@ private:
     vector<LightData> mLightData;
     vector<SkyZoneData> mSkyZoneData;
     vector<DrawCall> mDraws;
-    vector<DrawCall> mShadowDraws;
+    // As many as the map has layers; this frame's are the first ones.
+    vector<ShadowPass> mShadowPasses;
+    vector<ShadowViewData> mShadowViewData;
     vector<u32> mOrder;
-    vector<u32> mShadowOrder;
     vector<Batch> mBatches;
-    vector<Batch> mShadowBatches;
     vec3 mBoundsMin{ 0.0f };
     vec3 mBoundsMax{ 0.0f };
     vector<LineVertex> mLineData;

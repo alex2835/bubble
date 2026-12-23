@@ -92,7 +92,8 @@ private:
                                                    .mRange = 0,
                                                    .mInnerCos = -1,
                                                    .mOuterCos = -1,
-                                                   .mShadows = light.mShadows } );
+                                                   .mShadows = light.mShadows,
+                                                   .mShadowDistance = light.mShadowDistance } );
         } );
         scene.ForEach<PointLight>( [&]( Entity entity, const PointLight& light ) {
             const mat4 world = WorldOf( entity );
@@ -164,7 +165,12 @@ ModuleType RenderModule( AssetRegistry& assets )
                 reflection.Type<DirectionalLight>( "directional_light" )
                     .Field<&DirectionalLight::mColor>( "color", color )
                     .Field<&DirectionalLight::mIntensity>( "intensity" )
-                    .Field<&DirectionalLight::mShadows>( "shadows" );
+                    .Field<&DirectionalLight::mShadows>( "shadows" )
+                    .Field<&DirectionalLight::mShadowDistance>(
+                        "shadow_distance", { .mMin = 1,
+                                             .mMax = 2000,
+                                             .mTooltip = "How far from the camera its shadows are drawn, in meters: "
+                                                         "the shorter, the finer they are." } );
                 reflection.Type<PointLight>( "point_light" )
                     .Field<&PointLight::mColor>( "color", color )
                     .Field<&PointLight::mIntensity>( "intensity" )

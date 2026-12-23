@@ -18,10 +18,12 @@ struct GpuTextureOptions
     WGPUTextureUsage mUsage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     // Six square faces, seen as a cube map: +X, -X, +Y, -Y, +Z, -Z.
     bool mCube = false;
+    // More than one: an array of images alike.
+    u32 mLayers = 1;
     string_view mLabel;
 };
 
-// A 2D texture on the GPU, or a cube map, and the view of all its levels, which is what
+// A 2D texture on the GPU, a cube map or an array, and the view of all its levels, which is what
 // shaders sample and passes draw into.
 class GpuTexture
 {
@@ -40,6 +42,8 @@ public:
 
     WGPUTexture Get() const { return mTexture.Get(); }
     WGPUTextureView View() const { return mView.Get(); }
+    // One layer - a cube map's face - of one level, to draw into.
+    GpuTextureViewHandle MakeLayerView( u32 layer, u32 mip = 0 ) const;
     ivec2 Size() const { return mSize; }
     // A level's size: half the one before, 1 at least. A level it does not
     // have is a logic_error.

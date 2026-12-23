@@ -1,0 +1,153 @@
+// The sun's cascades: where they look, with no GPU, and the shadows they give
+// near the camera and far off, on one. The drawing is not on the web, as
+// gpu_test.cpp.
+#include "bubble/render/shadow_views.hpp"
+#include "bubble/types/algorithm.hpp"
+#include "bubble/world/transform.hpp"
+#include <doctest.h>
+
+using namespace bubble;
+
+namespace
+{
+constexpr f32 cAspect = 16.0f / 9.0f;
+constexpr u32 cMapSize = 2048;
+const vec3 cSun = glm::normalize( vec3( 0.4f, -1.0f, -0.6f ) );
+const vec3 cLow( -500.0f, -2.0f, -500.0f );
+const vec3 cHigh( 500.0f, 30.0f, 500.0f );
+
+RenderCamera CameraAt( vec3 position, f32 pitch, f32 turn )
+{
+    return RenderCamera{ .mWorld =
+                             LocalMatrix( Transform{ .mPosition = position, .mRotation = { pitch, turn, 0.0f } } ) };
+}
+
+vector<ShadowView> Cascades( const RenderCamera& camera, f32 distance = 100.0f )
+{
+    return CascadesOf( cSun, camera, cAspect, distance, cLow, cHigh, 4, cMapSize );
+}
+
+// Where a view has a point: across, -1 to 1, and its depth.
+vec3 In( const ShadowView& view, vec3 point )
+{
+    return vec3( view.mViewProjection * vec4( point, 1.0f ) );
+}
+}
+
+TEST_CASE( "The cascades cover what the camera sees out to the shadows' distance, the nearest the finest" )
+{
+    for ( const f32 turn : { 0.0f, 0.7f, 2.5f } )
+    {
+        const RenderCamera camera = CameraAt( vec3( 30.0f, 2.0f, -40.0f ), -0.2f, turn );
+        const vector<ShadowView> views = Cascades( camera );
+        REQUIRE( views.size() == 4 );
+        for ( size_t at = 1; at < views.size(); ++at )
+            CHECK( views[at].mTexel > views[at - 1].mTexel * 1.5f );
+        // Under a centimeter underfoot, under twenty at a hundred meters.
+        CHECK( views.front().mTexel < 0.01f );
+        CHECK( views.back().mTexel < 0.2f );
+
+        const f32 slope = tan( camera.mFov * 0.5f );
+        for ( const f32 ahead : { 0.2f, 1.0f, 4.0f, 9.0f, 20.0f, 45.0f, 80.0f, 99.0f } )
+            for ( const vec2 corner : { vec2( -1, -1 ), vec2( 1, -1 ), vec2( 1, 1 ), vec2( 0, 0 ) } )
+            {
+                CAPTURE( ahead );
+                const vec3 seen( camera.mWorld *
+                                 vec4( corner.x * slope * cAspect * ahead, corner.y * slope * ahead, -ahead, 1.0f ) );
+                CHECK( ranges::any_of( views, [&]( const ShadowView& view ) {
+                    const vec3 in = In( view, seen );
+                    return abs( in.x ) <= 1.0f and abs( in.y ) <= 1.0f;
+                } ) );
+            }
+    }
+}
+
+TEST_CASE( "Everything along the light is within a cascade's depth, nearer it is greater" )
+{
+    for ( const ShadowView& view : Cascades( CameraAt( vec3( 0.0f, 2.0f, 0.0f ), 0.0f, 0.0f ) ) )
+    {
+        for ( const vec3 point : { cLow, cHigh, vec3( cLow.x, cHigh.y, cHigh.z ), vec3( cHigh.x, cLow.y, cLow.z ) } )
+        {
+            CHECK( In( view, point ).z > 0.0f );
+            CHECK( In( view, point ).z < 1.0f );
+        }
+        CHECK( In( view, vec3( 0.0f, 5.0f, 0.0f ) ).z > In( view, vec3( 0.0f ) ).z );
+    }
+}
+
+TEST_CASE( "A camera that walks and turns moves the cascades by whole texels, their size the same" )
+{
+    const vector<ShadowView> first = Cascades( CameraAt( vec3( 3.0f, 2.0f, 5.0f ), 0.0f, 0.0f ) );
+    const vec3 point( 1.0f, 0.0f, 2.0f );
+    for ( const auto& [step, turn] :
+          { pair<f32, f32>( 0.013f, 0.0f ), pair<f32, f32>( 0.4f, 0.3f ), pair<f32, f32>( 7.7f, 1.9f ) } )
+    {
+        const vector<ShadowView> moved = Cascades( CameraAt( vec3( 3.0f + step, 2.0f, 5.0f - step ), 0.1f, turn ) );
+        for ( size_t at = 0; at < first.size(); ++at )
+        {
+            CHECK( moved[at].mTexel == doctest::Approx( first[at].mTexel ) );
+            const vec2 texels =
+                ( vec2( In( moved[at], point ) ) - vec2( In( first[at], point ) ) ) * 0.5f * f32( cMapSize );
+            CHECK( glm::length( texels - glm::round( texels ) ) < 0.05f );
+        }
+    }
+}
+
+TEST_CASE( "The shadows' distance ends the cascades, no farther than the camera sees" )
+{
+    const RenderCamera camera = CameraAt( vec3( 0.0f ), 0.0f, 0.0f );
+    CHECK( Cascades( camera, 20.0f ).back().mTexel < Cascades( camera, 100.0f ).back().mTexel * 0.3f );
+    RenderCamera shortSighted = camera;
+    shortSighted.mFar = 20.0f;
+    CHECK( Cascades( shortSighted, 100.0f ).back().mTexel ==
+           doctest::Approx( Cascades( camera, 20.0f ).back().mTexel ) );
+}
+
+#ifndef __EMSCRIPTEN__
+#include "render/render_fixture.hpp"
+
+namespace
+{
+using namespace bubble::test;
+constexpr i32 cSize = 64;
+
+// How bright the ground is at the middle of the picture, seen from above:
+// `aside` of a pole's foot, away from the sun, both `away` from the camera.
+f32 GroundBy( RenderFixture& f, f32 aside, f32 away, f32 distance )
+{
+    Scene scene;
+    const auto box = [&]( string_view name, vec3 position, vec3 size ) {
+        const Entity entity = CreateChild( scene, scene.Root(), Make( name ) );
+        scene.Add<Transform>( entity, Transform{ .mPosition = position, .mScale = size } );
+        scene.Add<Model>( entity, Model{ .mAsset = f.ImportModel( "models/box.glb", MakeBox( vec3( 1.0f ) ) ),
+                                         .mMaterials = {},
+                                         .mTint = {} } );
+    };
+    // Two kilometers of ground: a map of the whole scene would have a texel
+    // of a meter.
+    box( "ground", vec3( 0.0f, -0.5f, 0.0f ), vec3( 2000.0f, 1.0f, 2000.0f ) );
+    box( "pole", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.2f, 2.0f, 0.2f ) );
+    const Entity sun = CreateChild( scene, scene.Root(), Make( "sun" ) );
+    // Down and to -Z, at 45°.
+    scene.Add<Transform>( sun, Transform{ .mRotation = { glm::radians( -45.0f ), 0.0f, 0.0f } } );
+    scene.Add<DirectionalLight>( sun ).mShadowDistance = distance;
+    const Entity eye = CreateChild( scene, scene.Root(), Make( "eye" ) );
+    scene.Add<Transform>(
+        eye, Transform{ .mPosition = { aside, away, -1.0f }, .mRotation = { glm::radians( -90.0f ), 0.0f, 0.0f } } );
+    // A narrow view: the pole's shadow is a few pixels wide even from afar.
+    scene.Add<Camera>( eye, Camera{ .mFov = min( 1.0f, 3.0f / away ) } );
+    World world( f.mApp, std::move( scene ) );
+    return ColorAt( f.Draw( world ), cSize, cSize / 2, cSize / 2 ).g;
+}
+}
+
+TEST_CASE( "A thin pole's shadow is there underfoot and far off in a level of kilometers, and ends at its distance" )
+{
+    RenderFixture f( cSize );
+    const f32 lit = GroundBy( f, 1.0f, 4.0f, 100.0f );
+    CHECK( GroundBy( f, 0.0f, 4.0f, 100.0f ) < lit * 0.8f );
+    CHECK( GroundBy( f, 0.0f, 60.0f, 100.0f ) < lit * 0.9f );
+    // Past the last cascade, lit as if nothing stood there.
+    CHECK( GroundBy( f, 0.0f, 60.0f, 20.0f ) == doctest::Approx( lit ).epsilon( 0.03 ) );
+}
+#endif
