@@ -198,6 +198,7 @@ projects/engine/include/bubble/
                               first, self kept by snapshots, the time limit, progress and save slots);
                               ScriptApi (what a module adds to scripts beyond reflection: component members, globals,
                               callbacks; ScriptCall - a module calling a script's callback through the world's events);
+                              component_reference (docs/components.md from App's descriptions);
                               src/scripts/world_api (entity, color, asset, each component a Luau type from reflection,
                               services described as such - debug_draw -, input, spawn( prefab, parent?, position? )
                               - the prefab parsed once a version, held -, math.random on the world's Random; prefabs a
@@ -420,8 +421,11 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               clips); ui/test_font.hpp (a TrueType font made in code: a few glyphs, a kerning pair); render/render_fixture.hpp (a project in memory, the GPU, the renderer, frames
                               drawn and read back); render/reference_image.hpp + render/reference/*.png (pictures
                               checked with a rasterizer's tolerance; BUBBLE_UPDATE_REFERENCES=1 writes them anew, a
-                              failing one goes beside the tests' binary); deps/ tests deps (luaubind
-                              too)
+                              failing one goes beside the tests' binary); import/docs_test.cpp (docs/ against the
+                              engine); deps/ tests deps (luaubind too)
+docs/                         for whoever makes games with the engine: components.md, written by the engine from its
+                              descriptions, and guides in Russian by task (lighting, physics, triggers, scripts,
+                              animation, ui) with recipes
 ```
 
 ## Style
@@ -475,3 +479,9 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
 
 - Commit and push only when asked.
 - Scripting work: use the `bubble-scripting` skill.
+- A feature is done when it is documented. A new component has a `Note`, each of
+  its fields an `mTooltip` with its units (a test asks for both), and
+  `docs/components.md` is written anew with `BUBBLE_UPDATE_REFERENCES=1`; the
+  guide in `docs/` it belongs to says when to use it, with a recipe. In guides,
+  code goes in ` ```luau `, ` ```json mat ` and ` ```json anim ` blocks and fields
+  are named `component.field`: a test checks both against the engine.

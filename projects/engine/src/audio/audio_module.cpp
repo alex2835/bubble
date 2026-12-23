@@ -551,17 +551,37 @@ ModuleType AudioModule( AssetRegistry& assets, AudioDevice& device )
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
                 reflection.Type<AudioSource>( "audio_source" )
-                    .Field<&AudioSource::mSound>( "sound", { .mAssetKind = cSoundKind.data() } )
-                    .Field<&AudioSource::mBus>( "bus", { .mChoices = "music,sfx,ui,voice" } )
-                    .Field<&AudioSource::mVolume>( "volume", { .mMin = 0, .mMax = 2, .mFlags = FieldInfo::Slider } )
-                    .Field<&AudioSource::mPitch>( "pitch" )
-                    .Field<&AudioSource::mLoop>( "loop" )
-                    .Field<&AudioSource::mAutoplay>( "autoplay" )
-                    .Field<&AudioSource::mSpatial>( "spatial" )
-                    .Field<&AudioSource::mMinDistance>( "min_distance", { .mMin = 0 } )
-                    .Field<&AudioSource::mMaxDistance>( "max_distance", { .mMin = 0 } )
-                    .Field<&AudioSource::mRolloff>( "rolloff", { .mChoices = "natural,squared,linear" } );
-                reflection.Type<AudioListener>( "audio_listener" ).Field<&AudioListener::mActive>( "active" );
+                    .Note( "A sound the entity makes, from where it is or the same everywhere" )
+                    .Field<&AudioSource::mSound>(
+                        "sound", { .mTooltip = "The .wav, .flac or .mp3 file", .mAssetKind = cSoundKind.data() } )
+                    .Field<&AudioSource::mBus>(
+                        "bus", { .mTooltip = "The volume it is under: the player's settings turn each bus",
+                                 .mChoices = "music,sfx,ui,voice" } )
+                    .Field<&AudioSource::mVolume>(
+                        "volume",
+                        { .mMin = 0, .mMax = 2, .mFlags = FieldInfo::Slider, .mTooltip = "1 is as recorded" } )
+                    .Field<&AudioSource::mPitch>(
+                        "pitch", { .mTooltip = "1 is as recorded, 2 an octave higher and twice as fast" } )
+                    .Field<&AudioSource::mLoop>( "loop", { .mTooltip = "Starts again when it ends" } )
+                    .Field<&AudioSource::mAutoplay>(
+                        "autoplay",
+                        { .mTooltip = "Plays as soon as it is in the world; else its script calls play()" } )
+                    .Field<&AudioSource::mSpatial>(
+                        "spatial",
+                        { .mTooltip = "Heard from where the entity is; off, the same everywhere: music, a click" } )
+                    .Field<&AudioSource::mMinDistance>(
+                        "min_distance", { .mMin = 0, .mTooltip = "Meters: nearer than this it is at full volume" } )
+                    .Field<&AudioSource::mMaxDistance>(
+                        "max_distance", { .mMin = 0, .mTooltip = "Meters: from this on it is not heard" } )
+                    .Field<&AudioSource::mRolloff>(
+                        "rolloff",
+                        { .mTooltip =
+                              "How it fades between the two: natural fast near it, squared slower, linear evenly",
+                          .mChoices = "natural,squared,linear" } );
+                reflection.Type<AudioListener>( "audio_listener" )
+                    .Note( "Where the world is heard from; with none, from the first camera" )
+                    .Field<&AudioListener::mActive>( "active",
+                                                     { .mTooltip = "The first active one is listened from" } );
                 componentTypes.Add<AudioSource>( "audio" );
                 componentTypes.Add<AudioListener>( "audio" );
             },

@@ -218,7 +218,8 @@ struct VehicleGauges
 struct Collision
 {
     // Any name; bodies are told apart by it, and rays told what to miss.
-    Name mLayer = "default"_n;
+    // Declared: a file and the inspector write the name out.
+    Name mLayer = Name::Declare( "default" );
     // The layers it passes through. Either of two bodies ignoring the
     // other's layer is enough.
     vector<Name> mIgnores;

@@ -6,6 +6,10 @@ editing, Luau scripting, WebGPU rendering for desktop, web and mobile.
 The previous engine lives on as `bubble0.7`; this one is rebuilt from it a
 stage at a time, each stage closed by tests before the next.
 
+How to make things with it - light, physics, scripts, animation, UI, every
+component - is in [docs](docs/README.md) (in Russian; the component reference in
+English).
+
 ## Build
 
 Presets live in `CMakePresets.json`:

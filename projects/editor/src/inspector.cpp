@@ -69,6 +69,18 @@ Value TextValue( string_view text )
 constexpr ImVec4 cSet = EditorColor::cSet;
 constexpr ImVec4 cError = EditorColor::cError;
 
+// What the item before is, over as many lines as it takes: a description may
+// be long.
+void Explain( const char* text, ImGuiHoveredFlags flags = 0 )
+{
+    if ( text == nullptr or not ImGui::IsItemHovered( flags ) or not ImGui::BeginTooltip() )
+        return;
+    ImGui::PushTextWrapPos( ImGui::GetFontSize() * 28.0f );
+    ImGui::TextUnformatted( text );
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+
 using MaterialParamValue = pair<string, MaterialValue>;
 
 // What a material's bases give a parameter: the nearest that sets it.
@@ -1335,6 +1347,9 @@ void Inspector::Component( Document& document, Entity entity, const ComponentTyp
     const string name = type.mName.ToString();
     ImGui::PushID( name.c_str() );
     const bool open = ImGui::CollapsingHeader( FieldLabel( name ).c_str(), ImGuiTreeNodeFlags_DefaultOpen );
+    // After a moment: the header is passed over all the time.
+    Explain( Reflection::InfoOf( type.mType ).mNote, ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal );
+    Shown( name );
     if ( ImGui::BeginPopupContextItem( "component" ) )
     {
         const Value::Record component{ ValueField{ .mName = "component"_n, .mValue = Value( type.mName ) } };
@@ -1464,8 +1479,7 @@ void Inspector::Label( const Scene& scene, const Row& row, const FieldInfo& info
     ImGui::TextUnformatted( row.mLabel.c_str() );
     if ( row.mSet )
         ImGui::PopStyleColor();
-    if ( info.mTooltip != nullptr and ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", info.mTooltip );
+    Explain( info.mTooltip );
     if ( ImGui::BeginPopupContextItem( row.mPath.c_str() ) )
     {
         if ( row.mProp and ImGui::MenuItem( "Reset to Default", nullptr, false, row.mSet ) )
@@ -1807,11 +1821,13 @@ void Inspector::AddComponent( Document& document, Entity entity )
     if ( ImGui::IsWindowAppearing() )
         ImGui::SetKeyboardFocusHere();
     ImGui::InputTextWithHint( "##filter", "filter", &mFilter );
+    const ComponentTypes& types = document.GetComponentTypes();
     const auto add = [&]( Name type ) {
         if ( ImGui::Selectable( FieldLabel( type.ToString() ).c_str() ) )
             Run( "component.add", Args( { ValueField{ .mName = "component"_n, .mValue = Value( type ) } } ) );
+        Explain( Reflection::InfoOf( types.TryFind( type )->mType ).mNote );
     };
-    const vector<ComponentGroup> groups = ComponentsToAdd( document.GetComponentTypes(), scene, entity, mFilter );
+    const vector<ComponentGroup> groups = ComponentsToAdd( types, scene, entity, mFilter );
     // Each category a menu of its own; one typed for, everything that has
     // it under its category's heading, there to be seen at once.
     for ( const ComponentGroup& group : groups )

@@ -162,66 +162,100 @@ ModuleType RenderModule( AssetRegistry& assets )
         .mName = "render",
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
-                const FieldInfo color{ .mFlags = FieldInfo::Color };
-                const FieldInfo angle{ .mMin = 0, .mMax = 90, .mFlags = FieldInfo::Angle };
                 reflection.Type<Camera>( "camera" )
-                    .Field<&Camera::mFov>( "fov", { .mMin = 1, .mMax = 179, .mFlags = FieldInfo::Angle } )
-                    .Field<&Camera::mNear>( "near" )
-                    .Field<&Camera::mFar>( "far" );
+                    .Note( "What the game is seen through: the first one in the level. It looks down -Z" )
+                    .Field<&Camera::mFov>( "fov", { .mMin = 1,
+                                                    .mMax = 179,
+                                                    .mFlags = FieldInfo::Angle,
+                                                    .mTooltip = "The angle it sees, bottom to top" } )
+                    .Field<&Camera::mNear>( "near", { .mTooltip = "Meters: nothing nearer is drawn" } )
+                    .Field<&Camera::mFar>( "far", { .mTooltip = "Meters: nothing farther is drawn" } );
                 reflection.Type<DirectionalLight>( "directional_light" )
-                    .Field<&DirectionalLight::mColor>( "color", color )
-                    .Field<&DirectionalLight::mIntensity>( "intensity" )
-                    .Field<&DirectionalLight::mShadows>( "shadows" )
+                    .Note( "A light as far as the sun, shining down -Z; the first one is the sun in the sky" )
+                    .Field<&DirectionalLight::mColor>( "color",
+                                                       { .mFlags = FieldInfo::Color, .mTooltip = "The light's color" } )
+                    .Field<&DirectionalLight::mIntensity>( "intensity", { .mTooltip = "How bright it is" } )
+                    .Field<&DirectionalLight::mShadows>(
+                        "shadows", { .mTooltip = "The first directional light with it on casts shadows" } )
                     .Field<&DirectionalLight::mShadowDistance>(
                         "shadow_distance", { .mMin = 1,
                                              .mMax = 2000,
                                              .mTooltip = "How far from the camera its shadows are drawn, in meters: "
-                                                         "the shorter, the finer they are." } );
+                                                         "the shorter, the finer they are" } );
                 reflection.Type<PointLight>( "point_light" )
-                    .Field<&PointLight::mColor>( "color", color )
-                    .Field<&PointLight::mIntensity>( "intensity" )
-                    .Field<&PointLight::mRange>( "range" )
-                    .Field<&PointLight::mShadows>(
-                        "shadows",
-                        { .mTooltip = "The dearest of shadows: drawn six times. For the lamps nearest the camera." } );
+                    .Note( "A lamp: light every way from the entity, fading out by its range" )
+                    .Field<&PointLight::mColor>( "color",
+                                                 { .mFlags = FieldInfo::Color, .mTooltip = "The light's color" } )
+                    .Field<&PointLight::mIntensity>( "intensity", { .mTooltip = "How bright it is" } )
+                    .Field<&PointLight::mRange>( "range", { .mTooltip = "Meters: how far its light goes" } )
+                    .Field<&PointLight::mShadows>( "shadows",
+                                                   { .mTooltip = "Not through walls. The dearest of shadows, drawn six "
+                                                                 "times: for the 4 lamps nearest the camera" } );
                 reflection.Type<SpotLight>( "spot_light" )
-                    .Field<&SpotLight::mColor>( "color", color )
-                    .Field<&SpotLight::mIntensity>( "intensity" )
-                    .Field<&SpotLight::mRange>( "range" )
-                    .Field<&SpotLight::mInnerAngle>( "inner_angle", angle )
-                    .Field<&SpotLight::mOuterAngle>( "outer_angle", angle )
-                    .Field<&SpotLight::mShadows>( "shadows",
-                                                  { .mTooltip = "Drawn for the lamps nearest the camera." } );
+                    .Note( "A lamp that shines in a cone down -Z" )
+                    .Field<&SpotLight::mColor>( "color",
+                                                { .mFlags = FieldInfo::Color, .mTooltip = "The light's color" } )
+                    .Field<&SpotLight::mIntensity>( "intensity", { .mTooltip = "How bright it is" } )
+                    .Field<&SpotLight::mRange>( "range", { .mTooltip = "Meters: how far its light goes" } )
+                    .Field<&SpotLight::mInnerAngle>( "inner_angle", { .mMin = 0,
+                                                                      .mMax = 90,
+                                                                      .mFlags = FieldInfo::Angle,
+                                                                      .mTooltip = "From the axis: full light inside" } )
+                    .Field<&SpotLight::mOuterAngle>(
+                        "outer_angle",
+                        { .mMin = 0,
+                          .mMax = 90,
+                          .mFlags = FieldInfo::Angle,
+                          .mTooltip = "From the axis: no light outside, fading from the inner angle on" } )
+                    .Field<&SpotLight::mShadows>(
+                        "shadows", { .mTooltip = "Not through walls. Drawn for the 8 lamps nearest the camera" } );
                 reflection.Type<Sky>( "sky" )
-                    .Field<&Sky::mZenith>( "zenith", color )
-                    .Field<&Sky::mHorizon>( "horizon", color )
-                    .Field<&Sky::mGround>( "ground", color )
-                    .Field<&Sky::mIntensity>( "intensity", { .mMin = 0, .mMax = 10, .mTooltip = "How bright it is." } )
-                    .Field<&Sky::mLight>( "light", { .mMin = 0,
-                                                     .mMax = 4,
-                                                     .mTooltip = "How much of it lights surfaces and shows in them: "
-                                                                 "less for a level indoors." } )
+                    .Note( "What is behind everything and lights it from all around; metals reflect it. The level's "
+                           "first counts, and with none there is a default one" )
+                    .Field<&Sky::mZenith>( "zenith", { .mFlags = FieldInfo::Color, .mTooltip = "Its color overhead" } )
+                    .Field<&Sky::mHorizon>( "horizon",
+                                            { .mFlags = FieldInfo::Color, .mTooltip = "Its color at the horizon" } )
+                    .Field<&Sky::mGround>( "ground",
+                                           { .mFlags = FieldInfo::Color,
+                                             .mTooltip = "Its color below: what lights surfaces that face down" } )
+                    .Field<&Sky::mIntensity>(
+                        "intensity", { .mMin = 0, .mMax = 10, .mTooltip = "How bright it is, and its light with it" } )
+                    .Field<&Sky::mLight>(
+                        "light",
+                        { .mMin = 0,
+                          .mMax = 4,
+                          .mTooltip = "How much of it lights surfaces and shows in them: less for a level indoors" } )
                     .Field<&Sky::mSunSize>( "sun_size", { .mMin = 0,
                                                           .mMax = 45,
                                                           .mFlags = FieldInfo::Angle,
-                                                          .mTooltip = "The sun's radius; 0 shows none." } );
+                                                          .mTooltip = "The sun's radius; 0 shows none" } );
                 reflection.Type<SkyZone>( "sky_zone" )
-                    .Field<&SkyZone::mSize>( "size", { .mTooltip = "The room between its walls, in meters." } )
+                    .Note( "A box the sky's light does not fill: a room, a cave. A smaller zone inside a larger one "
+                           "has its own way there" )
+                    .Field<&SkyZone::mSize>( "size", { .mTooltip = "The room between its walls, in meters" } )
                     .Field<&SkyZone::mLight>( "light", { .mMin = 0,
                                                          .mMax = 1,
                                                          .mFlags = FieldInfo::Slider,
-                                                         .mTooltip = "How much of the sky's light is let in." } )
-                    .Field<&SkyZone::mColor>(
-                        "color", { .mFlags = FieldInfo::Color, .mTooltip = "Its own light, from all around." } )
-                    .Field<&SkyZone::mFade>( "fade",
-                                             { .mMin = 0,
-                                               .mMax = 100,
-                                               .mTooltip = "How far outside, in meters, the sky is back in full." } );
+                                                         .mTooltip = "How much of the sky's light is let in: 0 none" } )
+                    .Field<&SkyZone::mColor>( "color",
+                                              { .mFlags = FieldInfo::Color,
+                                                .mTooltip = "Its own light, from all around, so shade is not black" } )
+                    .Field<&SkyZone::mFade>(
+                        "fade", { .mMin = 0,
+                                  .mMax = 100,
+                                  .mTooltip = "How far outside the box, in meters, the sky is back in full" } );
                 reflection.Type<Model>( "model" )
-                    .Field<&Model::mAsset>( "asset", { .mAssetKind = cModelKind.data() } )
-                    .Field<&Model::mMaterials>( "materials", { .mAssetKind = cMaterialKind.data() } )
-                    .Field<&Model::mTint>( "tint", color )
-                    .Field<&Model::mCastsShadows>( "casts_shadows" );
+                    .Note( "A model drawn where the entity is" )
+                    .Field<&Model::mAsset>( "asset", { .mTooltip = "The model's file: .glb, .gltf, .fbx, .obj",
+                                                       .mAssetKind = cModelKind.data() } )
+                    .Field<&Model::mMaterials>(
+                        "materials",
+                        { .mTooltip = "One for each of its meshes, in order; an empty one is the standard material",
+                          .mAssetKind = cMaterialKind.data() } )
+                    .Field<&Model::mTint>(
+                        "tint", { .mFlags = FieldInfo::Color, .mTooltip = "Its colors are multiplied by it" } )
+                    .Field<&Model::mCastsShadows>( "casts_shadows",
+                                                   { .mTooltip = "Off, light goes through it: a lamp's shade" } );
                 // Scripts draw too: debug_draw.line( from, to, color ).
                 reflection.Type<DebugDraw>( "debug_draw" )
                     .Service()

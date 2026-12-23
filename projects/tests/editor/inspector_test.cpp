@@ -189,6 +189,25 @@ TEST_CASE( "The inspector shows a component's fields by kind, and a drag across 
     CHECK( not ui.GetScene().Get<DirectionalLight>( sun ).mShadows );
 }
 
+TEST_CASE( "A component's header, resting under the pointer, says what the component is" )
+{
+    Ui ui;
+    ui.Select( "/lamp" );
+    const auto explained = [] {
+        return ranges::any_of( ImGui::GetCurrentContext()->Windows, []( const ImGuiWindow* window ) {
+            return ( window->Flags & ImGuiWindowFlags_Tooltip ) != 0 and window->Active;
+        } );
+    };
+    ui.MoveTo( ui.Where( "point_light" ) );
+    CHECK( not explained() );
+    for ( int frame = 0; frame < 60; ++frame )
+        ui.Frame();
+    CHECK( explained() );
+    // Elsewhere, it goes.
+    ui.MoveTo( vec2( 490.0f, 890.0f ) );
+    CHECK( not explained() );
+}
+
 TEST_CASE( "The inspector renames the entity when its name is left, as one step" )
 {
     Ui ui;

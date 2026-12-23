@@ -926,9 +926,14 @@ ModuleType AnimationModule( AssetRegistry& assets )
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
                 reflection.Type<Animator>( "animator" )
-                    .Field<&Animator::mGraph>( "graph", { .mAssetKind = cAnimationGraphKind.data() } )
-                    .Field<&Animator::mSpeed>( "speed" );
-                reflection.Type<BoneAttachment>( "bone_attachment" ).Field<&BoneAttachment::mBone>( "bone" );
+                    .Note( "Plays an animation graph (.anim) on the entity's model" )
+                    .Field<&Animator::mGraph>( "graph",
+                                               { .mTooltip = "The .anim file: its states, clips and transitions",
+                                                 .mAssetKind = cAnimationGraphKind.data() } )
+                    .Field<&Animator::mSpeed>( "speed", { .mTooltip = "1 as made, 0 stands still" } );
+                reflection.Type<BoneAttachment>( "bone_attachment" )
+                    .Note( "Hangs the entity on a bone of its parent's animated model: a sword in a hand" )
+                    .Field<&BoneAttachment::mBone>( "bone", { .mTooltip = "The bone's name in the model" } );
                 componentTypes.Add<Animator>( "animation" );
                 componentTypes.Add<BoneAttachment>( "animation" );
             },

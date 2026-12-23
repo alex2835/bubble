@@ -436,8 +436,11 @@ ModuleType ScriptModule( AssetRegistry& assets, ScriptModuleOptions options )
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
                 reflection.Type<Script>( "script" )
-                    .Field<&Script::mAsset>( "asset", { .mAssetKind = cScriptKind.data() } )
-                    .Field<&Script::mProps>( "props" );
+                    .Note( "Runs a .luau file on the entity, with values of its own for the props the file declares" )
+                    .Field<&Script::mAsset>( "asset",
+                                             { .mTooltip = "The .luau file", .mAssetKind = cScriptKind.data() } )
+                    .Field<&Script::mProps>( "props",
+                                             { .mTooltip = "The props this entity sets otherwise than the file" } );
                 componentTypes.Add<Script>( "scripts" );
             },
         .mCreate = [&assets, options = std::move( options )]( World& world ) -> Scope<Module> {

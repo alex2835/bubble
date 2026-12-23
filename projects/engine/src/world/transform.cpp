@@ -106,9 +106,14 @@ ModuleType TransformModule()
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
                 reflection.Type<Transform>( "transform" )
-                    .Field<&Transform::mPosition>( "position" )
-                    .Field<&Transform::mRotation>( "rotation", { .mFlags = FieldInfo::Angle } )
-                    .Field<&Transform::mScale>( "scale" );
+                    .Note( "Where the entity is, relative to its parent. Forward is -Z, up is +Y; angles turn about Y, "
+                           "then X, then Z" )
+                    .Field<&Transform::mPosition>( "position", { .mTooltip = "In meters, from the parent" } )
+                    .Field<&Transform::mRotation>(
+                        "rotation",
+                        { .mFlags = FieldInfo::Angle,
+                          .mTooltip = "Pitch about X, yaw about Y, roll about Z. Radians in scripts and files" } )
+                    .Field<&Transform::mScale>( "scale", { .mTooltip = "How many times larger along each axis" } );
                 componentTypes.Add<Transform>( "general" );
             },
         .mCreate = []( World& world ) -> Scope<Module> { return CreateScope<Transforms>( world ); },

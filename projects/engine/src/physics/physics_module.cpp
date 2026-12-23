@@ -2430,18 +2430,33 @@ ModuleType PhysicsModule( AssetRegistry& assets )
         .mName = "physics",
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
-                reflection.Type<BoxCollider>( "box_collider" ).Field<&BoxCollider::mSize>( "size" );
-                reflection.Type<SphereCollider>( "sphere_collider" ).Field<&SphereCollider::mRadius>( "radius" );
+                reflection.Type<BoxCollider>( "box_collider" )
+                    .Note( "A box for physics, about the entity. With no rigid_body it stands still: floors, walls" )
+                    .Field<&BoxCollider::mSize>( "size", { .mTooltip = "In meters, times the entity's scale" } );
+                reflection.Type<SphereCollider>( "sphere_collider" )
+                    .Note( "A sphere for physics; the largest of the entity's scales counts" )
+                    .Field<&SphereCollider::mRadius>( "radius", { .mTooltip = "In meters, times the entity's scale" } );
                 reflection.Type<CapsuleCollider>( "capsule_collider" )
-                    .Field<&CapsuleCollider::mRadius>( "radius" )
-                    .Field<&CapsuleCollider::mHeight>( "height" );
+                    .Note( "An upright capsule for physics, centered on the entity" )
+                    .Field<&CapsuleCollider::mRadius>( "radius", { .mTooltip = "In meters, times the entity's scale" } )
+                    .Field<&CapsuleCollider::mHeight>(
+                        "height", { .mTooltip = "From end to end in meters, the round ends included" } );
                 reflection.Type<ConvexCollider>( "convex_collider" )
-                    .Field<&ConvexCollider::mModel>( "model", { .mAssetKind = cModelKind.data() } );
+                    .Note( "A model's points wrapped tight, for a body that moves: a barrel, a rock" )
+                    .Field<&ConvexCollider::mModel>(
+                        "model", { .mTooltip = "The model whose points it wraps", .mAssetKind = cModelKind.data() } );
                 reflection.Type<MeshCollider>( "mesh_collider" )
-                    .Field<&MeshCollider::mModel>( "model", { .mAssetKind = cModelKind.data() } );
+                    .Note( "A model's own triangles, for what never moves: the level's ground" )
+                    .Field<&MeshCollider::mModel>(
+                        "model", { .mTooltip = "The model whose triangles it is", .mAssetKind = cModelKind.data() } );
                 reflection.Type<Collision>( "collision" )
-                    .Field<&Collision::mLayer>( "layer", { .mTooltip = "Any name: \"player\", \"bullet\"" } )
-                    .Field<&Collision::mIgnores>( "ignores", { .mTooltip = "The layers it passes through" } )
+                    .Note( "How the entity's body meets others: its layer, what it passes through, whether it is a "
+                           "trigger. On the entity whose body it is, not on a part of one" )
+                    .Field<&Collision::mLayer>(
+                        "layer", { .mTooltip = "Any name: player, bullet. Others ignore it by this name" } )
+                    .Field<&Collision::mIgnores>(
+                        "ignores",
+                        { .mTooltip = "The layers it passes through; one of the two ignoring the other is enough" } )
                     .Field<&Collision::mTrigger>(
                         "trigger",
                         { .mTooltip = "Stops nothing, tells who is in it: on_trigger_enter, on_trigger_exit" } )
@@ -2450,59 +2465,123 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                                       .mMax = 1,
                                       .mFlags = FieldInfo::Slider,
                                       .mTooltip = "Of a body that stands still: a rigid_body has its own" } )
-                    .Field<&Collision::mRestitution>(
-                        "restitution", { .mMin = 0,
-                                         .mMax = 1,
-                                         .mFlags = FieldInfo::Slider,
-                                         .mTooltip = "Of a body that stands still: a rigid_body has its own" } );
+                    .Field<&Collision::mRestitution>( "restitution",
+                                                      { .mMin = 0,
+                                                        .mMax = 1,
+                                                        .mFlags = FieldInfo::Slider,
+                                                        .mTooltip = "How much it bounces things back. Of a body that "
+                                                                    "stands still: a rigid_body has its own" } );
                 reflection.Type<RigidBody>( "rigid_body" )
-                    .Field<&RigidBody::mMass>( "mass" )
-                    .Field<&RigidBody::mFriction>( "friction", { .mMin = 0, .mMax = 1, .mFlags = FieldInfo::Slider } )
+                    .Note( "Makes the colliders on the entity and under it one body that moves" )
+                    .Field<&RigidBody::mMass>( "mass", { .mTooltip = "Kilograms" } )
+                    .Field<&RigidBody::mFriction>( "friction", { .mMin = 0,
+                                                                 .mMax = 1,
+                                                                 .mFlags = FieldInfo::Slider,
+                                                                 .mTooltip = "0 slides as on ice, 1 grips" } )
                     .Field<&RigidBody::mRestitution>( "restitution",
-                                                      { .mMin = 0, .mMax = 1, .mFlags = FieldInfo::Slider } )
-                    .Field<&RigidBody::mLinearDamping>( "linear_damping" )
-                    .Field<&RigidBody::mAngularDamping>( "angular_damping" )
-                    .Field<&RigidBody::mGravityScale>( "gravity_scale" )
-                    .Field<&RigidBody::mKinematic>( "kinematic" );
+                                                      { .mMin = 0,
+                                                        .mMax = 1,
+                                                        .mFlags = FieldInfo::Slider,
+                                                        .mTooltip = "0 does not bounce, 1 bounces back as fast" } )
+                    .Field<&RigidBody::mLinearDamping>( "linear_damping",
+                                                        { .mTooltip = "How fast it slows by itself; 0 never" } )
+                    .Field<&RigidBody::mAngularDamping>(
+                        "angular_damping", { .mTooltip = "How fast its turning slows by itself; 0 never" } )
+                    .Field<&RigidBody::mGravityScale>( "gravity_scale",
+                                                       { .mTooltip = "How many times gravity pulls it; 0 floats" } )
+                    .Field<&RigidBody::mKinematic>(
+                        "kinematic",
+                        { .mTooltip =
+                              "Moved by its transform alone, pushing what is in its way: a lift, a platform" } );
                 reflection.Type<CharacterController>( "character_controller" )
-                    .Field<&CharacterController::mRadius>( "radius" )
-                    .Field<&CharacterController::mHeight>( "height" )
+                    .Note( "A character that walks, moved by the velocity its script sets; its origin is at its feet. "
+                           "Gravity is the script's to add" )
+                    .Field<&CharacterController::mRadius>( "radius", { .mTooltip = "Meters" } )
+                    .Field<&CharacterController::mHeight>(
+                        "height", { .mTooltip = "Meters, from its feet to the top of its head" } )
                     .Field<&CharacterController::mMaxSlope>( "max_slope",
-                                                             { .mMin = 0, .mMax = 90, .mFlags = FieldInfo::Angle } )
-                    .Field<&CharacterController::mStepHeight>( "step_height" )
-                    .Field<&CharacterController::mMass>( "mass" );
+                                                             { .mMin = 0,
+                                                               .mMax = 90,
+                                                               .mFlags = FieldInfo::Angle,
+                                                               .mTooltip = "The steepest ground it stands on" } )
+                    .Field<&CharacterController::mStepHeight>( "step_height",
+                                                               { .mTooltip = "Meters: the highest step it climbs" } )
+                    .Field<&CharacterController::mMass>( "mass",
+                                                         { .mTooltip = "Kilograms it presses with on a body it stands "
+                                                                       "on; keep it within about ten times theirs" } );
                 reflection.Type<Vehicle>( "vehicle" )
-                    .Field<&Vehicle::mEngineTorque>( "engine_torque", { .mTooltip = "Newton-metres at the engine" } )
-                    .Field<&Vehicle::mMaxRpm>( "max_rpm" )
-                    .Field<&Vehicle::mMassOffset>( "mass_offset",
-                                                   { .mTooltip = "Where its weight is, from its origin: lower rolls "
-                                                                 "over less" } )
-                    .Field<&Vehicle::mMaxTilt>( "max_tilt", { .mMin = 0, .mMax = 180, .mFlags = FieldInfo::Angle } )
-                    .Field<&Vehicle::mThrottle>( "throttle", { .mMin = -1, .mMax = 1, .mFlags = FieldInfo::Slider } )
-                    .Field<&Vehicle::mSteer>( "steer", { .mMin = -1, .mMax = 1, .mFlags = FieldInfo::Slider } )
-                    .Field<&Vehicle::mBrake>( "brake", { .mMin = 0, .mMax = 1, .mFlags = FieldInfo::Slider } )
-                    .Field<&Vehicle::mHandbrake>( "handbrake", { .mMin = 0, .mMax = 1, .mFlags = FieldInfo::Slider } );
+                    .Note( "A body on wheels: the entities under it with a vehicle_wheel. It drives down -Z" )
+                    .Field<&Vehicle::mEngineTorque>( "engine_torque",
+                                                     { .mTooltip = "Newton-meters at the engine: how hard it pulls" } )
+                    .Field<&Vehicle::mMaxRpm>(
+                        "max_rpm",
+                        { .mTooltip = "How fast the engine turns at most: higher goes faster in each gear" } )
+                    .Field<&Vehicle::mMassOffset>(
+                        "mass_offset", { .mTooltip = "Where its weight is, from its origin: lower rolls over less" } )
+                    .Field<&Vehicle::mMaxTilt>( "max_tilt",
+                                                { .mMin = 0,
+                                                  .mMax = 180,
+                                                  .mFlags = FieldInfo::Angle,
+                                                  .mTooltip = "How far it leans at most; 180 lets it overturn" } )
+                    .Field<&Vehicle::mThrottle>(
+                        "throttle", { .mMin = -1,
+                                      .mMax = 1,
+                                      .mFlags = FieldInfo::Slider,
+                                      .mTooltip = "The driver's, for a script to set: -1 back, 1 forward" } )
+                    .Field<&Vehicle::mSteer>( "steer",
+                                              { .mMin = -1,
+                                                .mMax = 1,
+                                                .mFlags = FieldInfo::Slider,
+                                                .mTooltip = "The driver's, for a script to set: -1 left, 1 right" } )
+                    .Field<&Vehicle::mBrake>( "brake", { .mMin = 0,
+                                                         .mMax = 1,
+                                                         .mFlags = FieldInfo::Slider,
+                                                         .mTooltip = "The driver's, for a script to set: 0 to 1" } )
+                    .Field<&Vehicle::mHandbrake>( "handbrake",
+                                                  { .mMin = 0,
+                                                    .mMax = 1,
+                                                    .mFlags = FieldInfo::Slider,
+                                                    .mTooltip = "The driver's, for a script to set: 0 to 1" } );
                 reflection.Type<VehicleWheel>( "vehicle_wheel" )
-                    .Field<&VehicleWheel::mRadius>( "radius" )
-                    .Field<&VehicleWheel::mWidth>( "width" )
+                    .Note( "A wheel of the vehicle above it, where the entity is with the suspension hanging; the "
+                           "entity's children turn with it" )
+                    .Field<&VehicleWheel::mRadius>( "radius", { .mTooltip = "Meters" } )
+                    .Field<&VehicleWheel::mWidth>( "width", { .mTooltip = "Meters" } )
                     .Field<&VehicleWheel::mSuspension>( "suspension",
-                                                        { .mTooltip = "How far it rises from where it is placed" } )
+                                                        { .mTooltip = "Meters it rises from where it is placed" } )
                     .Field<&VehicleWheel::mStiffness>(
-                        "stiffness", { .mTooltip = "How many times a second the suspension springs" } )
-                    .Field<&VehicleWheel::mDamping>( "damping", { .mMin = 0, .mMax = 2, .mFlags = FieldInfo::Slider } )
+                        "stiffness",
+                        { .mTooltip = "How many times a second the suspension springs: higher is harder" } )
+                    .Field<&VehicleWheel::mDamping>(
+                        "damping", { .mMin = 0,
+                                     .mMax = 2,
+                                     .mFlags = FieldInfo::Slider,
+                                     .mTooltip = "How soon the suspension settles: 1 with no swinging" } )
                     .Field<&VehicleWheel::mMaxSteer>( "max_steer",
-                                                      { .mMin = 0, .mMax = 80, .mFlags = FieldInfo::Angle } )
-                    .Field<&VehicleWheel::mDrive>( "drive" )
-                    .Field<&VehicleWheel::mHandbrake>( "handbrake" )
-                    .Field<&VehicleWheel::mBrakeTorque>( "brake_torque" )
-                    .Field<&VehicleWheel::mGrip>( "grip", { .mMin = 0, .mMax = 3, .mFlags = FieldInfo::Slider } );
+                                                      { .mMin = 0,
+                                                        .mMax = 80,
+                                                        .mFlags = FieldInfo::Angle,
+                                                        .mTooltip = "How far it turns; 0 does not steer" } )
+                    .Field<&VehicleWheel::mDrive>( "drive", { .mTooltip = "The engine turns it" } )
+                    .Field<&VehicleWheel::mHandbrake>( "handbrake", { .mTooltip = "The hand brake holds it" } )
+                    .Field<&VehicleWheel::mBrakeTorque>( "brake_torque",
+                                                         { .mTooltip = "Newton-meters its brake holds with" } )
+                    .Field<&VehicleWheel::mGrip>( "grip",
+                                                  { .mMin = 0,
+                                                    .mMax = 3,
+                                                    .mFlags = FieldInfo::Slider,
+                                                    .mTooltip = "The tyre's friction: 1 a road car's, less drifts" } );
                 reflection.Type<Ragdoll>( "ragdoll" )
+                    .Note( "Lets a skinned model's bones fall as bodies while it is active" )
                     .Field<&Ragdoll::mActive>( "active", { .mTooltip = "On, the bones fall as bodies" } )
-                    .Field<&Ragdoll::mMass>( "mass" )
+                    .Field<&Ragdoll::mMass>( "mass", { .mTooltip = "Kilograms, shared among the bones" } )
                     .Field<&Ragdoll::mThickness>( "thickness",
-                                                  { .mMin = 0.05f, .mMax = 0.6f, .mFlags = FieldInfo::Slider } )
+                                                  { .mMin = 0.05f,
+                                                    .mMax = 0.6f,
+                                                    .mFlags = FieldInfo::Slider,
+                                                    .mTooltip = "A bone's radius as a share of its length" } )
                     .Field<&Ragdoll::mMinBone>( "min_bone",
-                                                { .mTooltip = "Metres: a shorter bone rides on the one above" } )
+                                                { .mTooltip = "Meters: a shorter bone rides on the one above" } )
                     .Field<&Ragdoll::mSwing>( "swing",
                                               { .mMin = 0,
                                                 .mMax = 180,
@@ -2514,24 +2593,53 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                                                 .mFlags = FieldInfo::Angle,
                                                 .mTooltip = "A bone of a name it does not know: how far it twists" } );
                 reflection.Type<Joint>( "joint" )
-                    .Field<&Joint::mKind>( "kind", { .mChoices = "fixed,hinge,slider,distance,swing_twist" } )
+                    .Note( "Holds the entity's body to another's, or to the world: a door, a rope, a shoulder" )
+                    .Field<&Joint::mKind>(
+                        "kind", { .mTooltip = "fixed welds; hinge turns about the axis; slider goes along it; distance "
+                                              "keeps two points apart; swing_twist is a shoulder",
+                                  .mChoices = "fixed,hinge,slider,distance,swing_twist" } )
                     .Field<&Joint::mConnected>(
                         "connected", { .mTooltip = "What it holds the entity to; none: the world where it is" } )
                     .Field<&Joint::mAnchor>( "anchor", { .mTooltip = "Where, in the entity's own space" } )
-                    .Field<&Joint::mAxis>( "axis", { .mTooltip = "A hinge's axis, a slider's line, a twist's axis" } )
+                    .Field<&Joint::mAxis>(
+                        "axis",
+                        { .mTooltip = "A hinge's axis, a slider's line, a twist's axis, in the entity's own space" } )
                     .Field<&Joint::mConnectedAnchor>(
                         "connected_anchor", { .mTooltip = "distance: the other end, in the connected entity's space" } )
-                    .Field<&Joint::mMin>( "min", { .mTooltip = "The lower limit: radians, or metres; equal: none" } )
-                    .Field<&Joint::mMax>( "max", { .mTooltip = "The upper limit: radians, or metres; equal: none" } )
-                    .Field<&Joint::mSwing>( "swing", { .mMin = 0, .mMax = 180, .mFlags = FieldInfo::Angle } )
+                    .Field<&Joint::mMin>(
+                        "min", { .mTooltip = "The lower limit, from how it stood when made: radians or meters, 0 at "
+                                             "most. Equal to max: no limits. distance: the shortest" } )
+                    .Field<&Joint::mMax>( "max",
+                                          { .mTooltip = "The upper limit, from how it stood when made: radians or "
+                                                        "meters. distance: the longest; both 0: as far as it is" } )
+                    .Field<&Joint::mSwing>( "swing", { .mMin = 0,
+                                                       .mMax = 180,
+                                                       .mFlags = FieldInfo::Angle,
+                                                       .mTooltip = "swing_twist: how far it swings off its axis" } )
                     .Field<&Joint::mSpring>( "spring",
                                              { .mTooltip = "How many times a second a limit springs back; 0 rigid" } )
-                    .Field<&Joint::mDamping>( "damping", { .mMin = 0, .mMax = 2, .mFlags = FieldInfo::Slider } )
-                    .Field<&Joint::mMotor>( "motor", { .mChoices = "off,velocity,position" } )
-                    .Field<&Joint::mTarget>( "target", { .mTooltip = "A velocity, or a position from the rest" } )
-                    .Field<&Joint::mMaxForce>( "max_force" )
-                    .Field<&Joint::mBreakForce>( "break_force", { .mTooltip = "Newtons it bears; 0 never breaks" } )
-                    .Field<&Joint::mCollide>( "collide" );
+                    .Field<&Joint::mDamping>(
+                        "damping", { .mMin = 0,
+                                     .mMax = 2,
+                                     .mFlags = FieldInfo::Slider,
+                                     .mTooltip = "How soon the spring settles: 0 never, 1 with no swinging" } )
+                    .Field<&Joint::mMotor>(
+                        "motor",
+                        { .mTooltip =
+                              "velocity turns or moves at the target, position holds the target; off lets it go free",
+                          .mChoices = "off,velocity,position" } )
+                    .Field<&Joint::mTarget>(
+                        "target",
+                        { .mTooltip =
+                              "Radians or meters: a second for a velocity motor, from the rest for a position one" } )
+                    .Field<&Joint::mMaxForce>(
+                        "max_force",
+                        { .mTooltip = "The most the motor pushes with: newtons, or newton-meters when it turns" } )
+                    .Field<&Joint::mBreakForce>(
+                        "break_force",
+                        { .mTooltip = "Newtons it bears before it breaks, calling on_joint_break; 0 never breaks" } )
+                    .Field<&Joint::mCollide>(
+                        "collide", { .mTooltip = "Whether the two bodies it holds collide with each other" } );
                 componentTypes.Add<BoxCollider>( "colliders" );
                 componentTypes.Add<SphereCollider>( "colliders" );
                 componentTypes.Add<CapsuleCollider>( "colliders" );

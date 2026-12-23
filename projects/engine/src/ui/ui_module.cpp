@@ -952,62 +952,100 @@ ModuleType UiModule( AssetRegistry& assets )
         .mName = "ui",
         .mDescribe =
             []( Reflection& reflection, ComponentTypes& componentTypes ) {
-                const FieldInfo color{ .mFlags = FieldInfo::Color };
                 reflection.Type<UiCanvas>( "ui_canvas" )
-                    .Field<&UiCanvas::mWidth>( "width" )
-                    .Field<&UiCanvas::mHeight>( "height" )
-                    .Field<&UiCanvas::mWorld>( "world" )
-                    .Field<&UiCanvas::mPixelsPerUnit>( "pixels_per_unit" )
-                    .Field<&UiCanvas::mNavigation>( "navigation" )
-                    .Field<&UiCanvas::mOrder>( "order" );
+                    .Note( "Where a UI is: over the screen, or in the world at the entity. UI elements go under it" )
+                    .Field<&UiCanvas::mWidth>( "width", { .mTooltip = "In the world: its width in its pixels" } )
+                    .Field<&UiCanvas::mHeight>( "height",
+                                                { .mTooltip = "How many pixels high it is, whatever the screen: on the "
+                                                              "screen its width follows the screen's shape" } )
+                    .Field<&UiCanvas::mWorld>(
+                        "world", { .mTooltip = "In the world at the entity, instead of over the screen" } )
+                    .Field<&UiCanvas::mPixelsPerUnit>(
+                        "pixels_per_unit", { .mTooltip = "In the world: how many of its pixels are a meter" } )
+                    .Field<&UiCanvas::mNavigation>(
+                        "navigation",
+                        { .mTooltip = "The arrows and a gamepad's pad move between its buttons; off for a HUD" } )
+                    .Field<&UiCanvas::mOrder>( "order", { .mTooltip = "The higher is over the others" } );
                 reflection.Type<UiRect>( "ui_rect" )
-                    .Field<&UiRect::mWidth>( "width" )
-                    .Field<&UiRect::mHeight>( "height" )
-                    .Field<&UiRect::mMinWidth>( "min_width" )
-                    .Field<&UiRect::mMinHeight>( "min_height" )
-                    .Field<&UiRect::mPosition>( "position", { .mChoices = "relative,absolute" } )
-                    .Field<&UiRect::mLeft>( "left" )
-                    .Field<&UiRect::mTop>( "top" )
-                    .Field<&UiRect::mRight>( "right" )
-                    .Field<&UiRect::mBottom>( "bottom" )
-                    .Field<&UiRect::mMargin>( "margin" )
-                    .Field<&UiRect::mPadding>( "padding" )
-                    .Field<&UiRect::mDirection>( "direction", { .mChoices = "column,row" } )
+                    .Note( "An element's box, laid out among its siblings by flexbox. A length is auto, pixels (120) "
+                           "or a share of the parent (50%); empty is not set" )
+                    .Field<&UiRect::mWidth>( "width", { .mTooltip = "auto, 120 or 50%" } )
+                    .Field<&UiRect::mHeight>( "height", { .mTooltip = "auto, 120 or 50%" } )
+                    .Field<&UiRect::mMinWidth>( "min_width", { .mTooltip = "No narrower than this: 120 or 50%" } )
+                    .Field<&UiRect::mMinHeight>( "min_height", { .mTooltip = "No lower than this: 120 or 50%" } )
+                    .Field<&UiRect::mPosition>(
+                        "position",
+                        { .mTooltip =
+                              "relative goes in the row or column; absolute is placed by left, top, right and bottom",
+                          .mChoices = "relative,absolute" } )
+                    .Field<&UiRect::mLeft>( "left", { .mTooltip = "absolute: from the parent's left edge" } )
+                    .Field<&UiRect::mTop>( "top", { .mTooltip = "absolute: from the parent's top edge" } )
+                    .Field<&UiRect::mRight>( "right", { .mTooltip = "absolute: from the parent's right edge" } )
+                    .Field<&UiRect::mBottom>( "bottom", { .mTooltip = "absolute: from the parent's bottom edge" } )
+                    .Field<&UiRect::mMargin>( "margin", { .mTooltip = "Pixels kept free around it" } )
+                    .Field<&UiRect::mPadding>( "padding", { .mTooltip = "Pixels between its edges and its children" } )
+                    .Field<&UiRect::mDirection>(
+                        "direction",
+                        { .mTooltip = "Its children go down (column) or across (row)", .mChoices = "column,row" } )
                     .Field<&UiRect::mJustify>(
-                        "justify", { .mChoices = "start,center,end,space_between,space_around,space_evenly" } )
-                    .Field<&UiRect::mAlign>( "align", { .mChoices = "stretch,start,center,end" } )
-                    .Field<&UiRect::mAlignSelf>( "align_self", { .mChoices = "auto,stretch,start,center,end" } )
-                    .Field<&UiRect::mGrow>( "grow" )
-                    .Field<&UiRect::mShrink>( "shrink" )
-                    .Field<&UiRect::mGap>( "gap" )
-                    .Field<&UiRect::mVisible>( "visible" );
+                        "justify", { .mTooltip = "How its children are set out along the direction",
+                                     .mChoices = "start,center,end,space_between,space_around,space_evenly" } )
+                    .Field<&UiRect::mAlign>( "align", { .mTooltip = "How its children are placed across the direction",
+                                                        .mChoices = "stretch,start,center,end" } )
+                    .Field<&UiRect::mAlignSelf>( "align_self",
+                                                 { .mTooltip = "The parent's align, otherwise for this one",
+                                                   .mChoices = "auto,stretch,start,center,end" } )
+                    .Field<&UiRect::mGrow>( "grow", { .mTooltip = "Its share of the room left over; 0 takes none" } )
+                    .Field<&UiRect::mShrink>(
+                        "shrink", { .mTooltip = "How much it gives way when there is too little room; 0 does not" } )
+                    .Field<&UiRect::mGap>( "gap", { .mTooltip = "Pixels between its children" } )
+                    .Field<&UiRect::mVisible>( "visible",
+                                               { .mTooltip = "Hidden, it and what is under it take no room" } );
                 reflection.Type<UiImage>( "ui_image" )
-                    .Field<&UiImage::mImage>( "image", { .mAssetKind = cTextureKind.data() } )
-                    .Field<&UiImage::mColor>( "color", color )
-                    .Field<&UiImage::mSlice>( "slice" );
+                    .Note( "Fills the element's box with an image, or with a color alone" )
+                    .Field<&UiImage::mImage>(
+                        "image", { .mTooltip = "None: the color alone", .mAssetKind = cTextureKind.data() } )
+                    .Field<&UiImage::mColor>( "color",
+                                              { .mFlags = FieldInfo::Color, .mTooltip = "The image is tinted by it" } )
+                    .Field<&UiImage::mSlice>(
+                        "slice",
+                        { .mTooltip = "The image's pixels its corners keep at any size: 9-slice, for frames" } );
                 reflection.Type<UiText>( "ui_text" )
-                    .Field<&UiText::mText>( "text" )
-                    .Field<&UiText::mFont>( "font", { .mAssetKind = cFontKind.data() } )
-                    .Field<&UiText::mSize>( "size" )
-                    .Field<&UiText::mColor>( "color", color )
-                    .Field<&UiText::mAlign>( "align", { .mChoices = "start,center,end" } )
-                    .Field<&UiText::mWrap>( "wrap" );
+                    .Note( "Text in the element's box" )
+                    .Field<&UiText::mText>( "text", { .mTooltip = "What it says" } )
+                    .Field<&UiText::mFont>( "font",
+                                            { .mTooltip = "The .ttf or .otf file", .mAssetKind = cFontKind.data() } )
+                    .Field<&UiText::mSize>( "size", { .mTooltip = "Pixels" } )
+                    .Field<&UiText::mColor>( "color", { .mFlags = FieldInfo::Color, .mTooltip = "The letters' color" } )
+                    .Field<&UiText::mAlign>(
+                        "align", { .mTooltip = "Where the lines are in the box", .mChoices = "start,center,end" } )
+                    .Field<&UiText::mWrap>( "wrap", { .mTooltip = "Goes on to a new line at the box's width" } );
                 reflection.Type<UiButton>( "ui_button" )
-                    .Field<&UiButton::mDisabled>( "disabled" )
-                    .Field<&UiButton::mHovered>( "hovered", color )
-                    .Field<&UiButton::mPressed>( "pressed", color )
-                    .Field<&UiButton::mDisabledColor>( "disabled_color", color );
+                    .Note( "Makes the element a button: a click calls its script's on_click( self )" )
+                    .Field<&UiButton::mDisabled>( "disabled", { .mTooltip = "Takes no clicks" } )
+                    .Field<&UiButton::mHovered>(
+                        "hovered", { .mFlags = FieldInfo::Color,
+                                     .mTooltip = "The image's tint with the pointer or the focus on it" } )
+                    .Field<&UiButton::mPressed>(
+                        "pressed", { .mFlags = FieldInfo::Color, .mTooltip = "The image's tint while it is held" } )
+                    .Field<&UiButton::mDisabledColor>(
+                        "disabled_color",
+                        { .mFlags = FieldInfo::Color, .mTooltip = "The image's tint while it is disabled" } );
                 reflection.Type<UiToggle>( "ui_toggle" )
-                    .Field<&UiToggle::mOn>( "on" )
-                    .Field<&UiToggle::mDisabled>( "disabled" )
-                    .Field<&UiToggle::mOnColor>( "on_color", color );
+                    .Note( "A button that stays on or off: on_change( self, on )" )
+                    .Field<&UiToggle::mOn>( "on", { .mTooltip = "Whether it is on" } )
+                    .Field<&UiToggle::mDisabled>( "disabled", { .mTooltip = "Takes no clicks" } )
+                    .Field<&UiToggle::mOnColor>(
+                        "on_color", { .mFlags = FieldInfo::Color, .mTooltip = "The image's tint while it is on" } );
                 reflection.Type<UiSlider>( "ui_slider" )
-                    .Field<&UiSlider::mValue>( "value" )
-                    .Field<&UiSlider::mMin>( "min" )
-                    .Field<&UiSlider::mMax>( "max" )
-                    .Field<&UiSlider::mStep>( "step" )
-                    .Field<&UiSlider::mDisabled>( "disabled" )
-                    .Field<&UiSlider::mFill>( "fill", color );
+                    .Note( "A value set by dragging: on_change( self, value )" )
+                    .Field<&UiSlider::mValue>( "value", { .mTooltip = "Where it stands" } )
+                    .Field<&UiSlider::mMin>( "min", { .mTooltip = "The value at the left end" } )
+                    .Field<&UiSlider::mMax>( "max", { .mTooltip = "The value at the right end" } )
+                    .Field<&UiSlider::mStep>( "step", { .mTooltip = "The value goes by this much; 0 smoothly" } )
+                    .Field<&UiSlider::mDisabled>( "disabled", { .mTooltip = "Does not move" } )
+                    .Field<&UiSlider::mFill>(
+                        "fill", { .mFlags = FieldInfo::Color, .mTooltip = "The color of the part up to the value" } );
                 componentTypes.Add<UiCanvas>( "ui" );
                 componentTypes.Add<UiRect>( "ui" );
                 componentTypes.Add<UiImage>( "ui" );
