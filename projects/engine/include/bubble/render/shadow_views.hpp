@@ -10,7 +10,8 @@ struct ShadowView
 {
     // Depth reversed: nearer the light is greater.
     mat4 mViewProjection{ 1.0f };
-    // A texel of its layer in the world's meters.
+    // A texel of its layer in the world's meters: a lamp's, whose view
+    // widens, a meter from it.
     f32 mTexel = 0;
 };
 
@@ -28,4 +29,11 @@ vector<ShadowView> CascadesOf( vec3 direction,
                                vec3 boundsMax,
                                u32 count,
                                u32 mapSize );
+
+// A spot light's: its cone, out to its range.
+ShadowView SpotShadowView( const RenderLight& light, u32 mapSize );
+
+// A point light's, every way around it: +X, -X, +Y, -Y, +Z, -Z, a face each
+// and a little over its edges, so what is looked up there is in one map.
+array<ShadowView, 6> PointShadowViews( const RenderLight& light, u32 mapSize );
 }

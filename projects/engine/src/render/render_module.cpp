@@ -75,7 +75,10 @@ private:
                                                                        .mModel = runtime.mModel,
                                                                        .mMaterials = runtime.mMaterials,
                                                                        .mWorld = WorldOf( entity ),
-                                                                       .mTint = ToLinear( model.mTint ) } );
+                                                                       .mTint = ToLinear( model.mTint ),
+                                                                       .mSkinFirst = 0,
+                                                                       .mSkinCount = 0,
+                                                                       .mCastsShadows = model.mCastsShadows } );
             if ( const auto skinMaybe = scene.TryGet<SkinPose>( entity ) )
             {
                 item.mSkinFirst = static_cast<u32>( mScene.mSkins.size() );
@@ -93,7 +96,8 @@ private:
                                                    .mInnerCos = -1,
                                                    .mOuterCos = -1,
                                                    .mShadows = light.mShadows,
-                                                   .mShadowDistance = light.mShadowDistance } );
+                                                   .mShadowDistance = light.mShadowDistance,
+                                                   .mEntity = entity } );
         } );
         scene.ForEach<PointLight>( [&]( Entity entity, const PointLight& light ) {
             const mat4 world = WorldOf( entity );
@@ -104,7 +108,8 @@ private:
                                                    .mRange = light.mRange,
                                                    .mInnerCos = -1,
                                                    .mOuterCos = -1,
-                                                   .mShadows = false } );
+                                                   .mShadows = light.mShadows,
+                                                   .mEntity = entity } );
         } );
         scene.ForEach<SpotLight>( [&]( Entity entity, const SpotLight& light ) {
             const mat4 world = WorldOf( entity );
@@ -115,7 +120,8 @@ private:
                                                    .mRange = light.mRange,
                                                    .mInnerCos = cos( light.mInnerAngle ),
                                                    .mOuterCos = cos( light.mOuterAngle ),
-                                                   .mShadows = false } );
+                                                   .mShadows = light.mShadows,
+                                                   .mEntity = entity } );
         } );
         scene.ForEach<Sky>( [&]( Entity, const Sky& sky ) {
             if ( not mScene.mSkyMaybe )
@@ -174,13 +180,18 @@ ModuleType RenderModule( AssetRegistry& assets )
                 reflection.Type<PointLight>( "point_light" )
                     .Field<&PointLight::mColor>( "color", color )
                     .Field<&PointLight::mIntensity>( "intensity" )
-                    .Field<&PointLight::mRange>( "range" );
+                    .Field<&PointLight::mRange>( "range" )
+                    .Field<&PointLight::mShadows>(
+                        "shadows",
+                        { .mTooltip = "The dearest of shadows: drawn six times. For the lamps nearest the camera." } );
                 reflection.Type<SpotLight>( "spot_light" )
                     .Field<&SpotLight::mColor>( "color", color )
                     .Field<&SpotLight::mIntensity>( "intensity" )
                     .Field<&SpotLight::mRange>( "range" )
                     .Field<&SpotLight::mInnerAngle>( "inner_angle", angle )
-                    .Field<&SpotLight::mOuterAngle>( "outer_angle", angle );
+                    .Field<&SpotLight::mOuterAngle>( "outer_angle", angle )
+                    .Field<&SpotLight::mShadows>( "shadows",
+                                                  { .mTooltip = "Drawn for the lamps nearest the camera." } );
                 reflection.Type<Sky>( "sky" )
                     .Field<&Sky::mZenith>( "zenith", color )
                     .Field<&Sky::mHorizon>( "horizon", color )
@@ -209,7 +220,8 @@ ModuleType RenderModule( AssetRegistry& assets )
                 reflection.Type<Model>( "model" )
                     .Field<&Model::mAsset>( "asset", { .mAssetKind = cModelKind.data() } )
                     .Field<&Model::mMaterials>( "materials", { .mAssetKind = cMaterialKind.data() } )
-                    .Field<&Model::mTint>( "tint", color );
+                    .Field<&Model::mTint>( "tint", color )
+                    .Field<&Model::mCastsShadows>( "casts_shadows" );
                 // Scripts draw too: debug_draw.line( from, to, color ).
                 reflection.Type<DebugDraw>( "debug_draw" )
                     .Service()

@@ -26,6 +26,13 @@ struct RendererOptions
     // The slices of the camera's view the sun's shadows are drawn in, each
     // with a map of its own (shadow_views.hpp).
     u32 mShadowCascades = 4;
+    // The lamps that have their shadows drawn at most, the nearest first,
+    // and their maps' sizes: a layer a spot light, six a point light. The
+    // maps grow as they are needed.
+    u32 mSpotShadows = 8;
+    u32 mSpotShadowMapSize = 1024;
+    u32 mPointShadows = 4;
+    u32 mPointShadowMapSize = 512;
     // How far, in pixels, a level of detail may stray from the full mesh
     // on screen: the coarsest that keeps within it is drawn.
     f32 mLodPixels = 1.0f;
@@ -44,10 +51,14 @@ struct RenderStats
     u32 mInstances = 0;
     u64 mTriangles = 0;
     u32 mShadowDrawCalls = 0;
+    // The layers of the shadow maps drawn: cascades, spot lights, six a
+    // point light.
+    u32 mShadowViews = 0;
 };
 
 class GpuMaterials;
 class GpuSky;
+struct ShadowView;
 struct GpuMaterial;
 
 // One place a world is seen from, drawn each frame: the game's window, the
@@ -121,7 +132,8 @@ private:
 };
 
 // Draws what a world gathered - its RenderScene - as one camera sees it,
-// into a view's target: the first shadowed directional light's cascades, the sky, the
+// into a view's target: the first shadowed directional light's cascades and the
+// nearest shadowed lamps' views, the sky, the
 // opaque surfaces in linear light (rgba16float, depth reversed), the
 // transparent ones over them from the farthest, the debug drawing's lines,
 // then tonemapping into the target. Models come as GpuAssets has them - one
@@ -195,14 +207,37 @@ private:
 
     // A shadow map's layer this frame: who looks, and what it draws. A light
     // has its views one after another, first and count in its LightData.
+    enum class ShadowKind : u8
+    {
+        Sun,
+        Spot,
+        Point,
+    };
+    // The layers of one kind's views, one size for all.
+    struct ShadowMap
+    {
+        u32 mSize = 0;
+        string_view mLabel;
+        GpuTexture mTexture;
+        vector<GpuTextureViewHandle> mLayers;
+    };
     struct ShadowPass
     {
         mat4 mViewProjection{ 1.0f };
+        ShadowKind mKind = ShadowKind::Sun;
+        u32 mLayer = 0;
+        // The light's own entity, whose model it shines out of.
+        Entity mExcept;
         vector<DrawCall> mDraws;
         vector<u32> mOrder;
         vector<Batch> mBatches;
     };
 
+    // What each light has of shadow views this frame, and their passes.
+    void ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen );
+    void AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except );
+    // Makes a map with as many layers, and says whether it had fewer.
+    bool FitLayers( ShadowMap& map, u32 layers );
     void Resize( RenderView& view, ivec2 size );
     void Collect( const RenderScene& scene );
     void CollectSkyZones( const RenderScene& scene );
@@ -260,9 +295,8 @@ private:
     hmap<u32, GpuRenderPipelineHandle> mTonemapPipelines;
 
     GpuSamplerHandle mShadowSampler;
-    // A layer a view.
-    GpuTexture mShadowMap;
-    vector<GpuTextureViewHandle> mShadowLayers;
+    // By ShadowKind.
+    array<ShadowMap, 3> mShadowMaps;
     GpuBuffer mFrame;
     // The views' matrices as the passes take them, each at an offset, and
     // as the surfaces look them up.
@@ -289,9 +323,13 @@ private:
     vector<LightData> mLightData;
     vector<SkyZoneData> mSkyZoneData;
     vector<DrawCall> mDraws;
-    // As many as the map has layers; this frame's are the first ones.
+    // As many as there may be; this frame's are the first ones.
     vector<ShadowPass> mShadowPasses;
     vector<ShadowViewData> mShadowViewData;
+    // Each light's first view and how many it has.
+    vector<pair<u32, u32>> mLightShadows;
+    // The views the item looked at is in.
+    vector<u32> mCastsInto;
     vector<u32> mOrder;
     vector<Batch> mBatches;
     vec3 mBoundsMin{ 0.0f };

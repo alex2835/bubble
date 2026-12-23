@@ -36,6 +36,10 @@ struct PointLight
     Color mColor;
     f32 mIntensity = 10.0f;
     f32 mRange = 10.0f;
+    // Whether what stands in its light casts shadows, but for its own entity's
+    // model - the bulb it is in. Drawn for the lamps nearest the camera,
+    // each six times: every way around it.
+    bool mShadows = false;
 };
 
 // A point light in a cone down its entity's -Z: full inside `inner_angle`
@@ -47,6 +51,9 @@ struct SpotLight
     f32 mRange = 10.0f;
     f32 mInnerAngle = 0.5235988f; // 30°
     f32 mOuterAngle = 0.6981317f; // 40°
+    // Whether what stands in its light casts shadows, but for its own entity's
+    // model - the bulb it is in. Drawn for the lamps nearest the camera.
+    bool mShadows = false;
 };
 
 // What is behind everything and lights it from all around: a color overhead,
@@ -92,6 +99,8 @@ struct Model
     AssetId mAsset;
     vector<AssetId> mMaterials;
     Color mTint;
+    // Whether it stands in the lights' way: not a lamp's shade, say.
+    bool mCastsShadows = true;
 };
 
 enum class RenderLightKind : u8
@@ -118,6 +127,8 @@ struct RenderLight
     bool mShadows = false;
     // A directional light's.
     f32 mShadowDistance = 100.0f;
+    // Whose it is: its own model casts no shadow in a lamp's light.
+    Entity mEntity{};
 };
 
 struct RenderCamera
@@ -165,6 +176,7 @@ struct RenderItem
     // mSkins; none drawn at rest.
     u32 mSkinFirst = 0;
     u32 mSkinCount = 0;
+    bool mCastsShadows = true;
 };
 
 // What there is to draw in a world, as the render module gathers it once a

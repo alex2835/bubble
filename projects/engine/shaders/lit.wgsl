@@ -43,20 +43,21 @@ struct Light
     outer_cos: f32,
     // 1 for a directional light: its direction is all there is of it.
     directional: u32,
-    // Its views in shadow_views, a directional light's from the finest to the
-    // widest; none, it casts no shadow.
+    // Its views in shadow_views: a directional light's from the finest to the
+    // widest, a spot light's one, a point light's six - +X, -X, +Y, -Y, +Z,
+    // -Z; none, it casts no shadow.
     shadow_first: u32,
     shadow_count: u32,
 }
 
-// One way a light looks at the scene: a layer of the shadow map, its number
-// the view's own.
+// One way a light looks at the scene: a layer of its kind's shadow map.
 struct ShadowView
 {
     view_projection: mat4x4f,
     // How far along its normal a surface is looked up, in the world's units:
-    // about a texel, against acne.
+    // about a texel, against acne; a lamp's, a meter from it.
     normal_offset: f32,
+    layer: u32,
 }
 
 struct Object
@@ -80,6 +81,8 @@ struct Object
 // The largest first.
 @group( 0 ) @binding( 4 ) var<storage, read> sky_zones: array<SkyZone>;
 @group( 0 ) @binding( 5 ) var<storage, read> shadow_views: array<ShadowView>;
+@group( 0 ) @binding( 6 ) var spot_shadow_map: texture_depth_2d_array;
+@group( 0 ) @binding( 7 ) var point_shadow_map: texture_depth_2d_array;
 @group( 1 ) @binding( 0 ) var<storage, read> objects: array<Object>;
 // Each skinned object's joints, a matrix each: the joint's pose times its
 // inverse bind, in the model's space.
@@ -291,25 +294,28 @@ fn zones_at( world: vec3f, normal: vec3f ) -> vec4f
 // Where a shadow view has a point of a surface: -1 to 1 across, and its depth.
 fn in_shadow_view( view: u32, world: vec3f, normal: vec3f ) -> vec3f
 {
-    let clip = shadow_views[view].view_projection *
-               vec4f( world + normal * shadow_views[view].normal_offset, 1.0 );
+    let to_view = shadow_views[view].view_projection;
+    let there = to_view * vec4f( world, 1.0 );
+    // A lamp's texels grow with the distance from it, which w is; the sun's
+    // w is 1.
+    let clip = there + to_view * vec4f( normal * shadow_views[view].normal_offset * there.w, 0.0 );
     return clip.xyz / clip.w;
 }
 
 // How much of the light reaches it there: 3×3 lookups, each filtered by the
 // sampler. Depth is reversed - nearer the light is greater - so a point is
 // lit where it is at least as near as what the map holds.
-fn light_in_view( view: u32, ndc: vec3f ) -> f32
+fn light_in_view( map: texture_depth_2d_array, view: u32, ndc: vec3f ) -> f32
 {
     let uv = ndc.xy * vec2f( 0.5, -0.5 ) + 0.5;
-    let texel = 1.0 / vec2f( textureDimensions( shadow_map ) );
+    let texel = 1.0 / vec2f( textureDimensions( map ) );
     var lit = 0.0;
     for ( var y = -1; y <= 1; y++ )
     {
         for ( var x = -1; x <= 1; x++ )
         {
-            lit += textureSampleCompareLevel( shadow_map, shadow_sampler, uv + vec2f( f32( x ), f32( y ) ) * texel,
-                                              view, ndc.z );
+            lit += textureSampleCompareLevel( map, shadow_sampler, uv + vec2f( f32( x ), f32( y ) ) * texel,
+                                              shadow_views[view].layer, ndc.z );
         }
     }
     return lit / 9.0;
@@ -328,7 +334,7 @@ fn light_through_cascades( light: Light, world: vec3f, normal: vec3f ) -> f32
         {
             continue;
         }
-        let lit = light_in_view( view, ndc );
+        let lit = light_in_view( shadow_map, view, ndc );
         let over = saturate( across * 10.0 - 9.0 );
         if ( over <= 0.0 )
         {
@@ -337,11 +343,35 @@ fn light_through_cascades( light: Light, world: vec3f, normal: vec3f ) -> f32
         var beyond = 1.0;
         if ( view + 1u < end )
         {
-            beyond = light_in_view( view + 1u, in_shadow_view( view + 1u, world, normal ) );
+            beyond = light_in_view( shadow_map, view + 1u, in_shadow_view( view + 1u, world, normal ) );
         }
         return mix( lit, beyond, over );
     }
     return 1.0;
+}
+
+// A lamp's: a spot light's one view, or the one of a point light's six the
+// point is in.
+fn light_through_lamp( light: Light, world: vec3f, normal: vec3f ) -> f32
+{
+    if ( light.shadow_count == 1u )
+    {
+        return light_in_view( spot_shadow_map, light.shadow_first,
+                              in_shadow_view( light.shadow_first, world, normal ) );
+    }
+    let away = world - light.position;
+    let along = abs( away );
+    var face = select( 4u, 5u, away.z < 0.0 );
+    if ( along.x >= along.y && along.x >= along.z )
+    {
+        face = select( 0u, 1u, away.x < 0.0 );
+    }
+    else if ( along.y >= along.z )
+    {
+        face = select( 2u, 3u, away.y < 0.0 );
+    }
+    let view = light.shadow_first + face;
+    return light_in_view( point_shadow_map, view, in_shadow_view( view, world, normal ) );
 }
 
 @fragment
@@ -396,13 +426,22 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
             }
         }
         let n_dot_l = dot( n, l );
-        if ( n_dot_l <= 0.0 )
+        // Turned away, or out of its range or its cone: no need to look for a
+        // shadow.
+        if ( n_dot_l <= 0.0 || all( radiance <= vec3f( 0.0 ) ) )
         {
             continue;
         }
         if ( light.shadow_count > 0u )
         {
-            radiance *= light_through_cascades( light, in.world, input.normal );
+            if ( light.directional == 1u )
+            {
+                radiance *= light_through_cascades( light, in.world, input.normal );
+            }
+            else
+            {
+                radiance *= light_through_lamp( light, in.world, input.normal );
+            }
         }
         let h = normalize( l + v );
         let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );

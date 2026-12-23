@@ -73,7 +73,8 @@ struct Renderer::ShadowViewData
 {
     mat4 mViewProjection{ 1.0f };
     f32 mNormalOffset = 0;
-    array<u32, 3> mPadding{};
+    u32 mLayer = 0;
+    array<u32, 2> mPadding{};
 };
 static_assert( sizeof( Renderer::ShadowViewData ) == 80 );
 
@@ -223,13 +224,18 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     mUi = CreateShader( gpu, EngineShader( "ui.wgsl" ), "ui.wgsl" );
 
     const WGPUShaderStage both = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-    WGPUBindGroupLayoutEntry shadowMap = TextureEntry( 2, WGPUTextureSampleType_Depth );
-    shadowMap.texture.viewDimension = WGPUTextureViewDimension_2DArray;
+    const auto shadowMap = []( u32 binding ) {
+        WGPUBindGroupLayoutEntry entry = TextureEntry( binding, WGPUTextureSampleType_Depth );
+        entry.texture.viewDimension = WGPUTextureViewDimension_2DArray;
+        return entry;
+    };
     mFrameLayout = CreateLayout( gpu, "frame",
                                  vector<WGPUBindGroupLayoutEntry>{
                                      BufferEntry( 0, both, WGPUBufferBindingType_Uniform ),
                                      BufferEntry( 1, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
-                                     shadowMap,
+                                     shadowMap( 2 ),
+                                     shadowMap( 6 ),
+                                     shadowMap( 7 ),
                                      SamplerEntry( 3, WGPUSamplerBindingType_Comparison ),
                                      BufferEntry( 4, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
                                      BufferEntry( 5, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
@@ -357,26 +363,21 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     sampler.minFilter = WGPUFilterMode_Linear;
     sampler.compare = WGPUCompareFunction_GreaterEqual;
     mShadowSampler = GpuSamplerHandle( wgpuDeviceCreateSampler( gpu.Device(), &sampler ) );
-    // Two at least: a view of one layer would be no array to the shader.
-    const u32 layers = max( mOptions.mShadowCascades, 2u );
-    mShadowMap = GpuTexture(
-        gpu, GpuTextureOptions{ .mSize = ivec2( static_cast<i32>( mOptions.mShadowMapSize ) ),
-                                .mMips = 1,
-                                .mFormat = cDepthFormat,
-                                .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
-                                .mLayers = layers,
-                                .mLabel = "shadow map" } );
-    for ( u32 layer = 0; layer < layers; ++layer )
-        mShadowLayers.push_back( mShadowMap.MakeLayerView( layer ) );
-    mShadowPasses.resize( layers );
+    mShadowMaps[static_cast<size_t>( ShadowKind::Sun )] = { mOptions.mShadowMapSize, "sun shadows", {}, {} };
+    mShadowMaps[static_cast<size_t>( ShadowKind::Spot )] = { mOptions.mSpotShadowMapSize, "spot shadows", {}, {} };
+    mShadowMaps[static_cast<size_t>( ShadowKind::Point )] = { mOptions.mPointShadowMapSize, "point shadows", {}, {} };
+    for ( ShadowMap& map : mShadowMaps )
+        FitLayers( map, 0 );
+    const u32 most = max( mOptions.mShadowCascades + mOptions.mSpotShadows + mOptions.mPointShadows * 6, 1u );
+    mShadowPasses.resize( most );
     mFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, sizeof( FrameUniforms ), "frame" );
-    mShadowFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, layers * cUniformStride, "shadow frame" );
+    mShadowFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, most * cUniformStride, "shadow frame" );
     // Room for one of each: a storage binding is never empty.
     Fit( mLights, sizeof( LightData ), "lights" );
     Fit( mObjects, sizeof( ObjectData ), "objects" );
     Fit( mSkins, sizeof( mat4 ), "skins" );
     Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
-    Fit( mShadowViews, layers * sizeof( ShadowViewData ), "shadow views" );
+    Fit( mShadowViews, most * sizeof( ShadowViewData ), "shadow views" );
     MakeBindGroups();
     mSky = CreateScope<GpuSky>( gpu );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
@@ -487,11 +488,14 @@ void Renderer::EncodePick( RenderView& view, WGPUCommandEncoder encoder, ivec2 s
 
 void Renderer::MakeBindGroups()
 {
-    mFrameGroup = CreateGroup(
-        mGpu, "frame", mFrameLayout.Get(),
-        vector<WGPUBindGroupEntry>{ BufferBinding( 0, mFrame ), BufferBinding( 1, mLights ),
-                                    TextureBinding( 2, mShadowMap.View() ), SamplerBinding( 3, mShadowSampler.Get() ),
-                                    BufferBinding( 4, mSkyZones ), BufferBinding( 5, mShadowViews ) } );
+    mFrameGroup =
+        CreateGroup( mGpu, "frame", mFrameLayout.Get(),
+                     vector<WGPUBindGroupEntry>{ BufferBinding( 0, mFrame ), BufferBinding( 1, mLights ),
+                                                 TextureBinding( 2, mShadowMaps[0].mTexture.View() ),
+                                                 SamplerBinding( 3, mShadowSampler.Get() ),
+                                                 BufferBinding( 4, mSkyZones ), BufferBinding( 5, mShadowViews ),
+                                                 TextureBinding( 6, mShadowMaps[1].mTexture.View() ),
+                                                 TextureBinding( 7, mShadowMaps[2].mTexture.View() ) } );
     WGPUBindGroupEntry shadowView = BufferBinding( 0, mShadowFrame );
     shadowView.size = sizeof( mat4 );
     mShadowFrameGroup =
@@ -501,6 +505,93 @@ void Renderer::MakeBindGroups()
                      vector<WGPUBindGroupEntry>{ BufferBinding( 0, mObjects ), BufferBinding( 1, mSkins ) } );
     mUiCanvasGroup = CreateGroup( mGpu, "ui canvases", mUiCanvasLayout.Get(),
                                   vector<WGPUBindGroupEntry>{ BufferBinding( 0, mUiCanvases ) } );
+}
+
+bool Renderer::FitLayers( ShadowMap& map, u32 layers )
+{
+    if ( map.mTexture and layers <= map.mLayers.size() )
+        return false;
+    // Until there is something to draw, a texel to bind. Two at least: a view
+    // of one layer would be no array to the shader.
+    const i32 size = layers == 0 ? 1 : static_cast<i32>( map.mSize );
+    map.mTexture = GpuTexture(
+        mGpu, GpuTextureOptions{ .mSize = ivec2( size ),
+                                 .mMips = 1,
+                                 .mFormat = cDepthFormat,
+                                 .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
+                                 .mLayers = max( layers, 2u ),
+                                 .mLabel = map.mLabel } );
+    map.mLayers.clear();
+    for ( u32 layer = 0; layer < layers; ++layer )
+        map.mLayers.push_back( map.mTexture.MakeLayerView( layer ) );
+    return true;
+}
+
+void Renderer::AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except )
+{
+    ShadowPass& pass = mShadowPasses[mShadowViewData.size()];
+    pass.mViewProjection = shadow.mViewProjection;
+    pass.mKind = kind;
+    pass.mLayer = layer;
+    pass.mExcept = except;
+    pass.mDraws.clear();
+    mShadowViewData.push_back( ShadowViewData{ .mViewProjection = shadow.mViewProjection,
+                                               .mNormalOffset = shadow.mTexel * 1.5f,
+                                               .mLayer = layer,
+                                               .mPadding = {} } );
+}
+
+void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen )
+{
+    mShadowViewData.clear();
+    mLightShadows.assign( scene.mLights.size(), pair<u32, u32>( 0, 0 ) );
+    if ( mItems.empty() )
+        return;
+    const auto views = [&] { return static_cast<u32>( mShadowViewData.size() ); };
+
+    // The sun: the first directional light that casts shadows.
+    const auto sun = ranges::find_if( scene.mLights, []( const RenderLight& light ) {
+        return light.mKind == RenderLightKind::Directional and light.mShadows;
+    } );
+    if ( sun != scene.mLights.end() )
+    {
+        for ( const ShadowView& cascade : CascadesOf( sun->mDirection, camera, aspect, sun->mShadowDistance, mBoundsMin,
+                                                      mBoundsMax, mOptions.mShadowCascades, mOptions.mShadowMapSize ) )
+            AddShadow( cascade, ShadowKind::Sun, views(), Entity::Null );
+        mLightShadows[static_cast<size_t>( sun - scene.mLights.begin() )] = pair<u32, u32>( 0, views() );
+    }
+
+    // The lamps whose light may be seen, the nearest for their reach first.
+    const vec3 eye( camera.mWorld[3] );
+    const Frustum frustum = FrustumOf( seen );
+    const auto nearest = [&]( RenderLightKind kind, u32 most ) {
+        vector<pair<f32, u32>> lamps;
+        for ( u32 at = 0; at < scene.mLights.size(); ++at )
+        {
+            const RenderLight& light = scene.mLights[at];
+            if ( light.mKind == kind and light.mShadows and light.mRange > 0.0f and
+                 Overlaps( frustum, light.mPosition - light.mRange, light.mPosition + light.mRange ) )
+                lamps.emplace_back( glm::length( light.mPosition - eye ) / light.mRange, at );
+        }
+        ranges::sort( lamps );
+        lamps.resize( min( lamps.size(), size_t{ most } ) );
+        return lamps;
+    };
+    u32 layer = 0;
+    for ( const auto& [distance, at] : nearest( RenderLightKind::Spot, mOptions.mSpotShadows ) )
+    {
+        const RenderLight& light = scene.mLights[at];
+        mLightShadows[at] = pair<u32, u32>( views(), 1 );
+        AddShadow( SpotShadowView( light, mOptions.mSpotShadowMapSize ), ShadowKind::Spot, layer++, light.mEntity );
+    }
+    layer = 0;
+    for ( const auto& [distance, at] : nearest( RenderLightKind::Point, mOptions.mPointShadows ) )
+    {
+        const RenderLight& light = scene.mLights[at];
+        mLightShadows[at] = pair<u32, u32>( views(), 6 );
+        for ( const ShadowView& face : PointShadowViews( light, mOptions.mPointShadowMapSize ) )
+            AddShadow( face, ShadowKind::Point, layer++, light.mEntity );
+    }
 }
 
 void Renderer::Resize( RenderView& view, ivec2 size )
@@ -810,43 +901,34 @@ void Renderer::Draw( RenderView& view,
                          .mSkyLight = sky.mLight,
                          .mSkyZoneCount = static_cast<u32>( mSkyZoneData.size() ),
                          .mPadding = 0 };
-    // The first directional light that casts shadows, when there is
-    // anything to cast them.
-    mShadowViewData.clear();
-    const auto sun = ranges::find_if( scene.mLights, []( const RenderLight& light ) {
-        return light.mKind == RenderLightKind::Directional and light.mShadows;
-    } );
-    if ( sun != scene.mLights.end() and not mItems.empty() )
-        for ( const ShadowView& cascade : CascadesOf(
-                  sun->mDirection, camera, static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ),
-                  sun->mShadowDistance, mBoundsMin, mBoundsMax, mOptions.mShadowCascades, mOptions.mShadowMapSize ) )
-        {
-            mShadowPasses[mShadowViewData.size()].mViewProjection = cascade.mViewProjection;
-            mShadowViewData.push_back( ShadowViewData{
-                .mViewProjection = cascade.mViewProjection, .mNormalOffset = cascade.mTexel * 1.5f, .mPadding = {} } );
-        }
+    ChooseShadows( scene, camera, static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ),
+                   frame.mViewProjection );
     const span<ShadowPass> shadowPasses( mShadowPasses.data(), mShadowViewData.size() );
 
     // What the camera sees, each mesh at its level; what each shadow view
     // sees, a level coarser - a shadow's edge hides more than a surface does.
     const Frustum seen = FrustumOf( frame.mViewProjection );
     vector<Frustum> lit;
-    for ( ShadowPass& shadow : shadowPasses )
+    for ( const ShadowPass& shadow : shadowPasses )
     {
         lit.push_back( FrustumOf( shadow.mViewProjection ) );
-        shadow.mDraws.clear();
     }
     const f32 pixelsAtOne = static_cast<f32>( target.mSize.y ) / ( 2.0f * tan( camera.mFov * 0.5f ) );
     mDraws.clear();
     view.mStats = RenderStats();
     view.mStats.mItems = static_cast<u32>( mItems.size() );
+    view.mStats.mShadowViews = static_cast<u32>( shadowPasses.size() );
     for ( u32 at = 0; at < mItems.size(); ++at )
     {
         const Item& item = mItems[at];
         const bool inView = Overlaps( seen, item.mMin, item.mMax );
-        const bool casts =
-            ranges::any_of( lit, [&]( const Frustum& view ) { return Overlaps( view, item.mMin, item.mMax ); } );
-        if ( not inView and not casts )
+        mCastsInto.clear();
+        if ( item.mSource.mCastsShadows )
+            for ( u32 shadow = 0; shadow < lit.size(); ++shadow )
+                if ( shadowPasses[shadow].mExcept != item.mSource.mEntity and
+                     Overlaps( lit[shadow], item.mMin, item.mMax ) )
+                    mCastsInto.push_back( shadow );
+        if ( not inView and mCastsInto.empty() )
             continue;
         view.mStats.mVisible += inView ? 1 : 0;
         const vec3 toItem = item.mCentre - eye;
@@ -867,14 +949,13 @@ void Renderer::Draw( RenderView& view,
             if ( inView )
                 mDraws.push_back( draw );
             // What is transparent casts no shadow.
-            if ( casts and not material.mTransparent )
-                for ( size_t shadow = 0; shadow < lit.size(); ++shadow )
-                    if ( Overlaps( lit[shadow], item.mMin, item.mMax ) )
-                    {
-                        shadowPasses[shadow].mDraws.push_back( draw );
-                        shadowPasses[shadow].mDraws.back().mLod =
-                            min( lod + 1, static_cast<u32>( meshes[mesh].mLods.size() - 1 ) );
-                    }
+            if ( not material.mTransparent )
+                for ( const u32 shadow : mCastsInto )
+                {
+                    vector<DrawCall>& cast = shadowPasses[shadow].mDraws;
+                    cast.push_back( draw );
+                    cast.back().mLod = min( lod + 1, static_cast<u32>( meshes[mesh].mLods.size() - 1 ) );
+                }
         }
     }
     // The debug drawing's lines, in linear light.
@@ -913,7 +994,7 @@ void Renderer::Draw( RenderView& view,
     mLightData.clear();
     for ( const RenderLight& sceneLight : scene.mLights )
     {
-        const bool shadowed = sun != scene.mLights.end() and &sceneLight == &*sun;
+        const auto [shadowFirst, shadowCount] = mLightShadows[mLightData.size()];
         mLightData.push_back( LightData{ .mPosition = sceneLight.mPosition,
                                          .mRange = sceneLight.mRange,
                                          .mDirection = sceneLight.mDirection,
@@ -921,8 +1002,8 @@ void Renderer::Draw( RenderView& view,
                                          .mRadiance = sceneLight.mRadiance,
                                          .mOuterCos = sceneLight.mOuterCos,
                                          .mDirectional = sceneLight.mKind == RenderLightKind::Directional ? 1u : 0u,
-                                         .mShadowFirst = 0,
-                                         .mShadowCount = shadowed ? static_cast<u32>( mShadowViewData.size() ) : 0,
+                                         .mShadowFirst = shadowFirst,
+                                         .mShadowCount = shadowCount,
                                          .mPadding = 0 } );
     }
 
@@ -930,6 +1011,11 @@ void Renderer::Draw( RenderView& view,
     grown = Fit( mObjects, max<u64>( mObjectData.size(), 1 ) * sizeof( ObjectData ), "objects" ) or grown;
     grown = Fit( mSkins, max<u64>( mSkinData.size(), 1 ) * sizeof( mat4 ), "skins" ) or grown;
     grown = Fit( mSkyZones, max<u64>( mSkyZoneData.size(), 1 ) * sizeof( SkyZoneData ), "sky zones" ) or grown;
+    array<u32, 3> layers{};
+    for ( const ShadowPass& shadow : shadowPasses )
+        ++layers[static_cast<size_t>( shadow.mKind )];
+    for ( size_t kind = 0; kind < layers.size(); ++kind )
+        grown = FitLayers( mShadowMaps[kind], layers[kind] ) or grown;
     mUiBatches.clear();
     if ( uiMaybe )
     {
@@ -1001,8 +1087,9 @@ void Renderer::Draw( RenderView& view,
 
     for ( size_t shadow = 0; shadow < shadowPasses.size(); ++shadow )
     {
+        const ShadowPass& drawn = shadowPasses[shadow];
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        depth.view = mShadowLayers[shadow].Get();
+        depth.view = mShadowMaps[static_cast<size_t>( drawn.mKind )].mLayers[drawn.mLayer].Get();
         depth.depthLoadOp = WGPULoadOp_Clear;
         depth.depthStoreOp = WGPUStoreOp_Store;
         depth.depthClearValue = 0.0f;
@@ -1013,7 +1100,6 @@ void Renderer::Draw( RenderView& view,
         const u32 offset = static_cast<u32>( shadow * cUniformStride );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
-        const ShadowPass& drawn = shadowPasses[shadow];
         drawBatches( pass.Get(), drawn.mDraws, drawn.mOrder, drawn.mBatches, false );
         wgpuRenderPassEncoderEnd( pass.Get() );
     }

@@ -1,5 +1,5 @@
-// The sun's cascades: where they look, with no GPU, and the shadows they give
-// near the camera and far off, on one. The drawing is not on the web, as
+// The lights' shadow views - the sun's cascades, the lamps' own -: where they
+// look, with no GPU, and the shadows they give, on one. The drawing is not on the web, as
 // gpu_test.cpp.
 #include "bubble/render/shadow_views.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -103,6 +103,62 @@ TEST_CASE( "The shadows' distance ends the cascades, no farther than the camera 
            doctest::Approx( Cascades( camera, 20.0f ).back().mTexel ) );
 }
 
+namespace
+{
+RenderLight Lamp( RenderLightKind kind )
+{
+    return RenderLight{ .mKind = kind,
+                        .mPosition = vec3( 2.0f, 3.0f, -1.0f ),
+                        .mDirection = glm::normalize( vec3( 1.0f, -2.0f, 0.5f ) ),
+                        .mRadiance = vec3( 1.0f ),
+                        .mRange = 8.0f,
+                        .mInnerCos = cos( 0.3f ),
+                        .mOuterCos = cos( 0.6f ),
+                        .mShadows = true };
+}
+
+// Where a lamp's view has a point, or nothing when it is out of it.
+opt<vec3> TryInLamp( const ShadowView& view, vec3 point )
+{
+    const vec4 clip = view.mViewProjection * vec4( point, 1.0f );
+    const vec3 in = vec3( clip ) / clip.w;
+    if ( clip.w <= 0.0f or abs( in.x ) > 1.0f or abs( in.y ) > 1.0f or in.z < 0.0f or in.z > 1.0f )
+        return nullopt;
+    return in;
+}
+}
+
+TEST_CASE( "A spot light's view holds its cone out to its range, nearer it is greater" )
+{
+    const RenderLight light = Lamp( RenderLightKind::Spot );
+    const ShadowView view = SpotShadowView( light, 1024 );
+    const vec3 aside = glm::normalize( glm::cross( light.mDirection, vec3( 0.0f, 1.0f, 0.0f ) ) );
+    const auto at = [&]( f32 ahead, f32 angle ) {
+        return light.mPosition + ( light.mDirection * cos( angle ) + aside * sin( angle ) ) * ahead;
+    };
+    for ( const f32 angle : { -0.6f, 0.0f, 0.6f } )
+        CHECK( TryInLamp( view, at( 7.9f, angle ) ) );
+    CHECK_FALSE( TryInLamp( view, at( 7.9f, 0.7f ) ) );
+    CHECK_FALSE( TryInLamp( view, at( 8.1f, 0.0f ) ) );
+    CHECK( TryInLamp( view, at( 2.0f, 0.0f ) )->z > TryInLamp( view, at( 4.0f, 0.0f ) )->z );
+}
+
+TEST_CASE( "A point light's six views hold every way around it, the face it lies on by its longest side" )
+{
+    const RenderLight light = Lamp( RenderLightKind::Point );
+    const array<ShadowView, 6> views = PointShadowViews( light, 512 );
+    for ( const vec3 way : { vec3( 1.0f, 0.99f, -0.99f ), vec3( -1.0f, 0.2f, 0.3f ), vec3( 0.5f, 1.0f, 0.9f ),
+                             vec3( 0.0f, -1.0f, 0.0f ), vec3( -0.7f, 0.7f, 1.0f ), vec3( 0.1f, -0.99f, -1.0f ) } )
+    {
+        CAPTURE( way );
+        const vec3 along = glm::abs( way );
+        const i32 axis = along.x >= along.y and along.x >= along.z ? 0 : along.y >= along.z ? 1 : 2;
+        const size_t face = static_cast<size_t>( axis * 2 + ( way[axis] < 0.0f ? 1 : 0 ) );
+        CHECK( TryInLamp( views[face], light.mPosition + way * 3.0f ) );
+        CHECK_FALSE( TryInLamp( views[face], light.mPosition - way * 3.0f ) );
+    }
+}
+
 #ifndef __EMSCRIPTEN__
 #include "render/render_fixture.hpp"
 
@@ -149,5 +205,97 @@ TEST_CASE( "A thin pole's shadow is there underfoot and far off in a level of ki
     CHECK( GroundBy( f, 0.0f, 60.0f, 100.0f ) < lit * 0.9f );
     // Past the last cascade, lit as if nothing stood there.
     CHECK( GroundBy( f, 0.0f, 60.0f, 20.0f ) == doctest::Approx( lit ).epsilon( 0.03 ) );
+}
+
+namespace
+{
+// A lamp two meters over the floor, a plate between them; the light of both
+// kinds falls straight down.
+struct LampRoom
+{
+    RenderFixture mDrawing{ cSize };
+    World mWorld{ mDrawing.mApp, Scene() };
+    Scene& mScene = mWorld.GetScene();
+    Entity mEye;
+    AssetId mBox = mDrawing.ImportModel( "models/box.glb", MakeBox( vec3( 1.0f ) ) );
+
+    LampRoom()
+    {
+        // No sky's light, no sun.
+        mScene.Add<Sky>( CreateChild( mScene, mScene.Root(), Make( "sky" ) ) ).mLight = 0.0f;
+        mEye = CreateChild( mScene, mScene.Root(), Make( "eye" ) );
+        mScene.Add<Transform>( mEye );
+        mScene.Add<Camera>( mEye );
+        Box( "floor", vec3( 0.0f, -0.5f, 0.0f ), vec3( 40.0f, 1.0f, 40.0f ) );
+    }
+
+    Entity Box( string_view name, vec3 position, vec3 size )
+    {
+        const Entity entity = CreateChild( mScene, mScene.Root(), Make( name ) );
+        mScene.Add<Transform>( entity, Transform{ .mPosition = position, .mScale = size } );
+        mScene.Add<Model>( entity, Model{ .mAsset = mBox, .mMaterials = {}, .mTint = {} } );
+        return entity;
+    }
+
+    Entity Lamp( bool spot, vec3 position, bool shadows = true )
+    {
+        const Entity lamp = CreateChild( mScene, mScene.Root(), Make( "lamp" ) );
+        mScene.Add<Transform>( lamp,
+                               Transform{ .mPosition = position, .mRotation = { glm::radians( -90.0f ), 0, 0 } } );
+        if ( spot )
+            mScene.Add<SpotLight>( lamp ).mShadows = shadows;
+        else
+            mScene.Add<PointLight>( lamp ).mShadows = shadows;
+        return lamp;
+    }
+
+    // How bright the floor is at a point, seen from aside, under the plate.
+    f32 FloorAt( vec3 point )
+    {
+        // From a way off along +Z, a little over the floor.
+        mScene.Get<Transform>( mEye ) =
+            Transform{ .mPosition = point + vec3( 0.0f, 0.4f, 4.0f ), .mRotation = { -atan( 0.1f ), 0.0f, 0.0f } };
+        return ColorAt( mDrawing.Draw( mWorld ), cSize, cSize / 2, cSize / 2 ).g;
+    }
+};
+}
+
+TEST_CASE( "A lamp's shadow falls under what stands in its light, and only with shadows on" )
+{
+    for ( const bool spot : { false, true } )
+    {
+        CAPTURE( spot );
+        LampRoom room;
+        const Entity lamp = room.Lamp( spot, vec3( 0.0f, 2.0f, 0.0f ), false );
+        const Entity plate = room.Box( "plate", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.6f, 0.05f, 0.6f ) );
+        const vec3 under( 0.0f );
+        const vec3 beside( 1.1f, 0.0f, 0.0f );
+        const f32 open = room.FloorAt( under );
+        CHECK( open > 0.2f );
+        if ( spot )
+            room.mScene.Get<SpotLight>( lamp ).mShadows = true;
+        else
+            room.mScene.Get<PointLight>( lamp ).mShadows = true;
+        CHECK( room.FloorAt( under ) < 0.02f );
+        CHECK( room.FloorAt( beside ) > 0.1f );
+        CHECK( room.mDrawing.mView.Stats().mShadowViews == ( spot ? 1 : 6 ) );
+        // A plate told to cast none, and the bulb the lamp itself is in.
+        room.mScene.Get<Model>( plate ).mCastsShadows = false;
+        room.mScene.Add<Model>( lamp, Model{ .mAsset = room.mBox, .mMaterials = {}, .mTint = {} } );
+        room.mScene.Get<Transform>( lamp ).mScale = vec3( 0.2f );
+        CHECK( room.FloorAt( under ) == doctest::Approx( open ).epsilon( 0.03 ) );
+    }
+}
+
+TEST_CASE( "Shadows are drawn for the nearest lamps alone, and for none whose light is out of view" )
+{
+    LampRoom room;
+    // Ahead, each farther than the last, one of them over the point looked at.
+    for ( u32 lamp = 0; lamp < 6; ++lamp )
+        room.Lamp( false, vec3( 0.0f, 2.0f, -3.0f * static_cast<f32>( lamp ) ) );
+    room.Lamp( true, vec3( 0.0f, 2.0f, 60.0f ) );
+    room.Box( "plate", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.6f, 0.05f, 0.6f ) );
+    room.FloorAt( vec3( 0.0f ) );
+    CHECK( room.mDrawing.mView.Stats().mShadowViews == RendererOptions().mPointShadows * 6 );
 }
 #endif

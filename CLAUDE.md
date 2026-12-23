@@ -151,9 +151,11 @@ projects/engine/include/bubble/
                               built from their bases, shader and textures in src/render/gpu/gpu_materials - the
                               standard one while they load, a magenta placeholder when they fail; the sky in
                               src/render/gpu/gpu_sky: a view's two cube maps of it - reflections by roughness, diffuse
-                              light - drawn again when its colors change, lit.wgsl's group 3; shadows are views - a matrix, a layer of the
-                              one map - a light has a run of: the first shadowed directional light its cascades,
-                              lamps to come), RenderView (one
+                              light - drawn again when its colors change, lit.wgsl's group 3; shadows are
+                              views - a matrix, a layer of its kind's map: the sun's, the spot lights', the point
+                              lights' - a light has a run of: the first shadowed directional light its cascades, the
+                              nearest lamps with shadows on one or six - ChooseShadows -, the maps grown as needed;
+                              PCF 3x3), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, Stats), EngineShader (the WGSL of
                               projects/engine/shaders, built in by cmake/embed_shaders.cmake); WGPU types stop here
@@ -162,10 +164,11 @@ projects/engine/include/bubble/
                               own with none; light: how much of it reaches surfaces), sky_zone (a room's box the sky's light
                               does not fill: light - its share -, color, fade; by pixel, a wall's outer side left as it is,
                               a smaller zone over a larger), model (asset,
-                              materials by mesh, tint); RenderModule gathers them each frame into RenderScene (items,
+                              materials by mesh, tint, casts_shadows); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
-                              into slices out to the light's shadow_distance, each view moved by whole texels -;
+                              into slices out to the light's shadow_distance, each view moved by whole texels -,
+                              SpotShadowView, PointShadowViews;
                               material_layout: TryReflectMaterial - what a
                               material's WGSL declares, against the contract (group 2, one uniform struct, textures,
                               samplers, fn surface; @default and @color in a line's comment)

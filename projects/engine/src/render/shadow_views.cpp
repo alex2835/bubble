@@ -30,6 +30,22 @@ Ball BallAround( f32 near, f32 far, f32 cornerSlope )
     const f32 centre = 0.5f * ( far + near ) * ( 1.0f + slope2 );
     return Ball{ .mCentre = centre, .mRadius = sqrt( ( far - centre ) * ( far - centre ) + far * far * slope2 ) };
 }
+
+// From a lamp along `direction` out to its range, `slope` meters aside a
+// meter ahead.
+ShadowView LampView( const RenderLight& light, vec3 direction, f32 slope, u32 mapSize )
+{
+    // Texels past the edge, for the lookups around one there and the offset
+    // along the normal.
+    const f32 wide = slope * ( 1.0f + 8.0f / static_cast<f32>( mapSize ) );
+    const vec3 up = abs( direction.y ) > 0.99f ? vec3( 0.0f, 0.0f, 1.0f ) : vec3( 0.0f, 1.0f, 0.0f );
+    const f32 range = max( light.mRange, 0.01f );
+    // Reversed as the camera's: near and far swapped.
+    return ShadowView{ .mViewProjection =
+                           glm::perspectiveRH_ZO( 2.0f * atan( wide ), 1.0f, range, min( 0.05f, range * 0.1f ) ) *
+                           glm::lookAtRH( light.mPosition, light.mPosition + direction, up ),
+                       .mTexel = 2.0f * wide / static_cast<f32>( mapSize ) };
+}
 }
 
 vector<ShadowView> CascadesOf( vec3 direction,
@@ -82,6 +98,25 @@ vector<ShadowView> CascadesOf( vec3 direction,
                                            toLight,
                         .mTexel = texel } );
         from = to;
+    }
+    return views;
+}
+
+ShadowView SpotShadowView( const RenderLight& light, u32 mapSize )
+{
+    // Wider than 80° to a side, a flat map holds no cone.
+    const f32 cosine = max( light.mOuterCos, 0.17f );
+    return LampView( light, light.mDirection, sqrt( 1.0f - cosine * cosine ) / cosine, mapSize );
+}
+
+array<ShadowView, 6> PointShadowViews( const RenderLight& light, u32 mapSize )
+{
+    array<ShadowView, 6> views;
+    for ( u32 face = 0; face < 6; ++face )
+    {
+        vec3 direction( 0.0f );
+        direction[static_cast<i32>( face / 2 )] = face % 2 == 0 ? 1.0f : -1.0f;
+        views[face] = LampView( light, direction, 1.0f, mapSize );
     }
     return views;
 }
