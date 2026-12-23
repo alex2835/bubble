@@ -157,7 +157,9 @@ projects/engine/include/bubble/
                               projects/engine/shaders, built in by cmake/embed_shaders.cmake); WGPU types stop here
     render/                   render_scene: camera, directional_light, point_light, spot_light, sky (colors overhead, at the
                               horizon and below, the first directional light its sun; a world's first, the renderer's
-                              own with none; light: how much of it reaches surfaces), model (asset,
+                              own with none; light: how much of it reaches surfaces), sky_zone (a room's box the sky's light
+                              does not fill: light - its share -, color, fade; by pixel, a wall's outer side left as it is,
+                              a smaller zone over a larger), model (asset,
                               materials by mesh, tint); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); material_layout: TryReflectMaterial - what a

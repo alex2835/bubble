@@ -277,7 +277,7 @@ TEST_CASE( "Components to add come by category, without what the entity has, a f
         const auto found = ranges::find( groups, category, &ComponentGroup::mCategory );
         return found == groups.end() ? vector<Name>{} : found->mTypes;
     };
-    CHECK( group( all, "lighting" ) == vector<Name>{ "directional_light"_n, "spot_light"_n, "sky"_n } );
+    CHECK( group( all, "lighting" ) == vector<Name>{ "directional_light"_n, "spot_light"_n, "sky"_n, "sky_zone"_n } );
     CHECK( ranges::contains( group( all, "colliders" ), "box_collider"_n ) );
     CHECK( ranges::contains( group( all, "physics" ), "rigid_body"_n ) );
     // The lamp has a transform and a script: nothing is left of theirs.

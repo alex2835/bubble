@@ -518,6 +518,8 @@ void Viewport::Helpers( Document& document, World& world )
         // The box in the entity's space: the matrix scales it.
         if ( const auto boxMaybe = scene.TryGet<BoxCollider>( entity ) )
             draw.Box( matrix, -boxMaybe->mSize * 0.5f, boxMaybe->mSize * 0.5f, cCollider );
+        if ( const auto zoneMaybe = scene.TryGet<SkyZone>( entity ) )
+            draw.Box( matrix, -zoneMaybe->mSize * 0.5f, zoneMaybe->mSize * 0.5f, cLight );
         if ( const auto sphereMaybe = scene.TryGet<SphereCollider>( entity ) )
             draw.Sphere( position, sphereMaybe->mRadius * max( scale.x, max( scale.y, scale.z ) ), cCollider );
         if ( const auto capsuleMaybe = scene.TryGet<CapsuleCollider>( entity ) )

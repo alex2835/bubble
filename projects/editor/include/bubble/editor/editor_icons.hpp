@@ -11,6 +11,7 @@ namespace Icon
 {
 inline constexpr const char* cSun = "\xEE\x85\xB8";        // sun
 inline constexpr const char* cCloudSun = "\xEE\x88\x96";   // cloud-sun
+inline constexpr const char* cCloudOff = "\xEE\x82\x8D";   // cloud-off
 inline constexpr const char* cLightbulb = "\xEE\x87\x82";  // lightbulb
 inline constexpr const char* cFlashlight = "\xEE\x83\x93"; // flashlight
 inline constexpr const char* cVideo = "\xEE\x86\xA5";      // video

@@ -64,6 +64,22 @@ struct Sky
     f32 mSunSize = 0.02f;
 };
 
+// A box the sky's light does not simply fill - a room, a cave -, about its
+// entity, turned and scaled with it: as large as the room is between its
+// walls, whose outer sides stay in the sky's light. A zone within another
+// one, being smaller, has its own way there.
+struct SkyZone
+{
+    vec3 mSize{ 4.0f, 3.0f, 4.0f };
+    // How much of the sky's light is let in: 0 none, 1 all of it.
+    f32 mLight = 0.0f;
+    // Light of the zone's own from all around, so its shade is not black.
+    Color mColor{ .mR = 0.2f, .mG = 0.2f, .mB = 0.22f, .mA = 1.0f };
+    // How far outside the box, in meters, the sky is back in full: at a
+    // door, a window.
+    f32 mFade = 0.5f;
+};
+
 // A model drawn where its entity is: each of its meshes with the material
 // in its slot - a mesh past the list, or with none, in the standard one -
 // its color times `tint`, which changes this one alone and keeps it drawn
@@ -119,6 +135,16 @@ struct RenderSky
 };
 RenderSky ToRenderSky( const Sky& sky );
 
+// A sky zone as the renderer takes it: its color in linear light.
+struct RenderSkyZone
+{
+    mat4 mWorld{ 1.0f };
+    vec3 mSize{ 0.0f };
+    f32 mLight = 0;
+    vec3 mColor{ 0.0f };
+    f32 mFade = 0;
+};
+
 // One model to draw. It may be loading still: the renderer draws what has
 // come.
 struct RenderItem
@@ -147,6 +173,7 @@ struct RenderScene
     vector<mat4> mSkins;
     vector<RenderLight> mLights;
     opt<RenderSky> mSkyMaybe;
+    vector<RenderSkyZone> mSkyZones;
     // In the order their components lie; the game looks through the first.
     vector<RenderCamera> mCameras;
     // The world's time in seconds, its fixed steps' and the part of the

@@ -22,8 +22,10 @@ struct Renderer::FrameUniforms
     f32 mShadowNormalOffset = 0;
     f32 mTime = 0;
     f32 mSkyLight = 1;
+    u32 mSkyZoneCount = 0;
+    array<u32, 3> mPadding{};
 };
-static_assert( sizeof( Renderer::FrameUniforms ) == 160 );
+static_assert( sizeof( Renderer::FrameUniforms ) == 176 );
 static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 128 );
 static_assert( offsetof( Renderer::FrameUniforms, mShadowLight ) == 144 );
 static_assert( offsetof( Renderer::FrameUniforms, mSkyLight ) == 156 );
@@ -55,6 +57,17 @@ struct Renderer::ObjectData
 static_assert( sizeof( Renderer::ObjectData ) == 160 );
 static_assert( offsetof( Renderer::ObjectData, mEntity ) == 144 );
 static_assert( offsetof( Renderer::ObjectData, mSkin ) == 148 );
+
+struct Renderer::SkyZoneData
+{
+    // Into the box's own space, in the world's meters.
+    mat4 mToZone{ 1.0f };
+    vec3 mHalf{ 0.0f };
+    f32 mFade = 0;
+    vec3 mColor{ 0.0f };
+    f32 mLight = 0;
+};
+static_assert( sizeof( Renderer::SkyZoneData ) == 96 );
 
 struct Renderer::LineVertex
 {
@@ -221,6 +234,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                      BufferEntry( 1, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
                                      TextureEntry( 2, WGPUTextureSampleType_Depth ),
                                      SamplerEntry( 3, WGPUSamplerBindingType_Comparison ),
+                                     BufferEntry( 4, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
                                  } );
     // The vertex stage reads an object's matrices and its skin's, the
     // fragment its tint.
@@ -356,6 +370,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     Fit( mLights, sizeof( LightData ), "lights" );
     Fit( mObjects, sizeof( ObjectData ), "objects" );
     Fit( mSkins, sizeof( mat4 ), "skins" );
+    Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
     MakeBindGroups();
     mSky = CreateScope<GpuSky>( gpu );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
@@ -469,7 +484,8 @@ void Renderer::MakeBindGroups()
     mFrameGroup = CreateGroup( mGpu, "frame", mFrameLayout.Get(),
                                vector<WGPUBindGroupEntry>{ BufferBinding( 0, mFrame ), BufferBinding( 1, mLights ),
                                                            TextureBinding( 2, mShadowMap.View() ),
-                                                           SamplerBinding( 3, mShadowSampler.Get() ) } );
+                                                           SamplerBinding( 3, mShadowSampler.Get() ),
+                                                           BufferBinding( 4, mSkyZones ) } );
     mShadowFrameGroup = CreateGroup( mGpu, "shadow frame", mShadowFrameLayout.Get(),
                                      vector<WGPUBindGroupEntry>{ BufferBinding( 0, mShadowFrame ) } );
     mObjectsGroup =
@@ -669,6 +685,37 @@ void Renderer::Collect( const RenderScene& scene )
     }
 }
 
+void Renderer::CollectSkyZones( const RenderScene& scene )
+{
+    mSkyZoneData.clear();
+    for ( const RenderSkyZone& zone : scene.mSkyZones )
+    {
+        // The scale goes into the size, so distances in the box are meters.
+        mat4 placed( 1.0f );
+        vec3 half( 0.0f );
+        for ( i32 axis = 0; axis < 3; ++axis )
+        {
+            const f32 scale = glm::length( vec3( zone.mWorld[axis] ) );
+            half[axis] = abs( zone.mSize[axis] ) * scale * 0.5f;
+            if ( scale > 0.0f )
+                placed[axis] = zone.mWorld[axis] / scale;
+        }
+        placed[3] = zone.mWorld[3];
+        // Flat, it holds nothing.
+        if ( half.x <= 0.0f or half.y <= 0.0f or half.z <= 0.0f )
+            continue;
+        mSkyZoneData.push_back( SkyZoneData{ .mToZone = glm::inverse( placed ),
+                                             .mHalf = half,
+                                             .mFade = max( zone.mFade, 0.0f ),
+                                             .mColor = zone.mColor,
+                                             .mLight = zone.mLight } );
+    }
+    // The shader goes through them in order, the last having its way: a
+    // zone within another comes after it.
+    ranges::stable_sort( mSkyZoneData, ranges::greater{},
+                         []( const SkyZoneData& zone ) { return zone.mHalf.x * zone.mHalf.y * zone.mHalf.z; } );
+}
+
 u32 Renderer::LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32 pixelsAtOne )
 {
     const vector<GpuLod>& lods = item.mModel.Meshes()[mesh].mLods;
@@ -744,6 +791,7 @@ void Renderer::Draw( RenderView& view,
     ++view.mFrames;
     mMaterials->BeginFrame();
     Collect( scene );
+    CollectSkyZones( scene );
 
     const vec3 eye( camera.mWorld[3] );
     const RenderSky sky = scene.mSkyMaybe.value_or( ToRenderSky( mOptions.mSky ) );
@@ -754,7 +802,9 @@ void Renderer::Draw( RenderView& view,
                          .mShadowLight = cNoShadow,
                          .mShadowNormalOffset = 0,
                          .mTime = scene.mTime,
-                         .mSkyLight = sky.mLight };
+                         .mSkyLight = sky.mLight,
+                         .mSkyZoneCount = static_cast<u32>( mSkyZoneData.size() ),
+                         .mPadding = {} };
     // The first directional light that casts shadows, when there is
     // anything to cast them.
     if ( not mItems.empty() )
@@ -854,6 +904,7 @@ void Renderer::Draw( RenderView& view,
     bool grown = Fit( mLights, max<u64>( mLightData.size(), 1 ) * sizeof( LightData ), "lights" );
     grown = Fit( mObjects, max<u64>( mObjectData.size(), 1 ) * sizeof( ObjectData ), "objects" ) or grown;
     grown = Fit( mSkins, max<u64>( mSkinData.size(), 1 ) * sizeof( mat4 ), "skins" ) or grown;
+    grown = Fit( mSkyZones, max<u64>( mSkyZoneData.size(), 1 ) * sizeof( SkyZoneData ), "sky zones" ) or grown;
     mUiBatches.clear();
     if ( uiMaybe )
     {
@@ -872,6 +923,8 @@ void Renderer::Draw( RenderView& view,
         mObjects.Write( mGpu, 0, AsBytes( mObjectData ) );
     if ( not mSkinData.empty() )
         mSkins.Write( mGpu, 0, AsBytes( mSkinData ) );
+    if ( not mSkyZoneData.empty() )
+        mSkyZones.Write( mGpu, 0, AsBytes( mSkyZoneData ) );
     if ( not mUiCanvasData.empty() and uiMaybe )
         mUiCanvases.Write( mGpu, 0, AsBytes( mUiCanvasData ) );
     if ( not mUiVertexData.empty() and uiMaybe )

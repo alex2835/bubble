@@ -151,6 +151,7 @@ public:
     struct FrameUniforms;
     struct LightData;
     struct ObjectData;
+    struct SkyZoneData;
     // An item whose model has come, as this frame takes it.
     struct Item;
     struct LineVertex;
@@ -190,6 +191,7 @@ private:
 
     void Resize( RenderView& view, ivec2 size );
     void Collect( const RenderScene& scene );
+    void CollectSkyZones( const RenderScene& scene );
     u32 LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32 pixelsAtOne );
     // The draws in order and as calls: the opaque grouped by pipeline,
     // material, model, mesh and level, one call for each run alike; the
@@ -250,6 +252,7 @@ private:
     GpuBuffer mLights;
     GpuBuffer mObjects;
     GpuBuffer mSkins;
+    GpuBuffer mSkyZones;
     GpuBindGroupHandle mFrameGroup;
     GpuBindGroupHandle mShadowFrameGroup;
     GpuBindGroupHandle mObjectsGroup;
@@ -265,6 +268,7 @@ private:
     vector<ObjectData> mObjectData;
     vector<mat4> mSkinData;
     vector<LightData> mLightData;
+    vector<SkyZoneData> mSkyZoneData;
     vector<DrawCall> mDraws;
     vector<DrawCall> mShadowDraws;
     vector<u32> mOrder;

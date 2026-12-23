@@ -67,6 +67,8 @@ opt<string_view> TryMarkerOf( const Scene& scene, Entity entity )
         return Icon::cFlashlight;
     if ( scene.Has<PointLight>( entity ) )
         return Icon::cLightbulb;
+    if ( scene.Has<SkyZone>( entity ) )
+        return Icon::cCloudOff;
     if ( scene.Has<Camera>( entity ) )
         return Icon::cVideo;
     if ( scene.Has<AudioSource>( entity ) )
@@ -87,6 +89,7 @@ vector<Entity> MarkedEntities( const Scene& scene )
     add( scene.EntitiesWith<DirectionalLight>() );
     add( scene.EntitiesWith<SpotLight>() );
     add( scene.EntitiesWith<PointLight>() );
+    add( scene.EntitiesWith<SkyZone>() );
     add( scene.EntitiesWith<Camera>() );
     add( scene.EntitiesWith<AudioSource>() );
     add( scene.EntitiesWith<AudioListener>() );

@@ -20,6 +20,22 @@ struct Frame
     time: f32,
     // How much of the sky lights surfaces.
     sky_light: f32,
+    sky_zone_count: u32,
+}
+
+// A box the sky lights otherwise: a room.
+struct SkyZone
+{
+    // Into its own space, in the world's meters.
+    to_zone: mat4x4f,
+    // Half its size.
+    extent: vec3f,
+    // How far outside the sky is back in full.
+    fade: f32,
+    // Light of its own, from all around.
+    color: vec3f,
+    // How much of the sky's it lets in.
+    light: f32,
 }
 
 struct Light
@@ -53,6 +69,8 @@ struct Object
 @group( 0 ) @binding( 1 ) var<storage, read> lights: array<Light>;
 @group( 0 ) @binding( 2 ) var shadow_map: texture_depth_2d;
 @group( 0 ) @binding( 3 ) var shadow_sampler: sampler_comparison;
+// The largest first.
+@group( 0 ) @binding( 4 ) var<storage, read> sky_zones: array<SkyZone>;
 @group( 1 ) @binding( 0 ) var<storage, read> objects: array<Object>;
 // Each skinned object's joints, a matrix each: the joint's pose times its
 // inverse bind, in the model's space.
@@ -233,6 +251,34 @@ fn reflected_share( f0: vec3f, roughness: f32, n_dot_v: f32 ) -> vec3f
     return f0 * scale_bias.x + scale_bias.y;
 }
 
+// How far outside a box about the origin a point is; 0 inside.
+fn outside( point: vec3f, extent: vec3f ) -> f32
+{
+    return length( max( abs( point ) - extent, vec3f( 0.0 ) ) );
+}
+
+// The light from all around at a point besides the sky's own, and in w how
+// much of the sky's is left there, by the zones it is in.
+fn zones_at( world: vec3f, normal: vec3f ) -> vec4f
+{
+    var light = vec4f( 0.0, 0.0, 0.0, 1.0 );
+    for ( var i = 0u; i < frame.sky_zone_count; i++ )
+    {
+        let point = ( sky_zones[i].to_zone * vec4f( world, 1.0 ) ).xyz;
+        let extent = sky_zones[i].extent;
+        let fade = max( sky_zones[i].fade, 0.01 );
+        // Within, the zone has it all, gone in the thickness of a thin wall.
+        var share = 1.0 - smoothstep( 0.0, min( fade, 0.1 ), outside( point, extent ) );
+        // Farther out it is looked for in front of the surface: a wall's
+        // inner side finds the room, its outer side only the open, however
+        // near the box is.
+        let ahead = point + ( sky_zones[i].to_zone * vec4f( normal, 0.0 ) ).xyz * fade;
+        share = max( share, 1.0 - smoothstep( 0.0, fade, outside( ahead, extent ) ) );
+        light = mix( light, vec4f( sky_zones[i].color, sky_zones[i].light ), share );
+    }
+    return light;
+}
+
 // How much of the shadowed light reaches `world`: 3×3 lookups, each
 // filtered by the sampler. Depth is reversed - nearer the light is greater -
 // so a point is lit where it is at least as near as what the map holds.
@@ -283,8 +329,11 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     let reflected =
         textureSampleLevel( sky_specular, sky_sampler, reflect( -v, n ), roughness * last_level ).rgb;
     let around = textureSampleLevel( sky_diffuse, sky_sampler, n, 0.0 ).rgb;
-    var color = ( around * diffuse_color + reflected * reflected_share( f0, roughness, n_dot_v ) ) *
-                    frame.sky_light * shaded.occlusion +
+    let zones = zones_at( in.world, input.normal );
+    let sky_share = frame.sky_light * zones.w;
+    var color = ( ( around * sky_share + zones.rgb ) * diffuse_color +
+                  ( reflected * sky_share + zones.rgb ) * reflected_share( f0, roughness, n_dot_v ) ) *
+                    shaded.occlusion +
                 shaded.emissive;
     for ( var i = 0u; i < frame.light_count; i++ )
     {

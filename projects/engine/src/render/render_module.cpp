@@ -67,6 +67,7 @@ private:
         mScene.mLights.clear();
         mScene.mCameras.clear();
         mScene.mSkyMaybe.reset();
+        mScene.mSkyZones.clear();
         mScene.mLines = mDebug.Take();
         mScene.mTime = static_cast<f32>( static_cast<f64>( mWorld.Steps() ) + mWorld.Alpha() ) * mWorld.FixedDt();
         scene.ForEach<ModelRuntime, Model>( [&]( Entity entity, const ModelRuntime& runtime, const Model& model ) {
@@ -118,6 +119,13 @@ private:
         scene.ForEach<Sky>( [&]( Entity, const Sky& sky ) {
             if ( not mScene.mSkyMaybe )
                 mScene.mSkyMaybe = ToRenderSky( sky );
+        } );
+        scene.ForEach<SkyZone>( [&]( Entity entity, const SkyZone& zone ) {
+            mScene.mSkyZones.push_back( RenderSkyZone{ .mWorld = WorldOf( entity ),
+                                                       .mSize = zone.mSize,
+                                                       .mLight = zone.mLight,
+                                                       .mColor = vec3( ToLinear( zone.mColor ) ),
+                                                       .mFade = zone.mFade } );
         } );
         scene.ForEach<Camera>( [&]( Entity entity, const Camera& camera ) {
             mScene.mCameras.push_back( RenderCamera{
@@ -180,6 +188,18 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                           .mMax = 45,
                                                           .mFlags = FieldInfo::Angle,
                                                           .mTooltip = "The sun's radius; 0 shows none." } );
+                reflection.Type<SkyZone>( "sky_zone" )
+                    .Field<&SkyZone::mSize>( "size", { .mTooltip = "The room between its walls, in meters." } )
+                    .Field<&SkyZone::mLight>( "light", { .mMin = 0,
+                                                         .mMax = 1,
+                                                         .mFlags = FieldInfo::Slider,
+                                                         .mTooltip = "How much of the sky's light is let in." } )
+                    .Field<&SkyZone::mColor>(
+                        "color", { .mFlags = FieldInfo::Color, .mTooltip = "Its own light, from all around." } )
+                    .Field<&SkyZone::mFade>( "fade",
+                                             { .mMin = 0,
+                                               .mMax = 100,
+                                               .mTooltip = "How far outside, in meters, the sky is back in full." } );
                 reflection.Type<Model>( "model" )
                     .Field<&Model::mAsset>( "asset", { .mAssetKind = cModelKind.data() } )
                     .Field<&Model::mMaterials>( "materials", { .mAssetKind = cMaterialKind.data() } )
@@ -197,6 +217,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                 componentTypes.Add<PointLight>( "lighting" );
                 componentTypes.Add<SpotLight>( "lighting" );
                 componentTypes.Add<Sky>( "lighting" );
+                componentTypes.Add<SkyZone>( "lighting" );
                 componentTypes.Add<Model>( "rendering" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Render>( world, assets ); },
