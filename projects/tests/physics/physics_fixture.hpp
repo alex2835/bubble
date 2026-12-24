@@ -34,7 +34,8 @@ struct PhysicsFixture
                            mApp.GetJobs() };
     vector<string> mRecorded;
 
-    PhysicsFixture()
+    // `before`: adds the modules that go ahead of the physics.
+    explicit PhysicsFixture( const function<void( App&, AssetRegistry& )>& before = {} )
     {
         RegisterScriptLoader( mAssets );
         RegisterModelLoader( mAssets );
@@ -54,6 +55,8 @@ struct PhysicsFixture
                                                         .mProgress = {},
                                                         .mSaves = {},
                                                         .mGameVersion = {} } ) );
+        if ( before )
+            before( mApp, mAssets );
         mApp.AddModule( PhysicsModule( mAssets ) );
     }
 

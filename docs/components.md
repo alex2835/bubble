@@ -29,6 +29,54 @@ Runs a .luau file on the entity, with values of its own for the props the file d
 | `asset` | script asset |  | The .luau file |
 | `props` | values by name |  | The props this entity sets otherwise than the file |
 
+## Navigation
+
+### navmesh
+
+A box where characters find their way: the ground in it is found from the colliders that stand still. Select it to see it.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `size` | vector | 50, 10, 50 | The box in meters, about the entity, times its scale; along the world's axes however it is turned |
+| `radius` | number | 0.4 | Of whom it is for, in meters: how far from walls they keep |
+| `height` | number | 1.8 | Of whom it is for, in meters: the lowest ceiling they go under |
+| `max_slope` | angle | 45° | The steepest ground they climb |
+| `step_height` | number | 0.35 | The highest step they climb, in meters |
+| `cell` | number | 0.2 | The side of the squares the ground is looked over by, in meters. Smaller finds narrower ways and takes longer; half the radius does |
+| `ignores` | list, each a name |  | Layers whose colliders are not there for it: collision.layer |
+
+### nav_agent
+
+Goes where a script tells it - nav_agent:go_to( point ) - over a navmesh, round walls and others. Walks by the entity's character_controller if it has one, else moves the entity.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `speed` | number | 3.5 | Meters a second |
+| `acceleration` | number | 12 | Meters a second, each second: how soon it is at its speed |
+| `turn_speed` | angle | 540° | Degrees a second it turns the way it goes, radians in scripts; 0 does not |
+| `radius` | number | 0.4 | Its own size, in meters: how far others go round it |
+| `stop_distance` | number | 0.1 | How far from its target it has arrived, in meters |
+| `avoid` | on or off | on | Goes round other agents and characters |
+| `move` | on or off | on | Off, it only says where to: a script moves it by nav_agent.velocity |
+
+In scripts besides:
+
+```
+moving: boolean
+remaining: number
+velocity: vector
+function go_to(self, target: vector): ()
+function stop(self): ()
+```
+
+### nav_obstacle
+
+On a rigid_body: agents go round it while it lies still - a door, a crate - and through where it was once it is gone.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `rest` | number | 0.25 | Seconds it lies still before it is in the way |
+
 ## Colliders
 
 ### box_collider
@@ -536,6 +584,7 @@ Fog over the whole level: what is far takes its color. The level's first counts.
 What the engine calls in an entity's script, besides `on_start( self )`,
 `on_fixed_update( self, dt )`, `on_update( self, dt )` and `on_destroy( self )`:
 
+- `on_arrive( self, reached: boolean )`
 - `on_collision( self, other: entity, point: vector, normal: vector )`
 - `on_trigger_enter( self, other: entity )`
 - `on_trigger_exit( self, other: entity )`

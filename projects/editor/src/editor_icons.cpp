@@ -1,6 +1,7 @@
 #include "bubble/editor/editor_icons.hpp"
 #include "bubble/animation/animation.hpp"
 #include "bubble/audio/audio.hpp"
+#include "bubble/navigation/navigation.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
@@ -24,8 +25,12 @@ string_view IconOf( const Scene& scene, Entity entity )
         return Icon::cCloudFog;
     if ( scene.Has<PostProcess>( entity ) )
         return Icon::cSparkles;
+    if ( scene.Has<Navmesh>( entity ) )
+        return Icon::cNavmesh;
     if ( scene.Has<Camera>( entity ) )
         return Icon::cVideo;
+    if ( scene.Has<NavAgent>( entity ) )
+        return Icon::cFootprints;
     if ( scene.Has<CharacterController>( entity ) )
         return Icon::cPerson;
     // The UI's kinds before its box, which each of them has.
@@ -82,6 +87,8 @@ opt<string_view> TryMarkerOf( const Scene& scene, Entity entity )
         return Icon::cEar;
     if ( scene.Has<Particles>( entity ) )
         return Icon::cFlame;
+    if ( scene.Has<Navmesh>( entity ) )
+        return Icon::cNavmesh;
     return nullopt;
 }
 
@@ -101,6 +108,7 @@ vector<Entity> MarkedEntities( const Scene& scene )
     add( scene.EntitiesWith<AudioSource>() );
     add( scene.EntitiesWith<AudioListener>() );
     add( scene.EntitiesWith<Particles>() );
+    add( scene.EntitiesWith<Navmesh>() );
     return marked;
 }
 }

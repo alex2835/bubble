@@ -8,6 +8,7 @@
 #include "bubble/assets/shader_asset.hpp"
 #include "bubble/assets/texture_asset.hpp"
 #include "bubble/audio/audio.hpp"
+#include "bubble/navigation/navigation.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/scripts/script_asset.hpp"
@@ -21,6 +22,7 @@ void AddEngineModules( App& app, AssetRegistry& assets, AudioDevice& audio, Scri
 {
     app.AddModule( TransformModule() );
     app.AddModule( ScriptModule( assets, std::move( scripts ) ) );
+    app.AddModule( NavigationModule( assets ) );
     app.AddModule( PhysicsModule( assets ) );
     app.AddModule( AudioModule( assets, audio ) );
     app.AddModule( AnimationModule( assets ) );

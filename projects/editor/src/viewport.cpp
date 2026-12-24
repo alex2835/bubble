@@ -5,6 +5,7 @@
 #include "bubble/editor/editor_style.hpp"
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/panel.hpp"
+#include "bubble/navigation/navigation.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/debug_draw.hpp"
 #include "bubble/render/render_scene.hpp"
@@ -43,6 +44,10 @@ Color SelectedColor()
 constexpr Color cCollider{ .mR = 0.35f, .mG = 1.0f, .mB = 0.45f, .mA = 1.0f };
 constexpr Color cLight{ .mR = 1.0f, .mG = 0.9f, .mB = 0.4f, .mA = 1.0f };
 constexpr Color cJoint{ .mR = 1.0f, .mG = 0.45f, .mB = 0.9f, .mA = 1.0f };
+// A navmesh: where its ground ends, and the lines within it; an agent's way.
+constexpr Color cGroundEnd{ .mR = 0.25f, .mG = 0.75f, .mB = 1.0f, .mA = 1.0f };
+constexpr Color cGround{ .mR = 0.1f, .mG = 0.32f, .mB = 0.45f, .mA = 1.0f };
+constexpr Color cWay{ .mR = 1.0f, .mG = 0.65f, .mB = 0.2f, .mA = 1.0f };
 constexpr Color cCamera{ .mR = 0.85f, .mG = 0.85f, .mB = 0.85f, .mA = 1.0f };
 // What marks a light or a camera that is not selected, and how large.
 constexpr Color cIcon{ .mR = 0.75f, .mG = 0.7f, .mB = 0.45f, .mA = 1.0f };
@@ -534,6 +539,24 @@ void Viewport::Helpers( Document& document, World& world )
         if ( const auto characterMaybe = scene.TryGet<CharacterController>( entity ) )
             Capsule( draw, matrix, characterMaybe->mRadius, characterMaybe->mHeight, characterMaybe->mHeight * 0.5f,
                      cCollider );
+        // The ground found, a little over it to be seen; made again as the
+        // level under it is edited.
+        const vec3 over( 0.0f, 0.05f, 0.0f );
+        if ( const auto navmeshMaybe = scene.TryGet<Navmesh>( entity ) )
+        {
+            const vec3 half = navmeshMaybe->mSize * scale * 0.5f;
+            draw.Box( position - half, position + half, cGround );
+            for ( const NavEdge& edge : world.Get<NavigationWorld>().EdgesOf( entity ) )
+                draw.Line( edge.mFrom + over, edge.mTo + over, edge.mBorder ? cGroundEnd : cGround );
+        }
+        if ( scene.Has<NavAgent>( entity ) )
+        {
+            const vector<vec3> way = world.Get<NavigationWorld>().WayOf( entity );
+            for ( size_t corner = 1; corner < way.size(); ++corner )
+                draw.Line( way[corner - 1] + over, way[corner] + over, cWay );
+            if ( not way.empty() )
+                draw.Sphere( way.back(), 0.15f, cWay );
+        }
         if ( const auto jointMaybe = scene.TryGet<Joint>( entity ) )
             JointLines( scene, draw, entity, matrix, *jointMaybe );
         if ( const auto pointMaybe = scene.TryGet<PointLight>( entity ) )

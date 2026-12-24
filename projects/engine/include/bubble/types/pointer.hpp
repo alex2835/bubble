@@ -11,6 +11,9 @@ using WeakRef = std::weak_ptr<T>;
 
 template <typename T>
 using Scope = std::unique_ptr<T>;
+// Owning what a C library frees by a function of its own: Free, called with it.
+template <typename T, typename Free>
+using ScopeWith = std::unique_ptr<T, Free>;
 
 using std::enable_shared_from_this;
 using std::static_pointer_cast;

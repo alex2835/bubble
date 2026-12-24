@@ -4,6 +4,7 @@
 #include "bubble/audio/audio.hpp"
 #include "bubble/editor/editor_icons.hpp"
 #include "bubble/editor/viewport.hpp"
+#include "bubble/navigation/navigation.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scene/prefab_link.hpp"
@@ -36,6 +37,10 @@ TEST_CASE( "An entity's icon in the tree says what it is, the most telling of it
     scene.Add<PointLight>( lamp );
     const Entity room = child( scene.Root(), "room" );
     scene.Add<SkyZone>( room );
+    const Entity ways = child( scene.Root(), "ways" );
+    scene.Add<Navmesh>( ways );
+    const Entity guard = child( scene.Root(), "guard" );
+    scene.Add<NavAgent>( guard );
     const Entity crate = child( scene.Root(), "crate" );
     scene.Add<Model>( crate );
     // A model with a light on it is a model to look at.
@@ -54,6 +59,8 @@ TEST_CASE( "An entity's icon in the tree says what it is, the most telling of it
     CHECK( IconOf( scene, sun ) == Icon::cSun );
     CHECK( IconOf( scene, lamp ) == Icon::cLightbulb );
     CHECK( IconOf( scene, room ) == Icon::cCloudOff );
+    CHECK( IconOf( scene, ways ) == Icon::cNavmesh );
+    CHECK( IconOf( scene, guard ) == Icon::cFootprints );
     CHECK( IconOf( scene, crate ) == Icon::cBox );
     CHECK( IconOf( scene, bulb ) == Icon::cBox );
     CHECK( IconOf( scene, button ) == Icon::cButton );
@@ -66,7 +73,7 @@ TEST_CASE( "An entity's icon in the tree says what it is, the most telling of it
     CHECK( TryMarkerOf( scene, bulb ) == nullopt );
     CHECK( TryMarkerOf( scene, crate ) == nullopt );
     const vector<Entity> marked = MarkedEntities( scene );
-    CHECK( marked.size() == 4 );
+    CHECK( marked.size() == 5 );
 }
 
 TEST_CASE( "The viewport's marks fall where their entities are seen, the nearest drawn last and clicked first" )

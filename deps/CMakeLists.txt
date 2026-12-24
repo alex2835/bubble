@@ -157,6 +157,24 @@ else()
     target_compile_options( yoga PRIVATE -w )
 endif()
 
+# Recast 1.6.0 - Recast makes a walkable mesh of triangles, Detour finds paths
+# on it, and of DetourCrowd the obstacle avoidance alone: agents are the
+# navigation module's own, which alone includes these. References to polygons
+# are 64 bits, so a level may have as many tiles as it is wide; public, for
+# the headers lay their structs out by it. No fused multiply-add, as with
+# Jolt: a path is the same on every platform.
+file( GLOB recast_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/recast/*/Source/*.cpp )
+add_library( recast STATIC ${recast_sources} )
+target_include_directories( recast SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/recast/Recast/Include
+                                                 ${CMAKE_CURRENT_SOURCE_DIR}/recast/Detour/Include
+                                                 ${CMAKE_CURRENT_SOURCE_DIR}/recast/DetourCrowd/Include )
+target_compile_definitions( recast PUBLIC DT_POLYREF64 )
+if( MSVC )
+    target_compile_options( recast PRIVATE /w /clang:-ffp-contract=off )
+else()
+    target_compile_options( recast PRIVATE -w -ffp-contract=off )
+endif()
+
 # Dear ImGui 1.92.0 (docking) - the editor's panels, on backends of its own
 # (projects/editor): bubble's events in, bubble's GPU out, so ImGui sees
 # neither SDL nor WebGPU. With imgui_stdlib, InputText on a std::string.

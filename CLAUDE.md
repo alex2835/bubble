@@ -43,7 +43,7 @@ out\build\windows-debug\bin\bubble_tests.exe
 
 ```
 deps/                         vendored, each with its license; listed in THIRD_PARTY_NOTICES.md (ozz built by our
-                              own CMake: its runtime in the engine, its offline builders in import; Yoga in the
+                              own CMake: its runtime in the engine, its offline builders in import; Yoga and Recast in the
                               engine; FreeType - TrueType and OpenType modules - and msdfgen in import; Dear ImGui's
                               core - docking, no backends -, ImGuizmo, imgui-node-editor, Roboto, the font built
                               into it, and Lucide's icon font merged into that, in the editor).
@@ -125,6 +125,17 @@ projects/engine/include/bubble/
                               ScriptCalls to on_collision; PhysicsWorld (a service: raycast, overlap_sphere,
                               velocities, characters, joints, vehicles, ragdolls); snapshots keep Jolt's state, bodies
                               made again under their ids, constraints in Jolt's order (KeyOf: entity + slot)
+    navigation/               NavigationModule on Recast and Detour (src/navigation alone), added before the physics: navmesh
+                              (a box; its ground found when the level starts from the colliders that stand still - the
+                              components, not Jolt's bodies: nav_geometry, so an editing world has it too -, solids
+                              filled; walk_mesh: tiles of 48 squares, those a changed collider touches made again on
+                              Jobs' pool, Detour's mesh put together from all of them each time, so it follows from
+                              the sources alone), nav_agent (our own on Detour's paths, no DetourCrowd but its
+                              avoidance: goes to a target, by its character_controller - gravity too - or its
+                              transform; on_arrive( reached )), nav_obstacle (a rigid_body in the way while it lies
+                              still); NavigationWorld (a service: paths, nearest, random point, go to, edges to draw);
+                              scripts' nav_agent:go_to/stop, .moving, .remaining, .velocity, navigation.find_path/
+                              nearest/random_point; snapshots keep the agents' ways
     platform/                 Platform (SDL, seen nowhere else: one a process, Poll -> InputEvents - TextInput among
                               them -, gamepads opened as they come, QuitRequested, Run - a loop, or the browser's
                               frames, SetCursor - the pointer's shape -, the clipboard's text, TryOpen - a file the
@@ -183,7 +194,7 @@ projects/engine/include/bubble/
                               samplers, fn surface; @default and @color in a line's comment)
     scene/                    Entity, EntityPath, Scene (an EnTT registry; components by type; listeners of a type's
                               components and of fields set), Hierarchy (the tree from the root, names unique among
-                              siblings, PathOf/Resolve), ComponentTypes (TrySetField tells the scene; each type under a category - general, rendering, lighting, colliders, physics, animation, audio, scripts, ui - for the editor to group by),
+                              siblings, PathOf/Resolve), ComponentTypes (TrySetField tells the scene; each type under a category - general, rendering, lighting, colliders, physics, navigation, animation, audio, scripts, ui - for the editor to group by),
                               SaveScene/LoadScene (nested JSON with "version" and the level's own "asset" id),
                               FileContext (component types, catalog, prefabs by id), one entity to JSON and back;
                               Prefab (nodes with ids that last, next_id), Instantiate, an instance in a level as
@@ -363,7 +374,7 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               picture's -, outlined when selected, dragged by its left and top -, a
                               rectangle drawn selects what it covers - InRectangle -, the gizmo on ImGuizmo moves,
                               turns and scales the active entity and the rest selected with it - MovedTogether; W,
-                              E, R, X; one history group a drag -, the selection outlined, its colliders, joints, lights' reach and cameras' views as
+                              E, R, X; one history group a drag -, the selection outlined, its colliders, joints, navmesh, agent's way, lights' reach and cameras' views as
                               the world's debug lines; every light and camera marked - Icons -, and
                               what the picture does not show by its icon on a disc - MarkersOf, a click or a
                               rectangle selecting it, TryMarkerAt -; the scene's UI over
@@ -448,7 +459,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
                               descriptions, and guides in Russian by task (lighting, particles, physics, triggers, scripts,
-                              animation, ui) with recipes
+                              animation, navigation, ui) with recipes
 ```
 
 ## Style

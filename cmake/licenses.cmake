@@ -6,7 +6,7 @@ file( READ "${SOURCE_DIR}/THIRD_PARTY_NOTICES.md" text )
 foreach( license
          SDL/LICENSE.txt SDL/src/hidapi/LICENSE-bsd.txt SDL/src/video/yuv2rgb/LICENSE enkiTS/License.txt entt/LICENSE
          glm/copying.txt jolt/LICENSE luau/LICENSE.txt luau/lua_LICENSE.txt miniaudio/LICENSE ozz/LICENSE.md
-         utf8proc/LICENSE.md yoga/LICENSE )
+         recast/License.txt utf8proc/LICENSE.md yoga/LICENSE )
     file( READ "${SOURCE_DIR}/deps/${license}" one )
     string( APPEND text "\n\n==== ${license} ====\n\n${one}" )
 endforeach()
