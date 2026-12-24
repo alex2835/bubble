@@ -22,14 +22,19 @@ void AddEngineModules( App& app,
                        AssetRegistry& assets,
                        AudioDevice& audio,
                        ScriptModuleOptions scripts,
-                       Ref<PlayerSettings> settings )
+                       Ref<PlayerSettings> settings,
+                       Ref<Localization> localization )
 {
+    if ( not localization )
+        localization = CreateRef<Localization>( assets );
     app.AddModule( TransformModule() );
     app.AddModule( ScriptModule( assets, std::move( scripts ) ) );
     app.AddModule( NavigationModule( assets ) );
     app.AddModule( PhysicsModule( assets ) );
     app.AddModule( AudioModule( assets, audio ) );
     app.AddModule( AnimationModule( assets ) );
+    // Before the UI, which shows its texts.
+    app.AddModule( LocalizationModule( std::move( localization ), settings ) );
     app.AddModule( UiModule( assets ) );
     app.AddModule( RenderModule( assets ) );
     app.AddModule( GameModule() );
@@ -47,5 +52,6 @@ void RegisterEngineLoaders( AssetRegistry& assets )
     RegisterSoundLoader( assets );
     RegisterAnimationLoaders( assets );
     RegisterFontLoader( assets );
+    RegisterLanguageLoader( assets );
 }
 }

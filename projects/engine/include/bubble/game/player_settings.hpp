@@ -41,9 +41,15 @@ class PlayerSettings
 public:
     PlayerSettings();
 
-    // fullscreen, vsync, render_scale, shadows, antialiasing,
+    // language, fullscreen, vsync, render_scale, shadows, antialiasing,
     // ambient_occlusion, mouse_sensitivity, volume_master and one for each bus.
     static span<const PlayerSetting> All();
+
+    // The languages the game has, by code, beside "auto": what "language" may
+    // be. One chosen that is not among them goes back to auto.
+    void SetLanguages( vector<string> languages );
+    // What a text setting may be; empty for any other.
+    vector<string> ChoicesOf( const PlayerSetting& setting ) const;
 
     // The error names the settings there are.
     expected<SettingValue, string> TryGet( string_view name ) const;
@@ -97,9 +103,12 @@ private:
     };
 
     void Bind( const ActionInput& input );
+    // What a setting takes, for the error of one it does not.
+    string Takes( const PlayerSetting& setting ) const;
 
     // By All()'s order.
     vector<SettingValue> mValues;
+    vector<string> mLanguages;
     ActionMap mProject;
     ActionMap mActions;
     opt<Waiting> mWaitingMaybe;

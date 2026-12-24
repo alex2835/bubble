@@ -13,6 +13,7 @@
 #include "bubble/editor/editor_style.hpp"
 #include "bubble/editor/scene_panel.hpp"
 #include "bubble/import/model_materials.hpp"
+#include "bubble/localization/language.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_asset.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -175,6 +176,8 @@ string_view FileIcon( string_view path, string_view kind )
         return Icon::cSound;
     if ( kind == cFontKind )
         return Icon::cFont;
+    if ( kind == cLanguageKind or path.ends_with( cLanguageExtension ) )
+        return Icon::cLanguage;
     if ( kind == cScriptKind or path.ends_with( ".luau" ) )
         return Icon::cScript;
     if ( kind == cShaderKind or path.ends_with( ".wgsl" ) )
@@ -200,6 +203,8 @@ opt<ImVec4> KindColor( string_view path, string_view kind )
         return EditorColor::cKindSound;
     if ( kind == cFontKind )
         return EditorColor::cKindFont;
+    if ( kind == cLanguageKind or path.ends_with( cLanguageExtension ) )
+        return EditorColor::cKindLanguage;
     if ( kind == cScriptKind or path.ends_with( ".luau" ) )
         return EditorColor::cKindScript;
     if ( kind == cShaderKind or path.ends_with( ".wgsl" ) )
@@ -676,7 +681,8 @@ void AssetsPanel::BackgroundMenu()
             tuple<const char*, string_view, string_view>{ "New Prefab", "prefab", ".prefab" },
             tuple<const char*, string_view, string_view>{ "New Level", "level", ".scene" },
             tuple<const char*, string_view, string_view>{ "New Animation Graph", "animation", ".anim" },
-            tuple<const char*, string_view, string_view>{ "New Script", "script", ".luau" } } )
+            tuple<const char*, string_view, string_view>{ "New Script", "script", ".luau" },
+            tuple<const char*, string_view, string_view>{ "New Language", "", cLanguageExtension } } )
         if ( ImGui::MenuItem( label ) )
             New( stem, extension );
     ImGui::Separator();
@@ -708,6 +714,13 @@ void AssetsPanel::New( string_view stem, string_view extension )
     string path = Joined( mFolder, format( "new_{}{}", stem, extension ) );
     for ( int number = 2; ranges::find( mFiles, path ) != mFiles.end(); ++number )
         path = Joined( mFolder, format( "new_{}_{}{}", stem, number, extension ) );
+    // A language's file is named by its code: the first the folder has not.
+    if ( extension == cLanguageExtension )
+        for ( const string_view code :
+              { "en", "ru", "de", "fr", "es", "it", "pl", "uk", "pt_br", "tr", "ja", "ko", "zh" } )
+            if ( path = Joined( mFolder, string( code ) + string( extension ) );
+                 ranges::find( mFiles, path ) == mFiles.end() )
+                break;
     if ( not Run( "asset.create", Args( { Member( "path", path ) } ) ) )
         return;
     List();

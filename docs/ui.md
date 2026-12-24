@@ -51,6 +51,9 @@ function on_start( self: Self )
 end
 ```
 
+Если игра на нескольких языках, вместо `ui_text.text` заполняют `ui_text.key`:
+[Локализация](localization.md).
+
 ## Рецепт: полоска здоровья
 
 ```

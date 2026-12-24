@@ -11,6 +11,7 @@ namespace bubble
 //     {
 //       "version": 1,
 //       "name": "sandbox",
+//       "language": "ru",
 //       "start_level": { "asset": "<id>", "path": "levels/main.scene" },
 //       "actions": {
 //         "move_x": [ { "key": "a", "scale": -1 }, { "key": "d" }, { "gamepad_axis": "left_x" } ],
@@ -24,9 +25,13 @@ namespace bubble
 // "mouse_axis", "gamepad_button", "gamepad_axis" and "touch" - an area of the
 // window as shares, left, top, right, bottom -, with a "scale" (1 when not
 // said). The names are the controls' own (bubble/input/controls.hpp).
+// "language" is the main one of its .lang files: what a player whose own the
+// project lacks sees, and where a text a language lacks comes from.
 struct ProjectSettings
 {
     string mName;
+    // A language's code; empty when the file says none.
+    string mLanguage;
     // As the file links it: an id, a path, or both - read before the
     // project's scan knows its assets.
     AssetId mStartLevelId;

@@ -123,6 +123,9 @@ TEST_CASE( "Project Settings add an action, bind it, rename it in its place, and
     ui.Type( "name", "renamed" );
     CHECK( *ui.Settings().TryAt( *FieldPath::TryParse( "name" ) )->TryAs<string>() == "renamed" );
 
+    // The language is one of the project's; it has none to choose from.
+    CHECK( ui.mPanel->TryWhere( "language" ) );
+
     ui.Click( "add_action" );
     CHECK( ui.Settings().TryAt( *FieldPath::TryParse( "actions.new_action" ) )->TryAs<Json::Array>()->empty() );
     ui.Click( "new_action.add_binding" );

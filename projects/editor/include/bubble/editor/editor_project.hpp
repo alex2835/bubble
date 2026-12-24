@@ -5,6 +5,7 @@
 #include "bubble/game/player_settings.hpp"
 #include "bubble/import/project_assets.hpp"
 #include "bubble/import/script_importer.hpp"
+#include "bubble/localization/localization.hpp"
 #include "bubble/world/app.hpp"
 #include "bubble/world/project.hpp"
 
@@ -73,6 +74,9 @@ public:
     // saves. The window's and the picture's are not the game's to change in
     // the editor; its volumes, keys and mouse are.
     PlayerSettings& GetPlayerSettings() { return *mPlayerSettings; }
+    // The project's texts: shown in its main language here, whatever the
+    // system's, until the player's settings above choose another.
+    Localization& GetLocalization() { return *mLocalization; }
     // Runs an operator on the workspace; its error is logged, as a menu or a
     // key that ran it has no one else to tell.
     bool Run( string_view id, const Json& args = Json() );
@@ -102,6 +106,7 @@ private:
     App mApp;
     ProjectAssets mProject;
     AssetRegistry mAssets;
+    Ref<Localization> mLocalization = CreateRef<Localization>( mAssets );
     // Its documents hold worlds, which hold the registry's assets: after
     // both, so it goes first.
     Workspace mWorkspace;

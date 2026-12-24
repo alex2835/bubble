@@ -23,7 +23,7 @@ struct Template
     string_view mText;
 };
 
-constexpr array<Template, 5> cTemplates{
+constexpr array<Template, 6> cTemplates{
     Template{ ".mat", R"({
   "version": 1,
   "params": {}
@@ -45,6 +45,12 @@ constexpr array<Template, 5> cTemplates{
   "entry": "idle",
   "states": { "idle": {} },
   "transitions": []
+}
+)" },
+    Template{ ".lang", R"({
+  "version": 1,
+  "name": "",
+  "texts": {}
 }
 )" },
     Template{ ".luau", R"(local P = props {}

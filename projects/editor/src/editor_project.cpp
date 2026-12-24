@@ -71,6 +71,7 @@ EditorProject::~EditorProject() = default;
 
 expected<void, string> EditorProject::TryStart( AudioDevice& audio )
 {
+    mLocalization->SetMain( mSettings.mLanguage );
     hmap<string, string> aliases;
     if ( const auto luaurcMaybe = mProject.GetFiles().TryRead( *AssetPath::TryFrom( ".luaurc" ) ) )
     {
@@ -89,7 +90,7 @@ expected<void, string> EditorProject::TryStart( AudioDevice& audio )
                                            // memory, never over the player's slots.
                                            .mSaves = SaveSlotsInMemory(),
                                            .mGameVersion = game },
-                      mPlayerSettings );
+                      mPlayerSettings, mLocalization );
 
     auto checkMaybe = TryScriptCheck();
     if ( not checkMaybe )
@@ -139,6 +140,7 @@ void EditorProject::FollowSettings()
     }
     const bool othersActions = ActionNames( settingsMaybe->mActions ) != ActionNames( mSettings.mActions );
     mSettings = std::move( *settingsMaybe );
+    mLocalization->SetMain( mSettings.mLanguage );
     if ( not othersActions )
         return;
     auto checkMaybe = TryScriptCheck();

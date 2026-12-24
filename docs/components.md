@@ -387,6 +387,7 @@ Text in the element's box.
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
 | `text` | text |  | What it says |
+| `key` | text |  | The key of a text in the project's .lang files, said instead of text in the player's language |
 | `font` | font asset |  | The .ttf or .otf file |
 | `size` | number | 24 | Pixels |
 | `color` | color | 1, 1, 1, 1 | The letters' color |
@@ -605,5 +606,6 @@ What the engine calls in an entity's script, besides `on_start( self )`,
 - `on_trigger_exit( self, other: entity )`
 - `on_joint_break( self )`
 - `on_animation_event( self, name: string )`
+- `on_language_change( self, language: string )`
 - `on_click( self )`
 - `on_change( self, value: number | boolean )`

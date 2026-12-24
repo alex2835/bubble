@@ -45,6 +45,7 @@ inline constexpr ImVec4 cKindSound{ 0.62f, 0.45f, 0.90f, 1.0f };
 inline constexpr ImVec4 cKindGraph{ 0.30f, 0.45f, 0.95f, 1.0f };
 inline constexpr ImVec4 cKindScript{ 0.93f, 0.82f, 0.30f, 1.0f };
 inline constexpr ImVec4 cKindShader{ 0.65f, 0.90f, 0.55f, 1.0f };
+inline constexpr ImVec4 cKindLanguage{ 0.90f, 0.42f, 0.72f, 1.0f };
 inline constexpr ImVec4 cKindFont{ 0.62f, 0.64f, 0.67f, 1.0f };
 }
 

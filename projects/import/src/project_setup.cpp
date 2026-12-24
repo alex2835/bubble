@@ -1,6 +1,7 @@
 #include "bubble/import/project_setup.hpp"
 #include "bubble/import/animation_graph_importer.hpp"
 #include "bubble/import/font_importer.hpp"
+#include "bubble/import/language_importer.hpp"
 #include "bubble/import/material_importers.hpp"
 #include "bubble/import/model_importer.hpp"
 #include "bubble/import/prefab_importer.hpp"
@@ -24,6 +25,7 @@ void AddEngineImporters( ProjectAssets& project, App& app, ScriptCheck check )
     project.AddImporter( PrefabImporter( app.GetComponentTypes(), project.GetCatalog() ) );
     project.AddImporter( ScriptImporter( std::move( check ) ) );
     project.AddImporter( AnimationGraphImporter() );
+    project.AddImporter( LanguageImporter() );
 #ifdef BUBBLE_IMPORT_FONTS
     project.AddImporter( FontImporter( ".ttf" ) );
     project.AddImporter( FontImporter( ".otf" ) );

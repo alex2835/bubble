@@ -235,6 +235,14 @@ projects/engine/include/bubble/
                               script_values (Value <-> Luau), script_declarations (bubble.d.luau from App's
                               descriptions), script_saves (ScriptProgress, SaveSlots in memory or a folder, the slot
                               format), src/scripts/save_api (save.write/read/info/list)
+    localization/             language (a .lang's texts by key, named by its language's code - ru.lang, pt_br.lang -:
+                              LanguageAsset, PluralFormOf - CLDR's one, few, many, other -, "language",
+                              RegisterLanguageLoader), Localization (one a process: every .lang of the project,
+                              several files of a language as one; the language in use - the player's setting, else
+                              the system's, else project.bubble's main one, whose text stands in for one missing,
+                              said once -; TryGet( key, values ), Refresh each frame), LocalizationModule (ui_text.key,
+                              scripts' localize( key, values ), localization.language/languages, on_language_change;
+                              in the editor's worlds too)
     ui/                       the game's UI as entities (src/ui alone): ui_canvas (on the screen - its height the
                               screen's - or in the world), ui_rect (flexbox by Yoga: lengths "auto", "120", "50%",
                               absolute pinning, direction, justify, align, grow, gap, visible), ui_image (a color or an
@@ -258,7 +266,7 @@ projects/engine/include/bubble/
                               ScriptApi); transform (position,
                               rotation in radians - Y, X, Z -, scale; AnglesOf, ComputeWorldMatrix) and
                               TransformModule: WorldTransform each frame, through an entity's ParentOffset (a joint
-                              it hangs on) when it has one; ProjectSettings (project.bubble: name, start level,
+                              it hangs on) when it has one; ProjectSettings (project.bubble: name, main language, start level,
                               actions; TryReadProjectSettings); Game (a service: what scripts ask of whatever runs
                               the world - game.pause/paused, lock_cursor/cursor_locked, load_level - the loop makes a world of the
                               level, scripts anew, their progress lasting -, quit -, GameModule)
@@ -266,7 +274,7 @@ projects/engine/include/bubble/
                               (AddEngineModules, RegisterEngineLoaders), LevelLoader (a level by id, its prefabs), GamePlayer
                               (the window, the frame loop, a level shown once all of it loaded, the Game service's asks; --frames, --screenshot), GamePak
                               (a built game's data in one file), GameManifest (its catalog and the scripts' aliases),
-                              PlayerSettings (one a process, whatever the level: display, quality, volumes, mouse, keys bound
+                              PlayerSettings (one a process, whatever the level: language, display, quality, volumes, mouse, keys bound
                               again - Take waits for the press before the UI sees it; settings.json beside the saves, what
                               differs alone. The GamePlayer applies it - other samples a pixel take a renderer made anew,
                               warmed off screen first -, the editor its keys, mouse and volumes alone; scripts' settings.get/set/
@@ -294,7 +302,8 @@ projects/import/include/bubble/import/
                               the project's files - checked strictly by Luau.Analysis: no --!nonstrict, no any, the
                               callbacks annotated; TryProjectScriptCheck, TryReadLuaurc), ShaderImporter (.wgsl, the contract checked),
                               MaterialImporter (.mat checked), PrefabImporter (.prefab kept, checked against the
-                              component types), AnimationGraphImporter (.anim kept, checked), FontImporter (ttf, otf:
+                              component types), AnimationGraphImporter (.anim kept, checked), LanguageImporter (.lang kept, checked: its name, the forms its
+                              language needs; CompareLanguages - what the others lack of the main one, told by a build -), FontImporter (ttf, otf:
                               FreeType's outlines as msdfgen's fields in one atlas - Latin, Latin-1, Cyrillic and what
                               "chars" adds -, metrics, kerning; not on the web - BUBBLE_IMPORT_FONTS), SoundImporters (wav, flac, mp3: kept, checked by decoding; longer
                               than 10 s streams, or as the .import's "stream" says), TextureImporters (stb_image: png, jpg,
@@ -475,7 +484,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
                               descriptions, and guides in Russian by task (lighting, decals, particles, physics, triggers, scripts,
-                              animation, navigation, ui, player settings) with recipes
+                              animation, navigation, ui, localization, player settings) with recipes
 ```
 
 ## Style

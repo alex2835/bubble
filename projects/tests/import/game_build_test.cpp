@@ -30,13 +30,15 @@ function on_start( self: Self )
 end
 )";
 
-// A folder of its own under the system's temporary one, gone with it.
+// A folder of its own under the system's temporary one, gone with it: no
+// other run of the tests - a debug and a release one at once - has the same.
 struct Folder
 {
     OsPath mPath;
 
     explicit Folder( string_view name )
-        : mPath( fs::temp_directory_path() / PathFromUtf8( format( "bubble_{}", name ) ) )
+        : mPath( fs::temp_directory_path() /
+                 PathFromUtf8( format( "bubble_{}_{}", name, AssetId::Generate().ToString() ) ) )
     {
         fs::remove_all( mPath );
         fs::create_directories( mPath );
@@ -273,6 +275,13 @@ TEST_CASE( "a game's folder has its executable under its own name, its data and 
     fs::create_directories( tools / "redist" );
     Write( tools / "redist" / "vcruntime140.dll", "the runtime" );
 #endif
+    // What a language lacks is told, and the game built.
+    project.mFiles["texts/en.lang"] = R"({ "version": 1, "texts": { "menu.play": "Play" } })";
+    project.mFiles["texts/ru.lang"] = R"({ "version": 1, "texts": {} })";
+    const auto lackingMaybe = build();
+    REQUIRE_MESSAGE( lackingMaybe, lackingMaybe.error() );
+    CHECK( lackingMaybe->mWarnings == vector<string>{ "ru.lang lacks menu.play" } );
+    project.mFiles.erase( "texts/ru.lang" );
     // Built over the one before.
     const auto againMaybe = build();
     REQUIRE( againMaybe );

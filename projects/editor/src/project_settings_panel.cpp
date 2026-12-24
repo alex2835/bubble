@@ -2,6 +2,7 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/name.hpp"
 #include "bubble/input/controls.hpp"
+#include "bubble/localization/language.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 #include <imgui.h>
@@ -153,6 +154,8 @@ void ProjectSettingsPanel::Show( const DataDocument& document )
                     Set( "name", TextValue( name ) );
             RowLabel( "Start level" );
             StartLevel( data );
+            RowLabel( "Language" );
+            Language( data );
             ImGui::EndTable();
         }
         ImGui::SeparatorText( "Actions" );
@@ -193,6 +196,27 @@ void ProjectSettingsPanel::StartLevel( const Json& data )
     for ( const AssetPath& path : levels )
         if ( ImGui::Selectable( path.String().c_str(), path.View() == current ) )
             Set( "start_level", Value( *catalog.TryIdOf( path ) ) );
+    ImGui::EndCombo();
+}
+
+void ProjectSettingsPanel::Language( const Json& data )
+{
+    const auto languageMaybe = data.TryFind( "language" );
+    const string current =
+        languageMaybe and languageMaybe->TryAs<string>() ? *languageMaybe->TryAs<string>() : string();
+    const vector<string> languages = LanguagesIn( mProject.GetCatalog() );
+    const bool open = ImGui::BeginCombo( "##language", not current.empty() ? current.c_str()
+                                                       : languages.empty() ? "no .lang files"
+                                                                           : languages.front().c_str() );
+    Shown( "language" );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip(
+            "The main language: for a player whose own the game lacks,\nand for a text a language lacks" );
+    if ( not open )
+        return;
+    for ( const string& language : languages )
+        if ( ImGui::Selectable( language.c_str(), language == current ) )
+            Set( "language", TextValue( language ) );
     ImGui::EndCombo();
 }
 

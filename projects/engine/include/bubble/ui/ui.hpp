@@ -80,10 +80,13 @@ struct UiImage
 // Text in its box, in a font as the importer made it, `size` pixels from line
 // to line - as an em -, put to the box's "start", "center" or "end", and
 // wrapped at the box's width when `wrap` is on. Its box, when not given, is
-// as large as the text.
+// as large as the text. With a `key` it says that text of the project's
+// languages, in the one the game is played in, and `text` only when no
+// language has it.
 struct UiText
 {
     string mText;
+    string mKey = {};
     AssetId mFont;
     f32 mSize = 24;
     Color mColor;

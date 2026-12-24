@@ -15,6 +15,7 @@ namespace
 {
 constexpr i32 cSettingsVersion = 1;
 constexpr string_view cVolume = "volume_";
+constexpr string_view cLanguage = "language";
 
 string JoinNames( span<const string> names )
 {
@@ -46,16 +47,6 @@ unexpected<string> NoSetting( string_view name )
     return unexpected( format( "no setting \"{}\" (settings: {})", name, SettingNames() ) );
 }
 
-// What a setting takes, for the error of one it does not.
-string Takes( const PlayerSetting& setting )
-{
-    if ( holds_alternative<bool>( setting.mDefault ) )
-        return "true or false";
-    if ( holds_alternative<f32>( setting.mDefault ) )
-        return format( "a number from {} to {}", setting.mMin, setting.mMax );
-    return "one of " + JoinNames( setting.mChoices );
-}
-
 // A key for a key or a mouse's button, which hands take alike; a gamepad's
 // apart. An axis, an area: nothing to press.
 bool Pressable( const ActionInput& input )
@@ -76,6 +67,9 @@ span<const PlayerSetting> PlayerSettings::All()
             all.push_back(
                 PlayerSetting{ .mName = name, .mDefault = value, .mMin = least, .mMax = most, .mChoices = {} } );
         };
+        // The game's own languages come beside it: SetLanguages.
+        all.push_back(
+            PlayerSetting{ .mName = cLanguage, .mDefault = "auto"s, .mMin = 0, .mMax = 1, .mChoices = { "auto" } } );
         flag( "fullscreen", false );
         flag( "vsync", true );
         number( "render_scale", 1.0f, 0.5f, 1.5f );
@@ -99,6 +93,35 @@ PlayerSettings::PlayerSettings()
 {
     for ( const PlayerSetting& setting : All() )
         mValues.push_back( setting.mDefault );
+}
+
+void PlayerSettings::SetLanguages( vector<string> languages )
+{
+    if ( languages == mLanguages )
+        return;
+    mLanguages = std::move( languages );
+    const size_t at = *TryIndexOf( cLanguage );
+    if ( ranges::contains( ChoicesOf( All()[at] ), get<string>( mValues[at] ) ) )
+        return;
+    mValues[at] = All()[at].mDefault;
+    ++mChanges;
+}
+
+vector<string> PlayerSettings::ChoicesOf( const PlayerSetting& setting ) const
+{
+    vector<string> choices = setting.mChoices;
+    if ( setting.mName == cLanguage )
+        choices.append_range( mLanguages );
+    return choices;
+}
+
+string PlayerSettings::Takes( const PlayerSetting& setting ) const
+{
+    if ( holds_alternative<bool>( setting.mDefault ) )
+        return "true or false";
+    if ( holds_alternative<f32>( setting.mDefault ) )
+        return format( "a number from {} to {}", setting.mMin, setting.mMax );
+    return "one of " + JoinNames( ChoicesOf( setting ) );
 }
 
 expected<SettingValue, string> PlayerSettings::TryGet( string_view name ) const
@@ -127,7 +150,7 @@ expected<void, string> PlayerSettings::TrySet( string_view name, SettingValue va
             return refuse( "nan" );
         *number = clamp( *number, setting.mMin, setting.mMax );
     }
-    if ( const auto* text = get_if<string>( &value ); text and not ranges::contains( setting.mChoices, *text ) )
+    if ( const auto* text = get_if<string>( &value ); text and not ranges::contains( ChoicesOf( setting ), *text ) )
         return refuse( *text );
     if ( mValues[*indexMaybe] == value )
         return {};
@@ -146,7 +169,7 @@ const T& As( span<const SettingValue> values, string_view name )
         throw logic_error( NoSetting( name ).error() );
     const T* value = get_if<T>( &values[*indexMaybe] );
     if ( not value )
-        throw logic_error( format( "setting {} is {}", name, Takes( PlayerSettings::All()[*indexMaybe] ) ) );
+        throw logic_error( format( "setting {} is of another type than asked", name ) );
     return *value;
 }
 }
@@ -450,12 +473,13 @@ void ScriptsOfSettings( ScriptApi& api, AudioDevice& audio )
                     throw LuaError( "settings.set: " + setMaybe.error() );
                 ApplyVolumes( player, audio );
             };
-            settings["choices"] = [&lua]( const string& name ) {
+            settings["choices"] = [&lua, &world]( const string& name ) {
                 const auto indexMaybe = TryIndexOf( name );
                 if ( not indexMaybe )
                     throw LuaError( "settings.choices: " + NoSetting( name ).error() );
                 LuaTable choices = lua.NewTable();
-                for ( const string& choice : PlayerSettings::All()[*indexMaybe].mChoices )
+                for ( const string& choice :
+                      world.Get<PlayerSettings>().ChoicesOf( PlayerSettings::All()[*indexMaybe] ) )
                     choices.Append( choice );
                 return choices;
             };

@@ -4,6 +4,7 @@
 #include "bubble/core/profile.hpp"
 #include "bubble/core/utf8.hpp"
 #include "bubble/data/png.hpp"
+#include "bubble/localization/language.hpp"
 #include "bubble/render/gpu/gpu.hpp"
 #include "bubble/render/gpu/renderer.hpp"
 #include "bubble/types/format.hpp"
@@ -119,6 +120,7 @@ expected<Scope<GamePlayer>, string> GamePlayer::TryStart( App& app,
     const AssetId level = options.mLevel;
     PlayerSettings& settings = *options.mSettings;
     settings.SetProjectActions( options.mActions );
+    settings.SetLanguages( LanguagesIn( assets.Catalog() ) );
     // None the first time.
     if ( error_code error; fs::exists( options.mSettingsFile, error ) )
     {

@@ -1,8 +1,10 @@
 // The ui module: canvases of entities laid out by flexbox, images and text
 // as quads to draw, the pointer, the keyboard and the gamepad on buttons,
 // toggles and sliders, scripts hearing them.
+#include "bubble/game/player_settings.hpp"
 #include "bubble/import/import_cache.hpp"
 #include "bubble/import/script_importer.hpp"
+#include "bubble/localization/localization.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_declarations.hpp"
 #include "bubble/scripts/script_module.hpp"
@@ -530,4 +532,44 @@ end
     REQUIRE( not f.mRecorded.empty() );
     CHECK( f.mRecorded.back() == "true" );
     CHECK( world.Get<UiWorld>().Focused() == play );
+}
+
+TEST_CASE( "A text with a key says the language's, as large as that is, and its own when no language has it" )
+{
+    UiFixture ui;
+    RegisterLanguageLoader( ui.mAssets );
+    const auto settings = CreateRef<PlayerSettings>();
+    // After the UI here, which finds it all the same.
+    ui.mApp.AddModule( LocalizationModule( CreateRef<Localization>( ui.mAssets ), settings ) );
+    ui.Add( "en.lang", R"({ "version": 1, "texts": { "short": "A", "long": "AA" } })", cLanguageKind );
+    ui.Add( "ru.lang", R"({ "version": 1, "texts": { "short": "AAAA", "long": "AA" } })", cLanguageKind );
+    Scene scene;
+    const Entity canvas = UiFixture::Canvas( scene );
+    const auto text = [&]( string_view name, string_view key ) {
+        UiRect rect;
+        rect.mAlignSelf = "start"_n;
+        const Entity entity = UiFixture::Box( scene, canvas, name, rect );
+        UiText shown;
+        shown.mText = "AAAAAA";
+        shown.mKey = key;
+        shown.mFont = ui.Font();
+        shown.mSize = 20;
+        scene.Add<UiText>( entity, std::move( shown ) );
+        return entity;
+    };
+    const Entity keyed = text( "keyed", "short" );
+    const Entity unknown = text( "unknown", "nowhere" );
+    World world( ui.mApp, std::move( scene ) );
+    const LogWatch log;
+    const auto width = [&]( Entity entity ) {
+        const UiBox box = *world.Get<UiWorld>().TryBox( entity );
+        return box.mMax.x - box.mMin.x;
+    };
+    ui.Frames( world );
+    CHECK( width( keyed ) == doctest::Approx( 10.0f ) );
+    CHECK( width( unknown ) == doctest::Approx( 60.0f ) );
+    CHECK( log.Entries().size() == 1 );
+    REQUIRE( settings->TrySet( "language", "ru"s ) );
+    ui.Frames( world );
+    CHECK( width( keyed ) == doctest::Approx( 40.0f ) );
 }

@@ -28,6 +28,7 @@ using std::atan2;
 using std::ceil;
 using std::cos;
 using std::floor;
+using std::fmod;
 using std::isfinite;
 using std::isnan;
 using std::numeric_limits;

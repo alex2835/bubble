@@ -1,6 +1,7 @@
 #pragma once
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/game/player_settings.hpp"
+#include "bubble/localization/localization.hpp"
 #include "bubble/scripts/script_module.hpp"
 #include "bubble/world/app.hpp"
 
@@ -12,13 +13,15 @@ class AudioDevice;
 
 // Every module the engine has, in the frame's order of their work:
 // transforms, scripts, physics, sound, animation, the UI, rendering, the
-// game service, the player's settings. The registry and the device outlive
+// game service, the player's settings, the texts of its languages - an own
+// Localization when none is given. The registry and the device outlive
 // the App's worlds.
 void AddEngineModules( App& app,
                        AssetRegistry& assets,
                        AudioDevice& audio,
                        ScriptModuleOptions scripts,
-                       Ref<PlayerSettings> settings = CreateRef<PlayerSettings>() );
+                       Ref<PlayerSettings> settings = CreateRef<PlayerSettings>(),
+                       Ref<Localization> localization = {} );
 
 // Every loader the engine has, for what the importers wrote.
 void RegisterEngineLoaders( AssetRegistry& assets );

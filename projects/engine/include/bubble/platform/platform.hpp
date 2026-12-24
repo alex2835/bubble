@@ -60,6 +60,10 @@ public:
     // it is not there. The error says why the system gives none.
     expected<OsPath, string> TrySaveFolder( string_view game ) const;
 
+    // The languages the system's user reads, the most wanted first, as the
+    // engine writes them: "ru_ru", "en". Empty when the system does not say.
+    vector<string> PreferredLanguages() const;
+
     // Where the program running is: what it ships beside itself is there.
     static OsPath ExecutableFolder();
     // A box of the system's saying what went wrong, until it is closed: for

@@ -1,5 +1,6 @@
 #include "bubble/world/project.hpp"
 #include "bubble/data/value.hpp"
+#include "bubble/localization/language.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 
@@ -213,6 +214,16 @@ expected<ProjectSettings, string> TryReadProjectSettings( string_view text )
                 return unexpected( nameMaybe.error() );
             settings.mName = std::move( *nameMaybe );
         }
+        else if ( member.mKey == "language" )
+        {
+            auto languageMaybe = TryText( member.mValue, "language" );
+            if ( not languageMaybe )
+                return unexpected( languageMaybe.error() );
+            if ( not IsLanguageCode( *languageMaybe ) )
+                return Fail( member.mValue,
+                             format( "language is a code - ru, en, pt_br -, not {}", member.mValue.Describe() ) );
+            settings.mLanguage = std::move( *languageMaybe );
+        }
         else if ( member.mKey == "start_level" )
         {
             const string what = R"(start_level is an asset - { "asset": "<id>", "path": "<path>" } -)";
@@ -247,8 +258,9 @@ expected<ProjectSettings, string> TryReadProjectSettings( string_view text )
             }
         }
         else
-            return Fail( member.mValue,
-                         format( "{}: not a field (fields: version, name, start_level, actions)", member.mKey ) );
+            return Fail(
+                member.mValue,
+                format( "{}: not a field (fields: version, name, language, start_level, actions)", member.mKey ) );
     }
     if ( not versioned )
         return Fail( json, "a project's settings say their version: \"version\": 1" );

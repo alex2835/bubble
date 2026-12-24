@@ -58,7 +58,9 @@ TEST_CASE( "A setting takes its own type, a number kept in its range, a text amo
     CHECK( settings.TrySet( "shadows", "great"s ).error() == "shadows is one of off, low, medium, high, not great" );
     CHECK( settings.TrySet( "vsync", 1.0f ).error() == "vsync is true or false, not a number" );
     CHECK( settings.TrySet( "render_scale", true ).error() == "render_scale is a number from 0.5 to 1.5, not a flag" );
-    CHECK( settings.TrySet( "volume", 1.0f ).error().starts_with( "no setting \"volume\" (settings: fullscreen, " ) );
+    CHECK( settings.TrySet( "volume", 1.0f )
+               .error()
+               .starts_with( "no setting \"volume\" (settings: language, fullscreen, " ) );
     CHECK_THROWS_AS( (void)settings.Flag( "shadows" ), logic_error );
 
     settings.Reset();

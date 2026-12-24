@@ -118,6 +118,25 @@ expected<OsPath, string> Platform::TrySaveFolder( string_view game ) const
     return path;
 }
 
+vector<string> Platform::PreferredLanguages() const
+{
+    vector<string> languages;
+    int count = 0;
+    SDL_Locale** locales = SDL_GetPreferredLocales( &count );
+    for ( int at = 0; locales != nullptr and at < count; ++at )
+    {
+        string code = locales[at]->language;
+        if ( locales[at]->country != nullptr )
+            code += "_" + string( locales[at]->country );
+        for ( char& character : code )
+            if ( character >= 'A' and character <= 'Z' )
+                character = static_cast<char>( character - 'A' + 'a' );
+        languages.push_back( std::move( code ) );
+    }
+    SDL_free( locales );
+    return languages;
+}
+
 OsPath Platform::ExecutableFolder()
 {
     // SDL's own string, kept by it.

@@ -868,6 +868,25 @@ void Viewport::Tools()
     toggle( "Grid", mGrid, "The floor's grid" );
     ImGui::SameLine();
     toggle( "UI", mUi, "The scene's UI: its screen canvases over the picture, as the game shows them" );
+    if ( const vector<Localization::Language> languages = mProject.GetLocalization().Languages();
+         not languages.empty() )
+    {
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( mProject.GetLocalization().Current().c_str() ) )
+            ImGui::OpenPopup( "language" );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "The language the texts are shown in, here and in a game played" );
+        if ( ImGui::BeginPopup( "language" ) )
+        {
+            for ( const Localization::Language& language : languages )
+                if ( ImGui::MenuItem( format( "{}  {}", language.mCode, language.mName ).c_str(), nullptr,
+                                      language.mCode == mProject.GetLocalization().Current() ) )
+                    if ( const auto setMaybe = mProject.GetPlayerSettings().TrySet( "language", language.mCode );
+                         not setMaybe )
+                        LogError( "{}", setMaybe.error() );
+            ImGui::EndPopup();
+        }
+    }
     if ( mGamePlayed )
     {
         ImGui::SameLine();

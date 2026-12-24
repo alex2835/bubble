@@ -10,6 +10,7 @@ TEST_CASE( "A project's settings give its name, its start level and its actions 
     const auto settingsMaybe = TryReadProjectSettings( R"({
         "version": 1,
         "name": "sandbox",
+        "language": "ru",
         "start_level": { "asset": "9c1e0f3a5b7d4e2c8a6f1b3d5e7c9a0b", "path": "levels/main.scene" },
         "actions": {
             "move_x": [ { "key": "a", "scale": -1 }, { "key": "d" }, { "gamepad_axis": "left_x" } ],
@@ -21,6 +22,7 @@ TEST_CASE( "A project's settings give its name, its start level and its actions 
     REQUIRE_MESSAGE( settingsMaybe, settingsMaybe.error() );
     const ProjectSettings& settings = *settingsMaybe;
     CHECK( settings.mName == "sandbox" );
+    CHECK( settings.mLanguage == "ru" );
     CHECK( settings.mStartLevelId == *AssetId::TryParse( "9c1e0f3a5b7d4e2c8a6f1b3d5e7c9a0b" ) );
     CHECK( settings.mStartLevelPathMaybe == *AssetPath::TryFrom( "levels/main.scene" ) );
     CHECK( settings.mActions.Names() == "move_x, jump, look_x, fire" );
@@ -74,8 +76,10 @@ TEST_CASE( "A mistake in a project's settings says where it is and what there is
                .ends_with( "actions.jump[0]: one input a binding" ) );
     CHECK( error( R"({ "version": 1, "actions": { "Jump": [] } })" )
                .ends_with( "actions.Jump: an action's name is snake_case" ) );
+    CHECK( error( R"({ "version": 1, "language": "Russian" })" ) ==
+           "1:29: language is a code - ru, en, pt_br -, not \"Russian\"" );
     CHECK( error( R"({ "version": 2 })" ) == "1:14: version: this engine reads version 1, not 2" );
     CHECK( error( R"({ "name": "sandbox" })" ).ends_with( "a project's settings say their version: \"version\": 1" ) );
     CHECK( error( R"({ "version": 1, "title": "sandbox" })" )
-               .ends_with( "title: not a field (fields: version, name, start_level, actions)" ) );
+               .ends_with( "title: not a field (fields: version, name, language, start_level, actions)" ) );
 }

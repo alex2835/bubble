@@ -133,6 +133,9 @@ int main( int argc, char** argv )
         settingsFile = *folderMaybe / cPlayerSettingsFile;
     }
     const auto playerSettings = CreateRef<PlayerSettings>();
+    const auto localization = CreateRef<Localization>( assets );
+    localization->SetMain( settings.mLanguage );
+    localization->SetPreferred( platform.PreferredLanguages() );
     hmap<string, string> aliases;
     if ( const auto luaurcMaybe = project.GetFiles().TryRead( *AssetPath::TryFrom( ".luaurc" ) ) )
         if ( auto readMaybe = TryReadLuaurc( *luaurcMaybe ) )
@@ -144,7 +147,7 @@ int main( int argc, char** argv )
                                            .mProgress = CreateRef<ScriptProgress>(),
                                            .mSaves = saves,
                                            .mGameVersion = game },
-                      playerSettings );
+                      playerSettings, localization );
 
     // Scripts are checked strictly against the engine's declarations with the
     // project's actions.

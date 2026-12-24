@@ -397,6 +397,7 @@ TEST_CASE( "A file is shown by its kind's icon, a plain file's for a kind the pa
     CHECK( FileIcon( "roboto.ttf", "font" ) == Icon::cFont );
     CHECK( FileIcon( "glow.luau", "script" ) == Icon::cScript );
     CHECK( FileIcon( "pulse.wgsl", "shader" ) == Icon::cShader );
+    CHECK( FileIcon( "texts/ru.lang", "language" ) == Icon::cLanguage );
     CHECK( FileIcon( "notes.txt", "" ) == Icon::cFile );
 }
 
@@ -420,12 +421,13 @@ TEST_CASE( "Each kind of file is marked with a colour of its own, as Unreal mark
     CHECK( Marked( KindColor( "glow.luau", "script" ), EditorColor::cKindScript ) );
     CHECK( Marked( KindColor( "pulse.wgsl", "shader" ), EditorColor::cKindShader ) );
     CHECK( Marked( KindColor( "roboto.ttf", "font" ), EditorColor::cKindFont ) );
+    CHECK( Marked( KindColor( "texts/ru.lang", "language" ), EditorColor::cKindLanguage ) );
     CHECK_FALSE( KindColor( "notes.txt", "" ) );
     // Told apart at a glance: no two kinds alike.
     const vector<ImVec4> colors{ EditorColor::cKindLevel,    EditorColor::cKindPrefab,  EditorColor::cKindModel,
                                  EditorColor::cKindMaterial, EditorColor::cKindTexture, EditorColor::cKindSound,
                                  EditorColor::cKindGraph,    EditorColor::cKindScript,  EditorColor::cKindShader,
-                                 EditorColor::cKindFont };
+                                 EditorColor::cKindFont,     EditorColor::cKindLanguage };
     for ( size_t a = 0; a < colors.size(); ++a )
         for ( size_t b = a + 1; b < colors.size(); ++b )
             CHECK( std::abs( colors[a].x - colors[b].x ) + std::abs( colors[a].y - colors[b].y ) +

@@ -1,5 +1,6 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/profile.hpp"
+#include "bubble/localization/localization.hpp"
 #include "bubble/scene/component_types.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
@@ -44,6 +45,8 @@ struct UiElement
 {
     Scope<LayoutNode> mNode;
     Scope<TextMeasure> mMeasure;
+    // What its text says, in the language the game is played in.
+    string mShown;
     AssetId mImageId;
     AssetRef<TextureAsset> mImage;
     AssetId mFontId;
@@ -407,6 +410,9 @@ private:
             if ( entry != nullptr and entry->State() == AssetState::Failed )
                 note( entry->Error() );
 
+        if ( textMaybe )
+            element.mShown = ShownBy( *textMaybe );
+
         // A text is as large as it is, unless its box says otherwise. Only a
         // leaf is measured: Yoga lays out a node's children or measures it.
         const bool measured = textMaybe and ChildrenOf( scene, entity ).empty();
@@ -419,7 +425,7 @@ private:
                 YGNodeSetMeasureFunc( node, &MeasureText );
             }
             *element.mMeasure = TextMeasure{
-                .mText = textMaybe->mText, .mSize = textMaybe->mSize, .mWrap = textMaybe->mWrap, .mFont = element.mFont
+                .mText = element.mShown, .mSize = textMaybe->mSize, .mWrap = textMaybe->mWrap, .mFont = element.mFont
             };
             YGNodeMarkDirty( node );
         }
@@ -435,6 +441,14 @@ private:
             if ( auto alignMaybe = TryChoice( textMaybe->mAlign, "ui_text.align", cTextAligns ); not alignMaybe )
                 note( alignMaybe.error() );
         Report( entity, element, problems );
+    }
+
+    string ShownBy( const UiText& text )
+    {
+        const auto localizationMaybe = mWorld.GetServices().TryGet<Localization>();
+        if ( text.mKey.empty() or not localizationMaybe )
+            return text.mText;
+        return localizationMaybe->TryGet( text.mKey ).value_or( text.mText );
     }
 
     // The elements under `parent`, as nodes of its node, in the order of the
@@ -583,13 +597,13 @@ private:
                   OptRef<const UiRect> rectMaybe )
     {
         const auto fontMaybe = element.mFont.TryGet();
-        if ( not fontMaybe or text.mText.empty() )
+        if ( not fontMaybe or element.mShown.empty() )
             return;
         const f32 padding = rectMaybe ? rectMaybe->mPadding : 0.0f;
         const vec2 min = box.mMin + vec2( padding );
         const f32 width = max( box.mMax.x - box.mMin.x - 2.0f * padding, 0.0f );
         const auto alignMaybe = TryChoice( text.mAlign, "ui_text.align", cTextAligns );
-        const TextLayout layout = LayOutText( text.mText, *fontMaybe, text.mSize,
+        const TextLayout layout = LayOutText( element.mShown, *fontMaybe, text.mSize,
                                               text.mWrap ? width + 0.01f : numeric_limits<f32>::infinity(), width,
                                               alignMaybe.value_or( TextAlign::Start ) );
         const vec4 color = ToLinear( text.mColor );
@@ -1038,6 +1052,8 @@ ModuleType UiModule( AssetRegistry& assets )
                 reflection.Type<UiText>( "ui_text" )
                     .Note( "Text in the element's box" )
                     .Field<&UiText::mText>( "text", { .mTooltip = "What it says" } )
+                    .Field<&UiText::mKey>( "key", { .mTooltip = "The key of a text in the project's .lang files, said "
+                                                                "instead of text in the player's language" } )
                     .Field<&UiText::mFont>( "font",
                                             { .mTooltip = "The .ttf or .otf file", .mAssetKind = cFontKind.data() } )
                     .Field<&UiText::mSize>( "size", { .mTooltip = "Pixels" } )

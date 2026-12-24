@@ -35,6 +35,7 @@ public:
 
 private:
     void StartLevel( const Json& data );
+    void Language( const Json& data );
     void Actions( const Json& data );
     // One action's name - renamed when the field is left, in its place - and
     // its bindings.

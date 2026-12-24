@@ -5,6 +5,7 @@
 #include "bubble/core/utf8.hpp"
 #include "bubble/data/value_json.hpp"
 #include "bubble/import/animation_graph_importer.hpp"
+#include "bubble/import/language_importer.hpp"
 #include "bubble/import/material_importers.hpp"
 #include "bubble/import/project_setup.hpp"
 #include "bubble/import/script_importer.hpp"
@@ -144,13 +145,14 @@ TEST_CASE( "The guides' scripts, materials and animation graphs pass a project's
     check.mAssetOf = []( const AssetPath& ) { return *AssetId::TryParse( "9c1e0f3a5b7d4e2c8a6f1b3d5e7c9a0b" ); };
     const vector<pair<string_view, Importer>> kinds{ { "luau", ScriptImporter( std::move( check ) ) },
                                                      { "json mat", MaterialImporter() },
-                                                     { "json anim", AnimationGraphImporter() } };
+                                                     { "json anim", AnimationGraphImporter() },
+                                                     { "json lang", LanguageImporter() } };
     size_t checked = 0;
     for ( const Guide& guide : ReadGuides() )
         for ( const auto& [language, importer] : kinds )
             for ( const string& code : CodeIn( guide.mText, language ) )
             {
-                const auto importedMaybe = importer.mImport( code, Json(), *AssetPath::TryFrom( "guide" ) );
+                const auto importedMaybe = importer.mImport( code, Json(), *AssetPath::TryFrom( "ru.lang" ) );
                 CHECK_MESSAGE( importedMaybe, format( "{}: {}\n{}", guide.mName,
                                                       importedMaybe ? string() : importedMaybe.error(), code ) );
                 ++checked;

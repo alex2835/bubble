@@ -5,6 +5,7 @@
 #include "bubble/game/game_manifest.hpp"
 #include "bubble/game/game_pak.hpp"
 #include "bubble/game/level_loader.hpp"
+#include "bubble/import/language_importer.hpp"
 #include "bubble/import/script_importer.hpp"
 #include "bubble/types/format.hpp"
 #include "bubble/world/project.hpp"
@@ -183,6 +184,9 @@ expected<GameBuild, string> TryBuildGame( ProjectAssets& project,
                          folder / PathFromUtf8( GameFileName( settingsMaybe->mName ) + string( cExecutableExtension ) ),
                      .mPak = *pakMaybe,
                      .mWarnings = {} };
+    // A game lacking a translation plays on, in its main language there.
+    build.mWarnings.append_range(
+        CompareLanguages( project.GetFiles(), project.GetCatalog(), settingsMaybe->mLanguage ) );
     vector<pair<OsPath, OsPath>> copies;
     copies.emplace_back( tools / PathFromUtf8( "bubble_game" + string( cExecutableExtension ) ), build.mExecutable );
     copies.emplace_back( tools / PathFromUtf8( cGpuLibrary ), folder / PathFromUtf8( cGpuLibrary ) );

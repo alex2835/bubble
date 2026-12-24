@@ -67,6 +67,9 @@ expected<void, string> TryPlay( const PlayOptions& play, string& title )
                               return pak.TryRead( ImportedPath( assetId, kind ).View() );
                           } ),
                           app.GetJobs() );
+    const auto localization = CreateRef<Localization>( assets );
+    localization->SetMain( settingsMaybe->mLanguage );
+    localization->SetPreferred( platform.PreferredLanguages() );
     AddEngineModules( app, assets, *audio,
                       ScriptModuleOptions{ .mGlobals = {},
                                            .mAliases = manifestMaybe->mAliases,
@@ -75,7 +78,7 @@ expected<void, string> TryPlay( const PlayOptions& play, string& title )
                                            .mSaves = folderMaybe ? SaveSlotsInFolder( *folderMaybe, app.GetJobs() )
                                                                  : Ref<SaveSlots>(),
                                            .mGameVersion = title },
-                      settings );
+                      settings, localization );
     RegisterEngineLoaders( assets );
 
     LevelLoader levels( [pak]( const AssetPath& path ) { return pak.TryRead( path.View() ); }, app.GetComponentTypes(),

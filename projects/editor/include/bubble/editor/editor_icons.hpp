@@ -46,6 +46,7 @@ inline constexpr const char* cFont = "\xEE\x86\x98";     // type
 inline constexpr const char* cLevel = "\xEE\x84\x90";    // map
 inline constexpr const char* cShader = "\xEE\x90\x92";   // sparkles
 inline constexpr const char* cGraph = "\xEE\x90\xA5";    // workflow
+inline constexpr const char* cLanguage = "\xEE\x83\xBE"; // languages
 inline constexpr const char* cFile = "\xEE\x83\x80";     // file
 inline constexpr const char* cTiles = "\xEE\x83\xBF";    // layout-grid
 inline constexpr const char* cList = "\xEE\x84\x86";     // list
