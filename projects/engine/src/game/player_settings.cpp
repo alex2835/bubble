@@ -80,6 +80,7 @@ span<const PlayerSetting> PlayerSettings::All()
                                       .mChoices = { "off", "low", "medium", "high" } } );
         flag( "antialiasing", true );
         flag( "ambient_occlusion", true );
+        flag( "light_shafts", true );
         number( "mouse_sensitivity", 1.0f, 0.1f, 5.0f );
         // As AudioDevice has its buses.
         for ( const string_view name : { "volume_master", "volume_music", "volume_sfx", "volume_ui", "volume_voice" } )

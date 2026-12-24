@@ -102,6 +102,9 @@ struct Decal
 @group( 0 ) @binding( 6 ) var spot_shadow_map: texture_depth_2d_array;
 @group( 0 ) @binding( 7 ) var point_shadow_map: texture_depth_2d_array;
 @group( 0 ) @binding( 8 ) var<storage, read> decals: array<Decal>;
+// The light in the fog (fog_volume.wgsl).
+@group( 0 ) @binding( 9 ) var fog_volume: texture_3d<f32>;
+@group( 0 ) @binding( 10 ) var fog_sampler: sampler;
 @group( 1 ) @binding( 0 ) var<storage, read> objects: array<Object>;
 // Each skinned object's joints, a matrix each: the joint's pose times its
 // inverse bind, in the model's space.
@@ -323,7 +326,10 @@ fn in_shadow_view( view: u32, world: vec3f, normal: vec3f ) -> vec3f
     // A lamp's texels grow with the distance from it, which w is; the sun's
     // w is 1.
     let clip = there + to_view * vec4f( normal * shadow_views[view].normal_offset * there.w, 0.0 );
-    return clip.xyz / clip.w;
+    let ndc = clip.xyz / clip.w;
+    // The air goes on past the last of what casts shadows, where the map
+    // ends: in the open it is lit there too.
+    return vec3f( ndc.xy, max( ndc.z, 0.0 ) );
 }
 
 // How much of the light reaches it there: 3×3 lookups, each filtered by the
@@ -374,6 +380,22 @@ fn light_through_cascades( light: Light, world: vec3f, normal: vec3f ) -> f32
     return 1.0;
 }
 
+// Which of a point light's six views a point is in.
+fn lamp_face( light: Light, world: vec3f ) -> u32
+{
+    let away = world - light.position;
+    let along = abs( away );
+    if ( along.x >= along.y && along.x >= along.z )
+    {
+        return select( 0u, 1u, away.x < 0.0 );
+    }
+    if ( along.y >= along.z )
+    {
+        return select( 2u, 3u, away.y < 0.0 );
+    }
+    return select( 4u, 5u, away.z < 0.0 );
+}
+
 // A lamp's: a spot light's one view, or the one of a point light's six the
 // point is in.
 fn light_through_lamp( light: Light, world: vec3f, normal: vec3f ) -> f32
@@ -383,18 +405,7 @@ fn light_through_lamp( light: Light, world: vec3f, normal: vec3f ) -> f32
         return light_in_view( spot_shadow_map, light.shadow_first,
                               in_shadow_view( light.shadow_first, world, normal ) );
     }
-    let away = world - light.position;
-    let along = abs( away );
-    var face = select( 4u, 5u, away.z < 0.0 );
-    if ( along.x >= along.y && along.x >= along.z )
-    {
-        face = select( 0u, 1u, away.x < 0.0 );
-    }
-    else if ( along.y >= along.z )
-    {
-        face = select( 2u, 3u, away.y < 0.0 );
-    }
-    let view = light.shadow_first + face;
+    let view = light.shadow_first + lamp_face( light, world );
     return light_in_view( point_shadow_map, view, in_shadow_view( view, world, normal ) );
 }
 
@@ -488,6 +499,28 @@ fn input_at( in: Varyings, front: bool, uv: vec2f ) -> SurfaceInput
     return input;
 }
 
+// The fog between the eye and a point: what it adds, and the share it hides.
+fn fog_to( world: vec3f ) -> vec4f
+{
+    if ( frame.fog.density <= 0.0 )
+    {
+        return vec4f( 0.0 );
+    }
+    let away = world - frame.camera_position;
+    let distance = max( length( away ), 1e-4 );
+    let direction = away / distance;
+    var behind = vec3f( 0.0 );
+    if ( frame.fog.from_sky > 0.0 )
+    {
+        // The sky's blurred reflections.
+        behind = textureSampleLevel( sky_specular, sky_sampler, fog_backdrop( direction ), 1.0 ).rgb;
+    }
+    let clip = frame.view_projection * vec4f( world, 1.0 );
+    let uv = clip.xy / max( clip.w, 1e-4 ) * vec2f( 0.5, -0.5 ) + 0.5;
+    let air = fog_air( fog_volume, fog_sampler, frame.fog, uv, distance );
+    return fog_before( frame.fog, frame.camera_position.y, direction, distance, behind, air );
+}
+
 // The light a surface sends to the eye, through the fog. `from_sky` is how
 // much of the light from all around gets to it (sky_light_reaching).
 fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) -> vec3f
@@ -530,9 +563,8 @@ fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) ->
         let diffuse = ( 1.0 - fresnel ) * diffuse_color / pi;
         color += ( diffuse + specular ) * radiance * n_dot_l;
     }
-    let hidden =
-        fog_share( frame.fog, frame.camera_position.y, -v, distance( input.position, frame.camera_position ) );
-    return mix( color, frame.fog.color, hidden );
+    let fogged = fog_to( input.position );
+    return color * ( 1.0 - fogged.w ) + fogged.rgb;
 }
 
 @fragment

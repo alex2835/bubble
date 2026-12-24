@@ -570,6 +570,9 @@ What is behind everything and lights it from all around; metals reflect it. The 
 | `intensity` | number | 1 | How bright it is, and its light with it |
 | `light` | number | 1 | How much of it lights surfaces and shows in them: less for a level indoors |
 | `sun_size` | angle | 1.146° | The sun's radius; 0 shows none |
+| `atmosphere` | on or off | off | The sky's color worked out from the height of the first directional light: day, sunset, night. In place of zenith and horizon; the light itself reddens too |
+| `haze` | number | 1 | Atmosphere: dust in the air. 0 none, 1 a clear day, 5 a hazy one with a wide glow around the sun |
+| `night` | color | 0.05, 0.07, 0.14, 1 | Atmosphere: its color with the sun gone |
 
 ### sky_zone
 
@@ -594,6 +597,9 @@ Fog over the whole level: what is far takes its color. The level's first counts.
 | `falloff` | number | 0.1 | How quickly it thins over its height, a share a meter; 0 is as thick everywhere |
 | `start` | number | 0 | Meters from the camera that stay clear |
 | `sky` | number | 1 | How much of it covers the sky: 0 leaves it clear |
+| `from_sky` | number | 0 | How much of its color is the sky's behind it instead of its own: 1 suits any hour of an atmosphere |
+| `sun_glow` | number | 0 | How much brighter it is towards the sun: 1 as in life, 0 the same every way. With the sun's shadows on, light through a window or a crown is a shaft |
+| `lamp_glow` | number | 0 | How much of the lamps' light shows in it: a spot light's cone, a point light's halo. 1 as in life, thin fog needs 5-20 to be seen; 0 none |
 
 ## Callbacks
 

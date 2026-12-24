@@ -19,12 +19,13 @@
 | `shadows` | `off`, `low`, `medium`, `high` | `high` | размер карт теней и сколько ламп их отбрасывает |
 | `antialiasing` | `true`, `false` | `true` | сглаживание краёв |
 | `ambient_occlusion` | `true`, `false` | `true` | мягкие тени в углах, если они есть на уровне (`post_process`) |
+| `light_shafts` | `true`, `false` | `true` | [лучи света в тумане](lighting.md#лучи-в-тумане), если они есть на уровне (`fog`). Без них солнце подсвечивает туман ровно, без теней, а свечения ламп нет |
 | `mouse_sensitivity` | от 0.1 до 5 | 1 | множитель для движения мыши в действиях |
 | `volume_master` | от 0 до 1 | 1 | общая громкость |
 | `volume_music`, `volume_sfx`, `volume_ui`, `volume_voice` | от 0 до 1 | 1 | громкость своей шины |
 
 Если игра тормозит, первыми помогают `render_scale` и `shadows`, потом
-`ambient_occlusion`.
+`ambient_occlusion` и `light_shafts`.
 
 ## Из скрипта
 

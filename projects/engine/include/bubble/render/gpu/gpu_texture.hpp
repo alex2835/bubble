@@ -20,13 +20,15 @@ struct GpuTextureOptions
     bool mCube = false;
     // More than one: an array of images alike.
     u32 mLayers = 1;
+    // More than none: a volume so many texels deep.
+    u32 mSlices = 0;
     // Of a pixel: more than one to draw into and resolve, never sampled as
     // an ordinary texture.
     u32 mSamples = 1;
     string_view mLabel;
 };
 
-// A 2D texture on the GPU, a cube map or an array, and the view of all its levels, which is what
+// A 2D texture on the GPU, a cube map, an array or a volume, and the view of all its levels, which is what
 // shaders sample and passes draw into.
 class GpuTexture
 {

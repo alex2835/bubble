@@ -73,6 +73,16 @@ struct Sky
     f32 mLight = 1.0f;
     // The sun's radius, in radians, edited as degrees; 0 shows none.
     f32 mSunSize = 0.02f;
+    // The sky as air the first directional light shines through, in place of
+    // the zenith's and the horizon's colors: blue by day, red at the horizon
+    // as that light goes down - it reddens itself, and is gone below -, and
+    // night after. The ground's color is how much light the ground sends
+    // back.
+    bool mAtmosphere = false;
+    // Dust and drops in that air: 0 none, 1 a clear day, 10 a murky one.
+    f32 mHaze = 1.0f;
+    // Its color with no sun.
+    Color mNight{ .mR = 0.05f, .mG = 0.07f, .mB = 0.14f, .mA = 1.0f };
 
     friend bool operator==( const Sky&, const Sky& ) = default;
 };
@@ -108,6 +118,16 @@ struct Fog
     f32 mStart = 0.0f;
     // How much of it the sky is seen through.
     f32 mSky = 1.0f;
+    // How much of its color is the sky's behind it, at the horizon, instead
+    // of its own: 1 goes over into any sky, at any hour.
+    f32 mFromSky = 0.0f;
+    // How much of the sun's light it sends on: brighter, the nearer one looks
+    // to the sun. 1 is as in life. What stands in the sun's way leaves its
+    // shadow in it, and light through a window is a shaft.
+    f32 mSunGlow = 0.0f;
+    // The same of the lamps' light: a cone under a spot light, a halo around
+    // a point light.
+    f32 mLampGlow = 0.0f;
 };
 
 // What a world's picture goes through before the screen: a world's first
@@ -210,8 +230,15 @@ struct RenderSky
     vec3 mGround{ 0.0f };
     f32 mLight = 1.0f;
     f32 mSunSize = 0;
+    // The air the sun lights, in place of the colors: the zenith's is its
+    // night then, the ground's what the ground sends back.
+    bool mAtmosphere = false;
+    f32 mHaze = 1.0f;
+    // The sun's radiance before that air, and how much the sky makes of it.
+    vec3 mSunAbove{ 0.0f };
 };
-RenderSky ToRenderSky( const Sky& sky );
+// `sunMaybe`: the scene's first directional light, as its component has it.
+RenderSky ToRenderSky( const Sky& sky, OptRef<const RenderLight> sunMaybe = nullopt );
 
 // A sky zone as the renderer takes it: its color in linear light.
 struct RenderSkyZone

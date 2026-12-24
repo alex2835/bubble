@@ -166,7 +166,11 @@ projects/engine/include/bubble/
                               built from their bases, shader and textures in src/render/gpu/gpu_materials - the
                               standard one for a mesh with none, nothing drawn while they load - RenderStats::mLoading -, a magenta placeholder when they fail; the sky in
                               src/render/gpu/gpu_sky: a view's two cube maps of it - reflections by roughness, diffuse
-                              light - drawn again when its colors change, lit.wgsl's group 3; shadows are
+                              light - drawn again when its colors change, lit.wgsl's group 3; a sky of air through three small
+                              textures of a view, atmosphere.wgsl; the light in the fog in
+                              src/render/gpu/gpu_fog_volume: 160x90x64 cells out to 120 meters, filled by the engine's
+                              one compute pass from the shadow maps, looked up by lit, sky and particles - lit.wgsl's
+                              group 0 -, only for a fog that glows, RendererOptions::mLightShafts; shadows are
                               views - a matrix, a layer of its kind's map: the sun's, the spot lights', the point
                               lights' - a light has a run of: the first shadowed directional light its cascades, the
                               nearest lamps with shadows on one or six - ChooseShadows -, the maps grown as needed;
@@ -183,10 +187,14 @@ projects/engine/include/bubble/
                               projects/engine/shaders, built in by cmake/embed_shaders.cmake); WGPU types stop here
     render/                   render_scene: camera, directional_light, point_light, spot_light, sky (colors overhead, at the
                               horizon and below, the first directional light its sun; a world's first, the renderer's
-                              own with none; light: how much of it reaches surfaces), sky_zone (a room's box the sky's light
+                              own with none; light: how much of it reaches surfaces;
+                              atmosphere: its color worked out from the sun's height instead - atmosphere.hpp what of it
+                              the CPU needs: the light reddened on its way down, gone below the horizon, the dusk
+                              brightened -, haze, night), sky_zone (a room's box the sky's light
                               does not fill: light - its share -, color, fade; by pixel, a wall's outer side left as it is,
                               a smaller zone over a larger), fog (a level's: color, density, thinner over its height,
-                              start, share of the sky), particles (particles.hpp, src/render/particles.cpp: born by rate and
+                              start, share of the sky; from_sky: the sky's color behind it, sun_glow and lamp_glow: the light
+                              it sends on, with its shadows - shafts), particles (particles.hpp, src/render/particles.cpp: born by rate and
                               burst along +Y, sized and colored over a life, a sheet of pictures, glow, lit; simulated on
                               the CPU each frame for the eye alone, in the editor too; ParticleWorld, a service: Emit,
                               Count - scripts' particles:emit( n ), .count -, drawn by src/render/gpu/gpu_particles),
@@ -282,9 +290,10 @@ projects/engine/include/bubble/
 projects/engine/src/...       same tree; ScriptRuntime's .cpp is spread over src/scripts/runtime/
 projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gives, the vertex stage - vs_skinned for
                               a skin -, PBR lighting, the shadow; built after a material's own), standard_material,
-                              sky (behind everything, and the cube maps it lights with), shadow, pick (each with a
+                              sky (behind everything, and the cube maps it lights with), atmosphere (the air the sun shines
+                              through), shadow, pick (each with a
                               skinned vertex stage too), post (samples into pixels, bloom, exposure,
-                              tonemapping), fog (its share, for lit, sky and particles), occlusion (GTAO from the depth, smoothed), particles, outline, ui (images and MSDF glyphs)
+                              tonemapping), fog (its share, for lit, sky and particles), fog_volume (the light in it), occlusion (GTAO from the depth, smoothed), particles, outline, ui (images and MSDF glyphs)
 projects/import/include/bubble/import/
                               bubble_import, on the engine and never included by it: ProjectFiles (the project's
                               files: read, list with stamps, a save replaces the file whole, remove, move), ImportFile

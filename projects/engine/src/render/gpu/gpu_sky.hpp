@@ -22,7 +22,7 @@ public:
     // camera `screenToDirection` undoes, with the sun when there is one, and
     // through the fog from the eye's height. `occlusionMap` goes into the
     // light's group beside the cube maps; for another, the group is emptied
-    // before.
+    // before. `fogVolume` is what the fog's light is looked up in.
     void Prepare( WGPUCommandEncoder encoder,
                   RenderView::SkyLight& light,
                   const RenderSky& sky,
@@ -30,14 +30,17 @@ public:
                   const FogData& fog,
                   f32 eyeHeight,
                   WGPUTextureView occlusionMap,
+                  WGPUTextureView fogVolume,
                   OptRef<const RenderLight> sunMaybe );
     // In a pass with color and depth, before the surfaces.
-    void Draw( WGPURenderPassEncoder pass ) const;
+    void Draw( WGPURenderPassEncoder pass, const RenderView::SkyLight& light ) const;
 
 private:
     struct Uniforms;
 
     void Bake( WGPUCommandEncoder encoder, RenderView::SkyLight& light );
+    // The air's textures, those of them the sun or the haze changed.
+    void BakeAir( WGPUCommandEncoder encoder, RenderView::SkyLight& light, f32 sunUp, f32 haze );
 
     Gpu& mGpu;
     GpuShaderHandle mShader;
@@ -48,6 +51,14 @@ private:
     GpuRenderPipelineHandle mDiffuse;
     GpuSamplerHandle mSampler;
     GpuBuffer mUniforms;
-    GpuBindGroupHandle mGroup;
+    GpuShaderHandle mAirShader;
+    GpuBindGroupLayoutHandle mAirLayout;
+    GpuRenderPipelineHandle mAirThrough;
+    GpuRenderPipelineHandle mAirAgain;
+    GpuRenderPipelineHandle mAirView;
+    GpuSamplerHandle mAirSampler;
+    GpuBuffer mAirUniforms;
+    // For a sky of colors.
+    GpuTexture mNoAir;
 };
 }

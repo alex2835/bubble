@@ -1,6 +1,7 @@
 // The sky: what is behind everything, and what it lights surfaces with. Its
 // colors go from the horizon up to the zenith and down into the ground; the
-// first directional light shows in it as the sun.
+// first directional light shows in it as the sun. Or it is the air the sun
+// lights, looked up in what atmosphere.wgsl worked out.
 //
 // Surfaces are lit from two cube maps drawn from it when it changes: what a
 // surface reflects, a level blurrier with roughness (GGX, as the lights'),
@@ -21,10 +22,19 @@ struct Sky
     sun_radiance: vec3f,
     // The eye's, for the fog (fog.wgsl) it looks through.
     eye_height: f32,
+    // The sun's before the air took any of it.
+    sun_above: vec3f,
+    // 1 when the sky is the air's: its ground is how much light the ground
+    // sends back then, and it has the zenith's color with no sun at all.
+    of_air: f32,
     fog: Fog,
 }
 
 @group( 0 ) @binding( 0 ) var<uniform> sky: Sky;
+@group( 0 ) @binding( 1 ) var air_sampler: sampler;
+@group( 0 ) @binding( 2 ) var air_view: texture_2d<f32>;
+// The light in the fog (fog_volume.wgsl).
+@group( 0 ) @binding( 3 ) var fog_volume: texture_3d<f32>;
 
 // Kept in step with gpu_sky.cpp.
 const specular_size = 128u;
@@ -52,8 +62,35 @@ fn vs_main( @builtin( vertex_index ) index: u32, @builtin( instance_index ) pass
     return out;
 }
 
+// The air, from the sun's side - 0 - to the other - 1 -, from the horizon - 0
+// - to overhead - 1.
+fn air_at( place: vec2f ) -> vec3f
+{
+    let size = vec2f( textureDimensions( air_view ) );
+    let uv = ( place * ( size - 1.0 ) + 0.5 ) / size;
+    return textureSampleLevel( air_view, air_sampler, uv, 0.0 ).rgb * sky.sun_above + sky.zenith;
+}
+
+fn air_color( direction: vec3f ) -> vec3f
+{
+    let up = clamp( direction.y, 0.0, 1.0 );
+    let along = direction.xz / max( length( direction.xz ), 1e-4 );
+    let sun_along = sky.to_sun.xz / max( length( sky.to_sun.xz ), 1e-4 );
+    let above = air_at( vec2f( acos( clamp( dot( along, sun_along ), -1.0, 1.0 ) ) / pi, sqrt( up ) ) );
+    if ( direction.y >= 0.0 )
+    {
+        return above;
+    }
+    let lit = sky.sun_radiance * max( sky.to_sun.y, 0.0 ) / pi + air_at( vec2f( 0.5, 0.8 ) );
+    return mix( above, sky.ground * lit, 1.0 - pow( 1.0 + max( direction.y, -1.0 ), 16.0 ) );
+}
+
 fn sky_color( direction: vec3f ) -> vec3f
 {
+    if ( sky.of_air > 0.0 )
+    {
+        return air_color( direction );
+    }
     let up = direction.y;
     if ( up >= 0.0 )
     {
@@ -74,7 +111,8 @@ fn sun_color( direction: vec3f ) -> vec3f
     // cosine is not.
     let away = length( direction - sky.to_sun );
     let disc = 1.0 - smoothstep( sky.sun_size * 0.9, sky.sun_size * 1.1, away );
-    let glow = exp( -away / ( sky.sun_size * 5.0 ) ) * 0.12;
+    // The air has a glow of its own.
+    let glow = exp( -away / ( sky.sun_size * 5.0 ) ) * 0.12 * ( 1.0 - sky.of_air );
     // The ground hides it as it sets.
     return sky.sun_radiance * ( disc * 8.0 + glow ) * smoothstep( -0.01, 0.01, direction.y );
 }
@@ -86,8 +124,11 @@ fn fs_background( in: Varyings ) -> @location( 0 ) vec4f
     let direction = normalize( point.xyz / point.w );
     // As far as fog goes: past it, one that thins with height shows the
     // sky overhead, one that does not hides it all.
-    let hidden = fog_share( sky.fog, sky.eye_height, direction, 10000.0 ) * sky.fog.sky;
-    return vec4f( mix( sky_color( direction ) + sun_color( direction ), sky.fog.color, hidden ), 1.0 );
+    let uv = in.ndc * vec2f( 0.5, -0.5 ) + 0.5;
+    let air = fog_air( fog_volume, air_sampler, sky.fog, uv, sky.fog.volume );
+    let fogged = fog_before( sky.fog, sky.eye_height, direction, 10000.0, sky_color( fog_backdrop( direction ) ), air ) *
+                 sky.fog.sky;
+    return vec4f( ( sky_color( direction ) + sun_color( direction ) ) * ( 1.0 - fogged.w ) + fogged.rgb, 1.0 );
 }
 
 // The way a cube map's face looks at a point of it, -1 to 1 with v down.

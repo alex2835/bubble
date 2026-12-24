@@ -64,4 +64,11 @@ struct GpuPipelineOptions
 };
 
 GpuRenderPipelineHandle CreateRenderPipeline( const Gpu& gpu, const GpuPipelineOptions& options );
+
+// A pipeline of one compute stage, with these bind groups, group 0 first.
+GpuComputePipelineHandle CreateComputePipeline( const Gpu& gpu,
+                                                string_view label,
+                                                WGPUShaderModule shader,
+                                                string_view entry,
+                                                const vector<WGPUBindGroupLayout>& groups );
 }

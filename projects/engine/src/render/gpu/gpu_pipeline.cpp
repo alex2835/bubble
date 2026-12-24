@@ -79,4 +79,23 @@ GpuRenderPipelineHandle CreateRenderPipeline( const Gpu& gpu, const GpuPipelineO
     // The pipeline keeps its layout; ours goes when this returns.
     return GpuRenderPipelineHandle( wgpuDeviceCreateRenderPipeline( gpu.Device(), &descriptor ) );
 }
+
+GpuComputePipelineHandle CreateComputePipeline( const Gpu& gpu,
+                                                string_view label,
+                                                WGPUShaderModule shader,
+                                                string_view entry,
+                                                const vector<WGPUBindGroupLayout>& groups )
+{
+    WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    layoutDescriptor.label = ToGpuString( label );
+    layoutDescriptor.bindGroupLayoutCount = groups.size();
+    layoutDescriptor.bindGroupLayouts = groups.data();
+    const GpuPipelineLayoutHandle layout( wgpuDeviceCreatePipelineLayout( gpu.Device(), &layoutDescriptor ) );
+    WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    descriptor.label = ToGpuString( label );
+    descriptor.layout = layout.Get();
+    descriptor.compute.module = shader;
+    descriptor.compute.entryPoint = ToGpuString( entry );
+    return GpuComputePipelineHandle( wgpuDeviceCreateComputePipeline( gpu.Device(), &descriptor ) );
+}
 }

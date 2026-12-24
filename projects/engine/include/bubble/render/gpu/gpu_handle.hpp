@@ -51,6 +51,14 @@ inline void GpuRelease( WGPURenderPassEncoder handle )
 {
     wgpuRenderPassEncoderRelease( handle );
 }
+inline void GpuRelease( WGPUComputePassEncoder handle )
+{
+    wgpuComputePassEncoderRelease( handle );
+}
+inline void GpuRelease( WGPUComputePipeline handle )
+{
+    wgpuComputePipelineRelease( handle );
+}
 inline void GpuRelease( WGPUSampler handle )
 {
     wgpuSamplerRelease( handle );
@@ -124,6 +132,8 @@ using GpuBufferHandle = GpuHandle<WGPUBuffer>;
 using GpuCommandEncoderHandle = GpuHandle<WGPUCommandEncoder>;
 using GpuCommandBufferHandle = GpuHandle<WGPUCommandBuffer>;
 using GpuRenderPassHandle = GpuHandle<WGPURenderPassEncoder>;
+using GpuComputePassHandle = GpuHandle<WGPUComputePassEncoder>;
+using GpuComputePipelineHandle = GpuHandle<WGPUComputePipeline>;
 using GpuSamplerHandle = GpuHandle<WGPUSampler>;
 using GpuShaderHandle = GpuHandle<WGPUShaderModule>;
 using GpuBindGroupLayoutHandle = GpuHandle<WGPUBindGroupLayout>;

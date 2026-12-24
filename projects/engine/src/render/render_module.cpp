@@ -1,4 +1,5 @@
 #include "bubble/core/profile.hpp"
+#include "bubble/render/atmosphere.hpp"
 #include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/scripts/script_api.hpp"
@@ -188,8 +189,21 @@ private:
                                                    .mEntity = entity } );
         } );
         scene.ForEach<Sky>( [&]( Entity, const Sky& sky ) {
-            if ( not mScene.mSkyMaybe )
+            if ( mScene.mSkyMaybe )
+                return;
+            const auto sun = ranges::find( mScene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
+            if ( sun == mScene.mLights.end() )
+            {
                 mScene.mSkyMaybe = ToRenderSky( sky );
+                return;
+            }
+            mScene.mSkyMaybe = ToRenderSky( sky, *sun );
+            // Everything else sees the sun through the air.
+            if ( sky.mAtmosphere )
+            {
+                sun->mRadiance *= SunThroughAir( -sun->mDirection.y, sky.mHaze );
+                sun->mShadows = sun->mShadows and sun->mRadiance != vec3( 0.0f );
+            }
         } );
         scene.ForEach<Fog>( [&]( Entity, const Fog& fog ) {
             if ( not mScene.mFogMaybe )
@@ -235,8 +249,20 @@ void ScriptsOfRender( ScriptApi& api )
 }
 }
 
-RenderSky ToRenderSky( const Sky& sky )
+RenderSky ToRenderSky( const Sky& sky, OptRef<const RenderLight> sunMaybe )
 {
+    if ( sky.mAtmosphere )
+    {
+        const vec3 sun = sunMaybe ? sunMaybe->mRadiance * DuskGain( -sunMaybe->mDirection.y ) : vec3( 0.0f );
+        return RenderSky{ .mZenith = vec3( ToLinear( sky.mNight ) ) * sky.mIntensity,
+                          .mHorizon = vec3( 0.0f ),
+                          .mGround = vec3( ToLinear( sky.mGround ) ),
+                          .mLight = sky.mLight,
+                          .mSunSize = sky.mSunSize,
+                          .mAtmosphere = true,
+                          .mHaze = max( sky.mHaze, 0.0f ),
+                          .mSunAbove = sun * SunAboveAir( sky.mHaze ) * sky.mIntensity };
+    }
     return RenderSky{ .mZenith = vec3( ToLinear( sky.mZenith ) ) * sky.mIntensity,
                       .mHorizon = vec3( ToLinear( sky.mHorizon ) ) * sky.mIntensity,
                       .mGround = vec3( ToLinear( sky.mGround ) ) * sky.mIntensity,
@@ -316,7 +342,18 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&Sky::mSunSize>( "sun_size", { .mMin = 0,
                                                           .mMax = 45,
                                                           .mFlags = FieldInfo::Angle,
-                                                          .mTooltip = "The sun's radius; 0 shows none" } );
+                                                          .mTooltip = "The sun's radius; 0 shows none" } )
+                    .Field<&Sky::mAtmosphere>(
+                        "atmosphere",
+                        { .mTooltip = "The sky's color worked out from the height of the first directional light: day, "
+                                      "sunset, night. In place of zenith and horizon; the light itself reddens too" } )
+                    .Field<&Sky::mHaze>( "haze",
+                                         { .mMin = 0,
+                                           .mMax = 20,
+                                           .mTooltip = "Atmosphere: dust in the air. 0 none, 1 a clear day, 5 a "
+                                                       "hazy one with a wide glow around the sun" } )
+                    .Field<&Sky::mNight>( "night", { .mFlags = FieldInfo::Color,
+                                                     .mTooltip = "Atmosphere: its color with the sun gone" } );
                 reflection.Type<SkyZone>( "sky_zone" )
                     .Note( "A box the sky's light does not fill: a room, a cave. A smaller zone inside a larger one "
                            "has its own way there" )
@@ -353,7 +390,25 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&Fog::mSky>( "sky", { .mMin = 0,
                                                  .mMax = 1,
                                                  .mFlags = FieldInfo::Slider,
-                                                 .mTooltip = "How much of it covers the sky: 0 leaves it clear" } );
+                                                 .mTooltip = "How much of it covers the sky: 0 leaves it clear" } )
+                    .Field<&Fog::mFromSky>(
+                        "from_sky", { .mMin = 0,
+                                      .mMax = 1,
+                                      .mFlags = FieldInfo::Slider,
+                                      .mTooltip = "How much of its color is the sky's behind it instead of its own: 1 "
+                                                  "suits any hour of an atmosphere" } )
+                    .Field<&Fog::mSunGlow>( "sun_glow",
+                                            { .mMin = 0,
+                                              .mMax = 10,
+                                              .mTooltip = "How much brighter it is towards the sun: 1 as in life, 0 "
+                                                          "the same every way. With the sun's shadows on, light "
+                                                          "through a window or a crown is a shaft" } )
+                    .Field<&Fog::mLampGlow>( "lamp_glow",
+                                             { .mMin = 0,
+                                               .mMax = 50,
+                                               .mTooltip = "How much of the lamps' light shows in it: a spot light's "
+                                                           "cone, a point light's halo. 1 as in life, thin fog needs "
+                                                           "5-20 to be seen; 0 none" } );
                 reflection.Type<PostProcess>( "post_process" )
                     .Note( "What the picture goes through before the screen: exposure, the glow of bright things, "
                            "colors. The level's first counts, and with none the picture is as it was drawn" )

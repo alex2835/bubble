@@ -42,6 +42,9 @@ struct RendererOptions
     // Whether a scene's PostProcess may have its ambient occlusion: off, it
     // is cheaper.
     bool mAmbientOcclusion = true;
+    // Whether fog that glows has shafts of light in it: off, it is cheaper,
+    // the sun's glow has no shadows and the lamps' is not there.
+    bool mLightShafts = true;
 
     friend bool operator==( const RendererOptions&, const RendererOptions& ) = default;
 };
@@ -62,6 +65,8 @@ struct RenderStats
     // The layers of the shadow maps drawn: cascades, spot lights, six a
     // point light.
     u32 mShadowViews = 0;
+    // Whether the fog's light was worked out with its shadows.
+    bool mLightShafts = false;
     // A decal over a model's mesh, a call each.
     u32 mDecalDrawCalls = 0;
     // Models and meshes not drawn yet, what they need on its way: a file
@@ -69,6 +74,7 @@ struct RenderStats
     u32 mLoading = 0;
 };
 
+class GpuFogVolume;
 class GpuMaterials;
 class GpuOcclusion;
 class GpuOutline;
@@ -144,8 +150,20 @@ public:
         GpuTexture mSpecular;
         GpuTexture mDiffuse;
         GpuBindGroupHandle mGroup;
-        // The colors they were drawn of.
-        opt<array<vec3, 3>> mDrawnOf;
+        // The sky they were drawn of: its colors, the way to its sun and
+        // that sun's radiance above the air and under it.
+        opt<array<vec3, 6>> mDrawnOf;
+        // Its air (atmosphere.wgsl), when it has one: what comes through it,
+        // what goes on in it, and how it looks; of which haze and height of
+        // the sun.
+        GpuTexture mAirThrough;
+        GpuTexture mAirAgain;
+        GpuTexture mAirView;
+        opt<f32> mAirHaze;
+        opt<f32> mAirSunUp;
+        // What the sky is drawn with.
+        GpuBindGroupHandle mSkyGroup;
+        WGPUTextureView mFogVolume = nullptr;
     };
 
     // Where less of the light from all around gets (gpu_occlusion): the
@@ -416,11 +434,14 @@ private:
     GpuBuffer mSkyZones;
     GpuBuffer mDecals;
     GpuBindGroupHandle mFrameGroup;
+    // The same without the fog volume, for what works that out.
+    GpuBindGroupHandle mFogFrameGroup;
     GpuBindGroupHandle mShadowFrameGroup;
     GpuBindGroupHandle mObjectsGroup;
 
     GpuBuffer mLineVertices;
 
+    Scope<GpuFogVolume> mFogVolume;
     Scope<GpuSky> mSky;
     Scope<GpuParticles> mParticles;
     Scope<GpuPost> mPost;

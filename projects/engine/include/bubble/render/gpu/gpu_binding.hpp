@@ -25,6 +25,14 @@ inline WGPUBindGroupLayoutEntry TextureEntry( u32 binding, WGPUTextureSampleType
     return entry;
 }
 
+// Of a volume of filtered texels.
+inline WGPUBindGroupLayoutEntry VolumeEntry( u32 binding )
+{
+    WGPUBindGroupLayoutEntry entry = TextureEntry( binding, WGPUTextureSampleType_Float );
+    entry.texture.viewDimension = WGPUTextureViewDimension_3D;
+    return entry;
+}
+
 inline WGPUBindGroupLayoutEntry SamplerEntry( u32 binding, WGPUSamplerBindingType type )
 {
     WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;

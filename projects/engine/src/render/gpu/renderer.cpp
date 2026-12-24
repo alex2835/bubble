@@ -8,6 +8,7 @@
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 #include "gpu_fog.hpp"
+#include "gpu_fog_volume.hpp"
 #include "gpu_materials.hpp"
 #include "gpu_occlusion.hpp"
 #include "gpu_outline.hpp"
@@ -29,7 +30,7 @@ struct Renderer::FrameUniforms
     u32 mOccluded = 0;
     FogData mFog;
 };
-static_assert( sizeof( Renderer::FrameUniforms ) == 128 );
+static_assert( sizeof( Renderer::FrameUniforms ) == 160 );
 static_assert( offsetof( Renderer::FrameUniforms, mFog ) == 96 );
 static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 64 );
 static_assert( offsetof( Renderer::FrameUniforms, mTime ) == 80 );
@@ -254,18 +255,23 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
         entry.texture.viewDimension = WGPUTextureViewDimension_2DArray;
         return entry;
     };
-    mFrameLayout = CreateLayout( gpu, "frame",
-                                 vector<WGPUBindGroupLayoutEntry>{
-                                     BufferEntry( 0, both, WGPUBufferBindingType_Uniform ),
-                                     BufferEntry( 1, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
-                                     shadowMap( 2 ),
-                                     shadowMap( 6 ),
-                                     shadowMap( 7 ),
-                                     SamplerEntry( 3, WGPUSamplerBindingType_Comparison ),
-                                     BufferEntry( 4, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
-                                     BufferEntry( 5, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
-                                     BufferEntry( 8, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
-                                 } );
+    vector<WGPUBindGroupLayoutEntry> frame{
+        BufferEntry( 0, both, WGPUBufferBindingType_Uniform ),
+        BufferEntry( 1, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
+        shadowMap( 2 ),
+        shadowMap( 6 ),
+        shadowMap( 7 ),
+        SamplerEntry( 3, WGPUSamplerBindingType_Comparison ),
+        BufferEntry( 4, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
+        BufferEntry( 5, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
+        BufferEntry( 8, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
+        VolumeEntry( 9 ),
+        SamplerEntry( 10, WGPUSamplerBindingType_Filtering ),
+    };
+    // The fog's light is worked out of the same (gpu_fog_volume).
+    for ( WGPUBindGroupLayoutEntry& entry : frame )
+        entry.visibility |= WGPUShaderStage_Compute;
+    mFrameLayout = CreateLayout( gpu, "frame", frame );
     // The vertex stage reads an object's matrices and its skin's, the
     // fragment its tint.
     mObjectsLayout =
@@ -411,6 +417,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     Fit( mSkins, sizeof( mat4 ), "skins" );
     Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
     Fit( mDecals, sizeof( DecalData ), "decals" );
+    mFogVolume = CreateScope<GpuFogVolume>( gpu, mFrameLayout.Get(), mObjectsLayout.Get() );
     MakeBindGroups();
     mSky = CreateScope<GpuSky>( gpu, mOptions.mSamples );
     mPost = CreateScope<GpuPost>( gpu );
@@ -571,14 +578,20 @@ void Renderer::EncodePick( RenderView& view, WGPUCommandEncoder encoder, ivec2 s
 
 void Renderer::MakeBindGroups()
 {
-    mFrameGroup =
-        CreateGroup( mGpu, "frame", mFrameLayout.Get(),
-                     vector<WGPUBindGroupEntry>{
-                         BufferBinding( 0, mFrame ), BufferBinding( 1, mLights ),
-                         TextureBinding( 2, mShadowMaps[0].mTexture.View() ), SamplerBinding( 3, mShadowSampler.Get() ),
-                         BufferBinding( 4, mSkyZones ), BufferBinding( 5, mShadowViews ),
-                         TextureBinding( 6, mShadowMaps[1].mTexture.View() ),
-                         TextureBinding( 7, mShadowMaps[2].mTexture.View() ), BufferBinding( 8, mDecals ) } );
+    vector<WGPUBindGroupEntry> frame{ BufferBinding( 0, mFrame ),
+                                      BufferBinding( 1, mLights ),
+                                      TextureBinding( 2, mShadowMaps[0].mTexture.View() ),
+                                      SamplerBinding( 3, mShadowSampler.Get() ),
+                                      BufferBinding( 4, mSkyZones ),
+                                      BufferBinding( 5, mShadowViews ),
+                                      TextureBinding( 6, mShadowMaps[1].mTexture.View() ),
+                                      TextureBinding( 7, mShadowMaps[2].mTexture.View() ),
+                                      BufferBinding( 8, mDecals ),
+                                      SamplerBinding( 10, mFogVolume->Sampler() ),
+                                      TextureBinding( 9, mFogVolume->View() ) };
+    mFrameGroup = CreateGroup( mGpu, "frame", mFrameLayout.Get(), frame );
+    frame.back() = TextureBinding( 9, mFogVolume->None() );
+    mFogFrameGroup = CreateGroup( mGpu, "frame of the fog", mFrameLayout.Get(), frame );
     WGPUBindGroupEntry shadowView = BufferBinding( 0, mShadowFrame );
     shadowView.size = sizeof( mat4 );
     mShadowFrameGroup =
@@ -1073,6 +1086,10 @@ void Renderer::Draw( RenderView& view,
     // What the surfaces read it through is made again with it.
     if ( mOcclusion->Fit( view.mOcclusion, drawn, occluded ) )
         view.mSkyLight.mGroup = {};
+    // What stands in the sky as the sun.
+    const auto shown = ranges::find( scene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
+    const OptRef<const RenderLight> sunMaybe =
+        shown == scene.mLights.end() ? OptRef<const RenderLight>() : OptRef<const RenderLight>( *shown );
     FrameUniforms frame{ .mViewProjection = ViewProjection( camera, target.mSize ),
                          .mCameraPosition = eye,
                          .mLightCount = static_cast<u32>( scene.mLights.size() ),
@@ -1080,7 +1097,16 @@ void Renderer::Draw( RenderView& view,
                          .mSkyLight = sky.mLight,
                          .mSkyZoneCount = static_cast<u32>( mSkyZoneData.size() ),
                          .mOccluded = occluded ? 1u : 0u,
-                         .mFog = ToFogData( scene.mFogMaybe ) };
+                         .mFog = ToFogData( scene.mFogMaybe, sunMaybe ) };
+    // Where nothing stands in its light's way, the sun's glow is right as it
+    // is.
+    const f32 lampGlow = scene.mFogMaybe ? max( scene.mFogMaybe->mLampGlow, 0.0f ) : 0.0f;
+    const bool lamps = lampGlow > 0.0f and ranges::any_of( scene.mLights, []( const RenderLight& light ) {
+                           return light.mKind != RenderLightKind::Directional;
+                       } );
+    const bool shafts = mOptions.mLightShafts and frame.mFog.mDensity > 0.0f and
+                        ( lamps or ( frame.mFog.mGlow != vec3( 0.0f ) and sunMaybe->mShadows ) );
+    frame.mFog.mVolume = shafts ? GpuFogVolume::cRange : 0.0f;
     ChooseShadows( scene, camera, static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ),
                    frame.mViewProjection );
     const span<ShadowPass> shadowPasses( mShadowPasses.data(), mShadowViewData.size() );
@@ -1100,6 +1126,7 @@ void Renderer::Draw( RenderView& view,
     view.mStats.mLoading = static_cast<u32>( ranges::count_if(
         scene.mItems, []( const RenderItem& item ) { return item.mModel.State() == AssetState::Loading; } ) );
     view.mStats.mShadowViews = static_cast<u32>( shadowPasses.size() );
+    view.mStats.mLightShafts = shafts;
     for ( u32 at = 0; at < mItems.size(); ++at )
     {
         const Item& item = mItems[at];
@@ -1225,6 +1252,7 @@ void Renderer::Draw( RenderView& view,
         ++layers[static_cast<size_t>( shadow.mKind )];
     for ( size_t kind = 0; kind < layers.size(); ++kind )
         grown = FitLayers( mShadowMaps[kind], layers[kind] ) or grown;
+    grown = mFogVolume->Fit( shafts ) or grown;
     mUiBatches.clear();
     if ( uiMaybe )
     {
@@ -1259,16 +1287,12 @@ void Renderer::Draw( RenderView& view,
         mUiVertices.Write( mGpu, 0, AsBytes( mUiVertexData ) );
 
     const GpuCommandEncoderHandle encoder( wgpuDeviceCreateCommandEncoder( mGpu.Device(), nullptr ) );
-    {
-        // The way each point of the screen looks: the camera's turn alone.
-        RenderCamera turned = camera;
-        turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
-        const auto shown = ranges::find( scene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
-        mSky->Prepare( encoder.Get(), view.mSkyLight, sky, glm::inverse( ViewProjection( turned, target.mSize ) ),
-                       frame.mFog, eye.y, mOcclusion->Map( view.mOcclusion ),
-                       shown == scene.mLights.end() ? OptRef<const RenderLight>()
-                                                    : OptRef<const RenderLight>( *shown ) );
-    }
+    // The way each point of the screen looks: the camera's turn alone.
+    RenderCamera turned = camera;
+    turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
+    const mat4 screenToDirection = glm::inverse( ViewProjection( turned, target.mSize ) );
+    mSky->Prepare( encoder.Get(), view.mSkyLight, sky, screenToDirection, frame.mFog, eye.y,
+                   mOcclusion->Map( view.mOcclusion ), mFogVolume->View(), sunMaybe );
     // The calls: with their materials, or - a shadow's, the depth's - with
     // `plain`'s pipelines, and then the opaque alone, which are first.
     const auto drawBatches = [&]( WGPURenderPassEncoder pass, const vector<DrawCall>& draws, const vector<u32>& order,
@@ -1322,6 +1346,9 @@ void Renderer::Draw( RenderView& view,
         wgpuRenderPassEncoderEnd( pass.Get() );
     }
 
+    if ( shafts )
+        mFogVolume->Draw( encoder.Get(), mFogFrameGroup.Get(), mObjectsGroup.Get(), screenToDirection, lampGlow );
+
     if ( occluded )
     {
         {
@@ -1357,7 +1384,7 @@ void Renderer::Draw( RenderView& view,
         descriptor.depthStencilAttachment = &depth;
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
         if ( not view.mBackgroundMaybe )
-            mSky->Draw( pass.Get() );
+            mSky->Draw( pass.Get(), view.mSkyLight );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );

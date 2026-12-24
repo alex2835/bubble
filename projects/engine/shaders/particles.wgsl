@@ -126,10 +126,8 @@ fn fs_particle( in: ParticleVaryings ) -> @location( 0 ) vec4f
         color = vec4f( color.rgb * light_in_air( in.world ), color.a );
     }
     let glow = in.kind.x;
-    let away = in.world - frame.camera_position;
-    let distance = max( length( away ), 1e-4 );
-    let hidden = fog_share( frame.fog, frame.camera_position.y, away / distance, distance );
+    let fogged = fog_to( in.world );
     // What only adds light fades in the fog, taking none of its color.
-    let seen = mix( color.rgb, frame.fog.color * ( 1.0 - glow ), hidden );
+    let seen = color.rgb * ( 1.0 - fogged.w ) + fogged.rgb * ( 1.0 - glow );
     return vec4f( seen * color.a, color.a * ( 1.0 - glow ) );
 }
