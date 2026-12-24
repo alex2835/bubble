@@ -9,6 +9,7 @@
 #include "bubble/types/format.hpp"
 #include "gpu_fog.hpp"
 #include "gpu_materials.hpp"
+#include "gpu_occlusion.hpp"
 #include "gpu_outline.hpp"
 #include "gpu_particles.hpp"
 #include "gpu_post.hpp"
@@ -25,7 +26,7 @@ struct Renderer::FrameUniforms
     f32 mTime = 0;
     f32 mSkyLight = 1;
     u32 mSkyZoneCount = 0;
-    u32 mPadding = 0;
+    u32 mOccluded = 0;
     FogData mFog;
 };
 static_assert( sizeof( Renderer::FrameUniforms ) == 128 );
@@ -131,7 +132,7 @@ constexpr WGPUTextureFormat cPickFormat = WGPUTextureFormat_R32Uint;
 // A copy's rows are this far apart at least: room for the one texel read.
 constexpr u64 cPickBytes = 256;
 // The picture as it was drawn, for a world that says nothing of it.
-constexpr PostProcess cNoEffects{ .mBloom = 0.0f };
+constexpr PostProcess cNoEffects{ .mBloom = 0.0f, .mAmbientOcclusion = 0.0f };
 
 void OnPickMapped( WGPUMapAsyncStatus status, WGPUStringView, void* held, void* )
 {
@@ -143,10 +144,15 @@ void OnPickMapped( WGPUMapAsyncStatus status, WGPUStringView, void* held, void* 
 // The view and projection a camera sees through, depth reversed: the
 // near plane at 1, the far one at 0 - glm's own projection with the two
 // swapped.
-mat4 ViewProjection( const RenderCamera& camera, ivec2 size )
+mat4 Projection( const RenderCamera& camera, ivec2 size )
 {
     const f32 aspect = static_cast<f32>( size.x ) / static_cast<f32>( size.y );
-    return glm::perspectiveRH_ZO( camera.mFov, aspect, camera.mFar, camera.mNear ) * glm::inverse( camera.mWorld );
+    return glm::perspectiveRH_ZO( camera.mFov, aspect, camera.mFar, camera.mNear );
+}
+
+mat4 ViewProjection( const RenderCamera& camera, ivec2 size )
+{
+    return Projection( camera, size ) * glm::inverse( camera.mWorld );
 }
 
 // The planes a view-projection's clip space is bounded by, each facing in:
@@ -281,6 +287,20 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                      // near one hides from the light anyway.
                                      .mCullMode = WGPUCullMode_None,
                                      .mBlend = false } );
+    for ( const bool skinned : { false, true } )
+        for ( const bool doubleSided : { false, true } )
+            mDepthPipelines[( skinned ? 2 : 0 ) + ( doubleSided ? 1 : 0 )] = CreateRenderPipeline(
+                gpu, GpuPipelineOptions{ .mLabel = "depth first",
+                                         .mShader = mShadow.Get(),
+                                         .mVertexEntry = skinned ? "vs_skinned" : "vs_main",
+                                         .mFragmentEntry = "",
+                                         .mBindGroupLayouts = { mShadowFrameLayout.Get(), mObjectsLayout.Get() },
+                                         .mVertexBuffers = VertexLayouts( skinned ),
+                                         .mColorFormat = WGPUTextureFormat_Undefined,
+                                         .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat },
+                                         .mTopology = WGPUPrimitiveTopology_TriangleList,
+                                         .mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back,
+                                         .mBlend = false } );
 
     const auto lineAttribute = []( WGPUVertexFormat format, u64 offset, u32 location ) {
         WGPUVertexAttribute attribute = WGPU_VERTEX_ATTRIBUTE_INIT;
@@ -380,6 +400,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     MakeBindGroups();
     mSky = CreateScope<GpuSky>( gpu, mOptions.mSamples );
     mPost = CreateScope<GpuPost>( gpu );
+    mOcclusion = CreateScope<GpuOcclusion>( gpu );
     mParticles = CreateScope<GpuParticles>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(),
                                             mOptions.mSamples );
     mOutline = CreateScope<GpuOutline>( gpu, mPick.Get(), mFrameLayout.Get(), mObjectsLayout.Get(), mOptions.mSamples );
@@ -398,7 +419,7 @@ void Renderer::MakeShadowMaps()
         FitLayers( map, 0 );
     const u32 most = max( mOptions.mShadowCascades + mOptions.mSpotShadows + mOptions.mPointShadows * 6, 1u );
     mShadowPasses.resize( most );
-    mShadowFrame = GpuBuffer( mGpu, WGPUBufferUsage_Uniform, most * cUniformStride, "shadow frame" );
+    mShadowFrame = GpuBuffer( mGpu, WGPUBufferUsage_Uniform, ( most + 1 ) * cUniformStride, "shadow frame" );
     Fit( mShadowViews, most * sizeof( ShadowViewData ), "shadow views" );
 }
 
@@ -937,13 +958,18 @@ void Renderer::Draw( RenderView& view,
 
     const vec3 eye( camera.mWorld[3] );
     const RenderSky sky = scene.mSkyMaybe.value_or( ToRenderSky( mOptions.mSky ) );
+    const PostProcess effects = scene.mPostMaybe.value_or( cNoEffects );
+    const bool occluded = mOptions.mAmbientOcclusion and effects.mAmbientOcclusion > 0.0f;
+    // What the surfaces read it through is made again with it.
+    if ( mOcclusion->Fit( view.mOcclusion, drawn, occluded ) )
+        view.mSkyLight.mGroup = {};
     FrameUniforms frame{ .mViewProjection = ViewProjection( camera, target.mSize ),
                          .mCameraPosition = eye,
                          .mLightCount = static_cast<u32>( scene.mLights.size() ),
                          .mTime = scene.mTime,
                          .mSkyLight = sky.mLight,
                          .mSkyZoneCount = static_cast<u32>( mSkyZoneData.size() ),
-                         .mPadding = 0,
+                         .mOccluded = occluded ? 1u : 0u,
                          .mFog = ToFogData( scene.mFogMaybe ) };
     ChooseShadows( scene, camera, static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ),
                    frame.mViewProjection );
@@ -1099,6 +1125,9 @@ void Renderer::Draw( RenderView& view,
     mFrame.Write( mGpu, 0, AsBytes( frame ) );
     for ( size_t shadow = 0; shadow < shadowPasses.size(); ++shadow )
         mShadowFrame.Write( mGpu, shadow * cUniformStride, AsBytes( shadowPasses[shadow].mViewProjection ) );
+    const u64 cameraSlot = mShadowPasses.size() * cUniformStride;
+    if ( occluded )
+        mShadowFrame.Write( mGpu, cameraSlot, AsBytes( frame.mViewProjection ) );
     if ( not mShadowViewData.empty() )
         mShadowViews.Write( mGpu, 0, AsBytes( mShadowViewData ) );
     if ( not mLightData.empty() )
@@ -1120,28 +1149,31 @@ void Renderer::Draw( RenderView& view,
         RenderCamera turned = camera;
         turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
         const auto shown = ranges::find( scene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
-        mSky->Prepare(
-            encoder.Get(), view.mSkyLight, sky, glm::inverse( ViewProjection( turned, target.mSize ) ), frame.mFog,
-            eye.y, shown == scene.mLights.end() ? OptRef<const RenderLight>() : OptRef<const RenderLight>( *shown ) );
+        mSky->Prepare( encoder.Get(), view.mSkyLight, sky, glm::inverse( ViewProjection( turned, target.mSize ) ),
+                       frame.mFog, eye.y, mOcclusion->Map( view.mOcclusion ),
+                       shown == scene.mLights.end() ? OptRef<const RenderLight>()
+                                                    : OptRef<const RenderLight>( *shown ) );
     }
-    // The calls; with their materials, or - the shadow's - with the
-    // pipeline already set.
+    // The calls: with their materials, or - a shadow's, the depth's - with
+    // `plain`'s pipelines, and then the opaque alone, which are first.
     const auto drawBatches = [&]( WGPURenderPassEncoder pass, const vector<DrawCall>& draws, const vector<u32>& order,
-                                  const vector<Batch>& batches, bool materials ) {
+                                  const vector<Batch>& batches,
+                                  const function<WGPURenderPipeline( const DrawCall& )>& plain ) {
         OptRef<const GpuModel> boundModel;
         OptRef<const GpuMaterial> boundMaterial;
         WGPURenderPipeline boundPipeline = nullptr;
         for ( const Batch& batch : batches )
         {
             const DrawCall& draw = draws[order[batch.mDraw]];
-            const WGPURenderPipeline pipeline =
-                materials ? PipelineOf( draw ) : mShadowPipelines[draw.mSkinned ? 1 : 0].Get();
+            if ( plain and draw.mMaterial.mTransparent )
+                break;
+            const WGPURenderPipeline pipeline = plain ? plain( draw ) : PipelineOf( draw );
             if ( boundPipeline != pipeline )
             {
                 wgpuRenderPassEncoderSetPipeline( pass, pipeline );
                 boundPipeline = pipeline;
             }
-            if ( materials and boundMaterial != OptRef<const GpuMaterial>( draw.mMaterial ) )
+            if ( not plain and boundMaterial != OptRef<const GpuMaterial>( draw.mMaterial ) )
             {
                 wgpuRenderPassEncoderSetBindGroup( pass, 2, draw.mMaterial.mGroup.Get(), 0, nullptr );
                 boundMaterial = draw.mMaterial;
@@ -1170,8 +1202,24 @@ void Renderer::Draw( RenderView& view,
         const u32 offset = static_cast<u32>( shadow * cUniformStride );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
-        drawBatches( pass.Get(), drawn.mDraws, drawn.mOrder, drawn.mBatches, false );
+        drawBatches( pass.Get(), drawn.mDraws, drawn.mOrder, drawn.mBatches,
+                     [&]( const DrawCall& draw ) { return mShadowPipelines[draw.mSkinned ? 1 : 0].Get(); } );
         wgpuRenderPassEncoderEnd( pass.Get() );
+    }
+
+    if ( occluded )
+    {
+        {
+            const GpuRenderPassHandle pass = mOcclusion->BeginDepth( encoder.Get(), view.mOcclusion );
+            const u32 offset = static_cast<u32>( cameraSlot );
+            wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
+            wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
+            drawBatches( pass.Get(), mDraws, mOrder, mBatches, [&]( const DrawCall& draw ) {
+                return mDepthPipelines[( draw.mSkinned ? 2 : 0 ) + ( draw.mMaterial.mDoubleSided ? 1 : 0 )].Get();
+            } );
+            wgpuRenderPassEncoderEnd( pass.Get() );
+        }
+        mOcclusion->Draw( encoder.Get(), view.mOcclusion, Projection( camera, target.mSize ), effects );
     }
 
     {
@@ -1198,7 +1246,7 @@ void Renderer::Draw( RenderView& view,
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );
-        drawBatches( pass.Get(), mDraws, mOrder, mBatches, true );
+        drawBatches( pass.Get(), mDraws, mOrder, mBatches, {} );
         mParticles->Draw( pass.Get() );
         if ( not mLineData.empty() )
         {
@@ -1217,7 +1265,7 @@ void Renderer::Draw( RenderView& view,
     if ( not mOutlined.empty() )
         EncodeOutline( view, encoder.Get(), target.mSize );
 
-    mPost->Prepare( encoder.Get(), view.mPost, view.mSamples, view.mHdr, scene.mPostMaybe.value_or( cNoEffects ) );
+    mPost->Prepare( encoder.Get(), view.mPost, view.mSamples, view.mHdr, effects );
     {
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         color.view = target.mView;

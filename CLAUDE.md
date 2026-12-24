@@ -172,7 +172,10 @@ projects/engine/include/bubble/
                               nearest lamps with shadows on one or six - ChooseShadows -, the maps grown as needed;
                               PCF 3x3; surfaces drawn with 4 samples a pixel - RendererOptions::mSamples -, made one
                               in src/render/gpu/gpu_post, a bright sample weighing less, then its bloom and
-                              tonemapping), RenderView (one
+                              tonemapping; ambient occlusion
+                              in src/render/gpu/gpu_occlusion: the opaque depth drawn first, a map at half the
+                              size of how much of the sky's light gets there, read by lit.wgsl with the sky's
+                              cubes - group 3 -, RendererOptions::mAmbientOcclusion), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, SetOutlined - a line around
                               entities through what stands before them, gpu_outline -, Stats), EngineShader (the WGSL of
@@ -187,7 +190,7 @@ projects/engine/include/bubble/
                               the CPU each frame for the eye alone, in the editor too; ParticleWorld, a service: Emit,
                               Count - scripts' particles:emit( n ), .count -, drawn by src/render/gpu/gpu_particles),
                               post_process (a level's: exposure in stops, bloom and its
-                              threshold, contrast, saturation, vignette), model (asset,
+                              threshold, contrast, saturation, vignette, ambient occlusion and its radius), model (asset,
                               materials by mesh - an empty slot the model's own -, tint, casts_shadows); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
@@ -271,7 +274,7 @@ projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gi
                               a skin -, PBR lighting, the shadow; built after a material's own), standard_material,
                               sky (behind everything, and the cube maps it lights with), shadow, pick (each with a
                               skinned vertex stage too), post (samples into pixels, bloom, exposure,
-                              tonemapping), fog (its share, for lit, sky and particles), particles, outline, ui (images and MSDF glyphs)
+                              tonemapping), fog (its share, for lit, sky and particles), occlusion (GTAO from the depth, smoothed), particles, outline, ui (images and MSDF glyphs)
 projects/import/include/bubble/import/
                               bubble_import, on the engine and never included by it: ProjectFiles (the project's
                               files: read, list with stamps, a save replaces the file whole, remove, move), ImportFile

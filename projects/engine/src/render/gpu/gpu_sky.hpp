@@ -20,13 +20,16 @@ public:
 
     // Before the frame's passes: what they need of `sky`, seen through a
     // camera `screenToDirection` undoes, with the sun when there is one, and
-    // through the fog from the eye's height.
+    // through the fog from the eye's height. `occlusionMap` goes into the
+    // light's group beside the cube maps; for another, the group is emptied
+    // before.
     void Prepare( WGPUCommandEncoder encoder,
                   RenderView::SkyLight& light,
                   const RenderSky& sky,
                   const mat4& screenToDirection,
                   const FogData& fog,
                   f32 eyeHeight,
+                  WGPUTextureView occlusionMap,
                   OptRef<const RenderLight> sunMaybe );
     // In a pass with color and depth, before the surfaces.
     void Draw( WGPURenderPassEncoder pass ) const;

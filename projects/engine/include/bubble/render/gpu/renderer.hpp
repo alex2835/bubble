@@ -39,6 +39,9 @@ struct RendererOptions
     // Samples of a pixel, which smooth the edges of what is drawn: 4, or 1
     // for none of it - what every GPU has.
     u32 mSamples = 4;
+    // Whether a scene's PostProcess may have its ambient occlusion: off, it
+    // is cheaper.
+    bool mAmbientOcclusion = true;
 
     friend bool operator==( const RendererOptions&, const RendererOptions& ) = default;
 };
@@ -65,6 +68,7 @@ struct RenderStats
 };
 
 class GpuMaterials;
+class GpuOcclusion;
 class GpuOutline;
 class GpuParticles;
 class GpuPost;
@@ -142,6 +146,18 @@ public:
         opt<array<vec3, 3>> mDrawnOf;
     };
 
+    // Where less of the light from all around gets (gpu_occlusion): the
+    // depth of the opaque surfaces drawn ahead of them, and the map made of
+    // it at half the size. Empty while the view has none.
+    struct Occlusion
+    {
+        GpuTexture mDepth;
+        GpuTexture mRough;
+        GpuTexture mMap;
+        GpuBindGroupHandle mReadDepth;
+        GpuBindGroupHandle mReadRough;
+    };
+
     // What its picture goes through on its way to the target (gpu_post):
     // the glow at half its size and on down, a level each.
     struct Post
@@ -182,6 +198,7 @@ private:
     Post mPost;
     Outline mOutline;
     SkyLight mSkyLight;
+    Occlusion mOcclusion;
     // Made at the first pick.
     GpuTexture mPickIds;
     GpuTexture mPickDepth;
@@ -359,6 +376,8 @@ private:
     vector<UiBatch> mUiBatches;
     // A mesh not skinned, a skinned one.
     array<GpuRenderPipelineHandle, 2> mShadowPipelines;
+    // The opaque surfaces' depth alone, as mPickPipelines are.
+    array<GpuRenderPipelineHandle, 4> mDepthPipelines;
     GpuRenderPipelineHandle mLinePipeline;
     // One side, two sides; then the same for a skinned mesh.
     array<GpuRenderPipelineHandle, 4> mPickPipelines;
@@ -367,8 +386,8 @@ private:
     // By ShadowKind.
     array<ShadowMap, 3> mShadowMaps;
     GpuBuffer mFrame;
-    // The views' matrices as the passes take them, each at an offset, and
-    // as the surfaces look them up.
+    // The views' matrices as the passes take them, each at an offset - the
+    // camera's after them all -, and as the surfaces look them up.
     GpuBuffer mShadowFrame;
     GpuBuffer mShadowViews;
     GpuBuffer mLights;
@@ -384,6 +403,7 @@ private:
     Scope<GpuSky> mSky;
     Scope<GpuParticles> mParticles;
     Scope<GpuPost> mPost;
+    Scope<GpuOcclusion> mOcclusion;
     Scope<GpuOutline> mOutline;
     // After the layouts it builds its pipelines with.
     Scope<GpuMaterials> mMaterials;

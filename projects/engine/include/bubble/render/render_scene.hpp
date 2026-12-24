@@ -124,6 +124,11 @@ struct PostProcess
     f32 mSaturation = 1.0f;
     // How dark the corners are.
     f32 mVignette = 0.0f;
+    // How much corners, creases and the ground under things are darkened,
+    // where less of the light from all around gets - 1 as it is, 0 not at
+    // all -, and how far apart things darken each other, in meters.
+    f32 mAmbientOcclusion = 1.0f;
+    f32 mAmbientOcclusionRadius = 1.0f;
 };
 
 // A model drawn where its entity is: each of its meshes with the material

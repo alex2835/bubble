@@ -451,6 +451,8 @@ What the picture goes through before the screen: exposure, the glow of bright th
 | `contrast` | number | 1 | 1 as it is; more, light is lighter and dark is darker |
 | `saturation` | number | 1 | 1 as it is, 0 black and white |
 | `vignette` | number | 0 | How dark the picture's corners are; 0 not at all |
+| `ambient_occlusion` | number | 1 | Soft shade in corners, in creases and under things, where less of the sky's light gets: 1 as it is, more is darker, 0 none, which is cheaper |
+| `ambient_occlusion_radius` | number | 1 | How near things shade each other so, in meters: 1 for rooms and people, more for a wide landscape |
 
 ### particles
 

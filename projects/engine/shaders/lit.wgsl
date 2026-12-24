@@ -15,6 +15,8 @@ struct Frame
     // How much of the sky lights surfaces.
     sky_light: f32,
     sky_zone_count: u32,
+    // 1 when sky_occlusion is this picture's.
+    occluded: u32,
     // fog.wgsl's.
     fog: Fog,
 }
@@ -94,6 +96,9 @@ struct Object
 @group( 3 ) @binding( 0 ) var sky_specular: texture_cube<f32>;
 @group( 3 ) @binding( 1 ) var sky_diffuse: texture_cube<f32>;
 @group( 3 ) @binding( 2 ) var sky_sampler: sampler;
+// How much of the light from all around reaches what the eye sees, and 1 /
+// its distance: a texel for every other pixel (occlusion.wgsl).
+@group( 3 ) @binding( 3 ) var sky_occlusion: texture_2d<f32>;
 
 // What a material's surface() is told of the point it shades.
 struct SurfaceInput
@@ -419,9 +424,46 @@ fn light_through( light: Light, world: vec3f, normal: vec3f ) -> f32
     return light_through_lamp( light, world, normal );
 }
 
+// 1 / the distance of a point along the way the camera looks.
+fn sky_nearness( world: vec3f ) -> f32
+{
+    let m = frame.view_projection;
+    return 1.0 / max( dot( vec4f( m[0].w, m[1].w, m[2].w, m[3].w ), vec4f( world, 1.0 ) ), 1e-4 );
+}
+
+// How much of the light from all around the things about it let to a pixel:
+// the map's four texels nearest, of those that are on its surface. None of
+// them - it is transparent, or thinner than a texel -, all of it. `near` is
+// the pixel's nearness, `slopes` how that changes from a pixel to the next.
+fn sky_light_reaching( pixel: vec2f, near: f32, slopes: vec2f ) -> f32
+{
+    if ( frame.occluded == 0u )
+    {
+        return 1.0;
+    }
+    let at = ( pixel - 0.5 ) * 0.5;
+    let first = floor( at );
+    let last = vec2i( textureDimensions( sky_occlusion ) ) - 1;
+    var sum = 0.0;
+    var whole = 0.0;
+    for ( var i = 0u; i < 4u; i++ )
+    {
+        let texel = first + vec2f( f32( i & 1u ), f32( i >> 1u ) );
+        let away = texel - at;
+        let there = textureLoad( sky_occlusion, clamp( vec2i( texel ), vec2i( 0 ), last ), 0 ).rg;
+        let on = saturate( 1.0 - abs( there.g - near - dot( slopes, away * 2.0 ) ) / ( near * 0.05 ) );
+        let share = on * ( 1.0 - abs( away.x ) ) * ( 1.0 - abs( away.y ) );
+        sum += there.r * share;
+        whole += share;
+    }
+    return select( 1.0, sum / max( whole, 1e-4 ), whole > 1e-3 );
+}
+
 @fragment
 fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
 {
+    let near = sky_nearness( in.world );
+    let slopes = vec2f( dpdx( near ), dpdy( near ) );
     var input: SurfaceInput;
     input.position = in.world;
     input.normal = normalize( in.normal ) * select( -1.0, 1.0, front );
@@ -448,7 +490,7 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     let sky_share = frame.sky_light * zones.w;
     var color = ( ( around * sky_share + zones.rgb ) * diffuse_color +
                   ( reflected * sky_share + zones.rgb ) * reflected_share( f0, roughness, n_dot_v ) ) *
-                    shaded.occlusion +
+                    shaded.occlusion * sky_light_reaching( in.clip.xy, near, slopes ) +
                 shaded.emissive;
     for ( var i = 0u; i < frame.light_count; i++ )
     {

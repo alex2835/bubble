@@ -42,7 +42,7 @@ public:
     PlayerSettings();
 
     // fullscreen, vsync, render_scale, shadows, antialiasing,
-    // mouse_sensitivity, volume_master and one for each bus.
+    // ambient_occlusion, mouse_sensitivity, volume_master and one for each bus.
     static span<const PlayerSetting> All();
 
     // The error names the settings there are.

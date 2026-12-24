@@ -352,7 +352,19 @@ ModuleType RenderModule( AssetRegistry& assets )
                         "vignette", { .mMin = 0,
                                       .mMax = 1,
                                       .mFlags = FieldInfo::Slider,
-                                      .mTooltip = "How dark the picture's corners are; 0 not at all" } );
+                                      .mTooltip = "How dark the picture's corners are; 0 not at all" } )
+                    .Field<&PostProcess::mAmbientOcclusion>(
+                        "ambient_occlusion",
+                        { .mMin = 0,
+                          .mMax = 4,
+                          .mTooltip = "Soft shade in corners, in creases and under things, where less of the sky's "
+                                      "light gets: 1 as it is, more is darker, 0 none, which is cheaper" } )
+                    .Field<&PostProcess::mAmbientOcclusionRadius>(
+                        "ambient_occlusion_radius",
+                        { .mMin = 0.05f,
+                          .mMax = 5,
+                          .mTooltip = "How near things shade each other so, in meters: 1 for rooms and people, more "
+                                      "for a wide landscape" } );
                 reflection.Type<Particles>( "particles" )
                     .Note(
                         "Small pictures born at the entity and gone in a moment: smoke, sparks, fire, dust. They fly "

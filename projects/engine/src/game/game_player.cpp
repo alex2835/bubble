@@ -22,6 +22,7 @@ RendererOptions OptionsOf( const PlayerSettings& settings )
 {
     RendererOptions options;
     options.mSamples = settings.Flag( "antialiasing" ) ? options.mSamples : 1;
+    options.mAmbientOcclusion = settings.Flag( "ambient_occlusion" );
     const string& shadows = settings.Choice( "shadows" );
     if ( shadows == "off" )
         options.mShadowCascades = options.mSpotShadows = options.mPointShadows = 0;

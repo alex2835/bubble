@@ -63,7 +63,8 @@ GpuSky::GpuSky( Gpu& gpu, u32 samples ) : mGpu( gpu )
     mLightLayout =
         CreateLayout( gpu, "sky light",
                       vector<WGPUBindGroupLayoutEntry>{ CubeEntry( 0 ), CubeEntry( 1 ),
-                                                        SamplerEntry( 2, WGPUSamplerBindingType_Filtering ) } );
+                                                        SamplerEntry( 2, WGPUSamplerBindingType_Filtering ),
+                                                        TextureEntry( 3, WGPUTextureSampleType_UnfilterableFloat ) } );
     const auto pipeline = [&]( string_view fragment, opt<GpuDepthOptions> depth, u32 ofPixel ) {
         return CreateRenderPipeline( gpu, GpuPipelineOptions{ .mLabel = string( fragment ),
                                                               .mShader = mShader.Get(),
@@ -105,6 +106,7 @@ void GpuSky::Prepare( WGPUCommandEncoder encoder,
                       const mat4& screenToDirection,
                       const FogData& fog,
                       f32 eyeHeight,
+                      WGPUTextureView occlusionMap,
                       OptRef<const RenderLight> sunMaybe )
 {
     Uniforms uniforms{ .mScreenToDirection = screenToDirection,
@@ -124,15 +126,17 @@ void GpuSky::Prepare( WGPUCommandEncoder encoder,
     }
     mUniforms.Write( mGpu, 0, AsBytes( uniforms ) );
 
-    if ( not light.mGroup )
+    if ( not light.mSpecular )
     {
         light.mSpecular = MakeCube( mGpu, cSpecularSize, cSpecularLevels, "sky reflections" );
         light.mDiffuse = MakeCube( mGpu, cDiffuseSize, 1, "sky diffuse" );
+    }
+    if ( not light.mGroup )
         light.mGroup = CreateGroup( mGpu, "sky light", mLightLayout.Get(),
                                     vector<WGPUBindGroupEntry>{ TextureBinding( 0, light.mSpecular.View() ),
                                                                 TextureBinding( 1, light.mDiffuse.View() ),
-                                                                SamplerBinding( 2, mSampler.Get() ) } );
-    }
+                                                                SamplerBinding( 2, mSampler.Get() ),
+                                                                TextureBinding( 3, occlusionMap ) } );
     const array<vec3, 3> colors{ sky.mZenith, sky.mHorizon, sky.mGround };
     if ( light.mDrawnOf != colors )
     {
