@@ -102,7 +102,7 @@ fn cs_main( @builtin( global_invocation_id ) id: vec3u )
         }
         let to_lamp = lights[i].position - eye;
         let nearest = direction * clamp( dot( to_lamp, direction ), 0.0, frame.fog.volume );
-        if ( volume.lamp_glow > 0.0 && lamp_count < most_lamps &&
+        if ( volume.lamp_glow * lights[i].fog_share > 0.0 && lamp_count < most_lamps &&
              distance( to_lamp, nearest ) < lights[i].range * 1.02 )
         {
             lamps[lamp_count] = i;
@@ -148,7 +148,7 @@ fn cs_main( @builtin( global_invocation_id ) id: vec3u )
                                    fog_phase( dot( direction, reaching.direction ) );
                     }
                 }
-                light += reached * volume.lamp_glow / f32( points );
+                light += reached * volume.lamp_glow * lamp.fog_share / f32( points );
             }
             sent += light * here;
         }

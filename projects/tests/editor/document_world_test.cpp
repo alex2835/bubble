@@ -4,6 +4,8 @@
 #include "bubble/audio/audio.hpp"
 #include "bubble/editor/document_world.hpp"
 #include "bubble/editor/editor_project.hpp"
+#include "bubble/types/algorithm.hpp"
+#include "bubble/types/thread.hpp"
 #include <doctest.h>
 
 using namespace bubble;
@@ -100,6 +102,18 @@ struct Views
         {
             mProject->GetApp().GetJobs().RunMainQueue();
             view.Get().Frame( 1.0 / 60 );
+            // However busy the machine is, the models come before the view
+            // looks for them.
+            const auto loading = [&] {
+                return ranges::any_of( view.Get().Get<RenderScene>().mItems, []( const RenderItem& item ) {
+                    return item.mModel.State() == AssetState::Loading;
+                } );
+            };
+            for ( int waited = 0; waited < 10000 and loading(); ++waited )
+            {
+                this_thread::sleep_for( chrono::milliseconds( 1 ) );
+                mProject->GetApp().GetJobs().RunMainQueue();
+            }
             view.Gathered();
         }
         return view;

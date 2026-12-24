@@ -52,6 +52,8 @@ struct Light
     // -Z; none, it casts no shadow.
     shadow_first: u32,
     shadow_count: u32,
+    // How much of a lamp's light shows in the fog.
+    fog_share: f32,
 }
 
 // One way a light looks at the scene: a layer of its kind's shadow map.

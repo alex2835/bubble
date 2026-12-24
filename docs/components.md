@@ -544,6 +544,7 @@ A lamp: light every way from the entity, fading out by its range.
 | `intensity` | number | 10 | How bright it is |
 | `range` | number | 10 | Meters: how far its light goes |
 | `shadows` | on or off | off | Not through walls. The dearest of shadows, drawn six times: for the 4 lamps nearest the camera |
+| `fog_share` | number | 1 | How much of its light shows in fog with lamp_glow: 0 for a lamp that only helps to see |
 
 ### spot_light
 
@@ -557,6 +558,7 @@ A lamp that shines in a cone down -Z.
 | `inner_angle` | angle | 30° | From the axis: full light inside |
 | `outer_angle` | angle | 40° | From the axis: no light outside, fading from the inner angle on |
 | `shadows` | on or off | off | Not through walls. Drawn for the 8 lamps nearest the camera |
+| `fog_share` | number | 1 | How much of its light shows in fog with lamp_glow: 0 for a lamp that only helps to see |
 
 ### sky
 

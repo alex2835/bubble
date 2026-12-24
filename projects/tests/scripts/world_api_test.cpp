@@ -185,7 +185,7 @@ TEST_CASE( "bubble.d.luau declares the components, the entity, the services and 
     };
     has( "declare extern type transform with\n    position: vector\n    rotation: vector\n    scale: vector\nend" );
     has( "declare extern type point_light with\n    color: color\n    intensity: number\n    range: number\n"
-         "    shadows: boolean\nend" );
+         "    shadows: boolean\n    fog_share: number\nend" );
     has( "declare extern type script with\n    asset: asset\n    props: unknown\nend" );
     has( "    parent: entity?\n" );
     has( "    transform: transform\n" );

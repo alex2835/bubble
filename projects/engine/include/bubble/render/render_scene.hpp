@@ -41,6 +41,8 @@ struct PointLight
     // model - the bulb it is in. Drawn for the lamps nearest the camera,
     // each six times: every way around it.
     bool mShadows = false;
+    // How much of its light shows in fog that sends on the lamps' (Fog::mLampGlow).
+    f32 mFogShare = 1.0f;
 };
 
 // A point light in a cone down its entity's -Z: full inside `inner_angle`
@@ -55,6 +57,8 @@ struct SpotLight
     // Whether what stands in its light casts shadows, but for its own entity's
     // model - the bulb it is in. Drawn for the lamps nearest the camera.
     bool mShadows = false;
+    // How much of its light shows in fog that sends on the lamps' (Fog::mLampGlow).
+    f32 mFogShare = 1.0f;
 };
 
 // What is behind everything and lights it from all around: a color overhead,
@@ -209,6 +213,8 @@ struct RenderLight
     bool mShadows = false;
     // A directional light's.
     f32 mShadowDistance = 100.0f;
+    // A lamp's.
+    f32 mFogShare = 1.0f;
     // Whose it is: its own model casts no shadow in a lamp's light.
     Entity mEntity{};
 };

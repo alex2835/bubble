@@ -306,6 +306,12 @@ TEST_CASE( "A spot light's cone is seen in fog that sends the lamps' light on, d
     CHECK( Brightness( ColorAt( lit, cSize, 3, 16 ) ) < cone * 0.2f );
     CHECK( Brightness( ColorAt( lit, cSize, cSize / 2, 52 ) ) < cone * 0.2f );
 
+    // A lamp may be left out of the fog alone.
+    world.GetScene().Get<SpotLight>( lamp ).mFogShare = 0.0f;
+    CHECK( Brightness( mist.At( world, cSize / 2, 16 ) ) < 0.02f );
+    world.GetScene().Get<SpotLight>( lamp ).mFogShare = 1.0f;
+    CHECK( Brightness( mist.At( world, cSize / 2, 16 ) ) == doctest::Approx( cone ).epsilon( 0.02 ) );
+
     world.GetScene().Get<Fog>( fogEntity ).mLampGlow = 0.0f;
     CHECK( Brightness( mist.At( world, cSize / 2, 16 ) ) < 0.02f );
     CHECK_FALSE( mist.mDrawing.mView.Stats().mLightShafts );

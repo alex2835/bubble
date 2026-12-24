@@ -47,7 +47,7 @@ struct Renderer::LightData
     // Its shadow views; none, no shadow.
     u32 mShadowFirst = 0;
     u32 mShadowCount = 0;
-    u32 mPadding = 0;
+    f32 mFogShare = 1;
 };
 static_assert( sizeof( Renderer::LightData ) == 64 );
 static_assert( offsetof( Renderer::LightData, mRadiance ) == 32 );
@@ -1239,7 +1239,7 @@ void Renderer::Draw( RenderView& view,
                                          .mDirectional = sceneLight.mKind == RenderLightKind::Directional ? 1u : 0u,
                                          .mShadowFirst = shadowFirst,
                                          .mShadowCount = shadowCount,
-                                         .mPadding = 0 } );
+                                         .mFogShare = sceneLight.mFogShare } );
     }
 
     bool grown = Fit( mLights, max<u64>( mLightData.size(), 1 ) * sizeof( LightData ), "lights" );

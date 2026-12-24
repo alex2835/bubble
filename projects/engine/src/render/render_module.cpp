@@ -174,6 +174,7 @@ private:
                                                    .mInnerCos = -1,
                                                    .mOuterCos = -1,
                                                    .mShadows = light.mShadows,
+                                                   .mFogShare = max( light.mFogShare, 0.0f ),
                                                    .mEntity = entity } );
         } );
         scene.ForEach<SpotLight>( [&]( Entity entity, const SpotLight& light ) {
@@ -186,6 +187,7 @@ private:
                                                    .mInnerCos = cos( light.mInnerAngle ),
                                                    .mOuterCos = cos( light.mOuterAngle ),
                                                    .mShadows = light.mShadows,
+                                                   .mFogShare = max( light.mFogShare, 0.0f ),
                                                    .mEntity = entity } );
         } );
         scene.ForEach<Sky>( [&]( Entity, const Sky& sky ) {
@@ -304,7 +306,12 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&PointLight::mRange>( "range", { .mTooltip = "Meters: how far its light goes" } )
                     .Field<&PointLight::mShadows>( "shadows",
                                                    { .mTooltip = "Not through walls. The dearest of shadows, drawn six "
-                                                                 "times: for the 4 lamps nearest the camera" } );
+                                                                 "times: for the 4 lamps nearest the camera" } )
+                    .Field<&PointLight::mFogShare>( "fog_share",
+                                                    { .mMin = 0,
+                                                      .mMax = 10,
+                                                      .mTooltip = "How much of its light shows in fog with lamp_glow: "
+                                                                  "0 for a lamp that only helps to see" } );
                 reflection.Type<SpotLight>( "spot_light" )
                     .Note( "A lamp that shines in a cone down -Z" )
                     .Field<&SpotLight::mColor>( "color",
@@ -322,7 +329,12 @@ ModuleType RenderModule( AssetRegistry& assets )
                           .mFlags = FieldInfo::Angle,
                           .mTooltip = "From the axis: no light outside, fading from the inner angle on" } )
                     .Field<&SpotLight::mShadows>(
-                        "shadows", { .mTooltip = "Not through walls. Drawn for the 8 lamps nearest the camera" } );
+                        "shadows", { .mTooltip = "Not through walls. Drawn for the 8 lamps nearest the camera" } )
+                    .Field<&SpotLight::mFogShare>( "fog_share",
+                                                   { .mMin = 0,
+                                                     .mMax = 10,
+                                                     .mTooltip = "How much of its light shows in fog with lamp_glow: 0 "
+                                                                 "for a lamp that only helps to see" } );
                 reflection.Type<Sky>( "sky" )
                     .Note( "What is behind everything and lights it from all around; metals reflect it. The level's "
                            "first counts, and with none there is a default one" )
