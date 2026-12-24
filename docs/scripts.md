@@ -72,6 +72,10 @@ function on_start( self: Self )
     if handle then
         handle.transform.scale = vector.one * 2
     end
+    -- Все дети по порядку.
+    for _, child in self.entity:children() do
+        print( child.name )
+    end
     local sun = self.entity:find( "/sun" )
     if sun then
         sun.directional_light.color = color( 1, 0.6, 0.4 )

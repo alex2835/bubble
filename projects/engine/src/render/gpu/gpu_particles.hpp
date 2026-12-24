@@ -23,8 +23,12 @@ public:
     // Before the frame's passes: what `inView` - given a box in the world -
     // has of the scene's, as `eye` sees them.
     void Prepare( const RenderScene& scene, vec3 eye, const function<bool( vec3, vec3 )>& inView, GpuAssets& assets );
+    // Whether any of those fade before what is behind: Draw is to have it.
+    bool Soft() const { return mSoft; }
     // After the surfaces, in their pass, with their groups: 2 is set anew.
-    void Draw( WGPURenderPassEncoder pass );
+    // `behind` is what GpuWater::Copy made of them, or null with
+    // none Soft.
+    void Draw( WGPURenderPassEncoder pass, WGPUTextureView behind );
 
 private:
     struct Data;
@@ -45,6 +49,7 @@ private:
     // This frame's.
     vector<Data> mData;
     vector<Batch> mBatches;
+    bool mSoft = false;
     hmap<WGPUTextureView, GpuBindGroupHandle> mGroups;
     vector<pair<f32, u32>> mOrder;
     vector<pair<f32, u32>> mWithin;

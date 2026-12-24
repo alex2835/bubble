@@ -17,7 +17,7 @@ struct GpuParticles::Data
     f32 mGlow = 0;
     f32 mLit = 0;
     f32 mSpot = 0;
-    f32 mPadding = 0;
+    array<f32, 7> mPadding{};
 };
 
 GpuParticles::GpuParticles( Gpu& gpu,
@@ -27,11 +27,13 @@ GpuParticles::GpuParticles( Gpu& gpu,
                             u32 samples )
     : mGpu( gpu )
 {
-    static_assert( sizeof( RenderParticle ) == 64 );
+    static_assert( sizeof( RenderParticle ) == 104 );
     static_assert( offsetof( RenderParticle, mColor ) == 16 );
     static_assert( offsetof( RenderParticle, mStretch ) == 32 );
     static_assert( offsetof( RenderParticle, mUv ) == 48 );
-    static_assert( sizeof( Data ) == 80 );
+    static_assert( offsetof( RenderParticle, mUp ) == 80 );
+    static_assert( offsetof( RenderParticle, mNextUv ) == 96 );
+    static_assert( sizeof( Data ) == 144 );
     mShader = CreateShader( gpu,
                             format( "{}\n{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
                                     EngineShader( "wind.wgsl" ), EngineShader( "particles.wgsl" ) ),
@@ -40,7 +42,8 @@ GpuParticles::GpuParticles( Gpu& gpu,
                             vector<WGPUBindGroupLayoutEntry>{
                                 BufferEntry( 0, WGPUShaderStage_Vertex, WGPUBufferBindingType_ReadOnlyStorage ),
                                 TextureEntry( 1, WGPUTextureSampleType_Float ),
-                                SamplerEntry( 2, WGPUSamplerBindingType_Filtering ) } );
+                                SamplerEntry( 2, WGPUSamplerBindingType_Filtering ),
+                                TextureEntry( 3, WGPUTextureSampleType_Float ) } );
     // Behind what is nearer, hiding nothing itself.
     mPipeline = CreateRenderPipeline(
         gpu, GpuPipelineOptions{ .mLabel = "particles",
@@ -80,8 +83,8 @@ void GpuParticles::Prepare( const RenderScene& scene,
     BUBBLE_PROFILE_ZONE();
     mData.clear();
     mBatches.clear();
-    mGroups.clear();
     mOrder.clear();
+    mSoft = false;
     const auto away = [&]( vec3 point ) { return glm::dot( point - eye, point - eye ); };
     for ( u32 at = 0; at < scene.mParticleGroups.size(); ++at )
         if ( const RenderParticleGroup& group = scene.mParticleGroups[at]; inView( group.mMin, group.mMax ) )
@@ -111,8 +114,8 @@ void GpuParticles::Prepare( const RenderScene& scene,
             mData.push_back( Data{ .mParticle = scene.mParticles[i],
                                    .mGlow = group.mGlow ? 1.0f : 0.0f,
                                    .mLit = group.mLit ? 1.0f : 0.0f,
-                                   .mSpot = group.mTexture ? 0.0f : 1.0f,
-                                   .mPadding = 0 } );
+                                   .mSpot = group.mTexture ? 0.0f : 1.0f } );
+        mSoft = mSoft or ( group.mCount > 0 and scene.mParticles[group.mFirst].mSoftness > 0.0f );
         mBatches.back().mCount += group.mCount;
     }
     if ( mData.empty() )
@@ -120,19 +123,21 @@ void GpuParticles::Prepare( const RenderScene& scene,
     if ( const u64 bytes = mData.size() * sizeof( Data ); not mBuffer or mBuffer.Size() < bytes )
         mBuffer = GpuBuffer( mGpu, WGPUBufferUsage_Storage, bytes * 2, "particles" );
     mBuffer.Write( mGpu, 0, AsBytes( mData ) );
+}
+
+void GpuParticles::Draw( WGPURenderPassEncoder pass, WGPUTextureView behind )
+{
+    if ( mBatches.empty() )
+        return;
+    mGroups.clear();
     for ( const Batch& batch : mBatches )
         if ( not mGroups.contains( batch.mTexture ) )
             mGroups.emplace( batch.mTexture,
                              CreateGroup( mGpu, "particles", mLayout.Get(),
-                                          vector<WGPUBindGroupEntry>{ BufferBinding( 0, mBuffer ),
-                                                                      TextureBinding( 1, batch.mTexture ),
-                                                                      SamplerBinding( 2, mSampler.Get() ) } ) );
-}
-
-void GpuParticles::Draw( WGPURenderPassEncoder pass )
-{
-    if ( mBatches.empty() )
-        return;
+                                          vector<WGPUBindGroupEntry>{
+                                              BufferBinding( 0, mBuffer ), TextureBinding( 1, batch.mTexture ),
+                                              SamplerBinding( 2, mSampler.Get() ),
+                                              TextureBinding( 3, behind ? behind : mWhite.View() ) } ) );
     wgpuRenderPassEncoderSetPipeline( pass, mPipeline.Get() );
     for ( const Batch& batch : mBatches )
     {

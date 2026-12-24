@@ -162,6 +162,179 @@ TEST_CASE( "A moving entity leaves its particles behind evenly, or takes them al
     }
 }
 
+TEST_CASE( "They go round their entity and to it, and no farther" )
+{
+    for ( const bool local : { false, true } )
+    {
+        CAPTURE( local );
+        Fixture f;
+        Particles portal = Jet();
+        portal.mSpeed = 0.0f;
+        portal.mBurst = 40;
+        portal.mRate = 0.0f;
+        portal.mLifetime = 100.0f;
+        portal.mFollow = local;
+        portal.mShape = "ring"_n;
+        portal.mShapeSize = vec3( 4.0f, 0.0f, 4.0f );
+        portal.mSwirl = 1.5707964f;
+        World world( f.mApp, f.Level( portal, Transform{ .mPosition = { 5.0f, 1.0f, 0.0f } } ) );
+        const auto places = [&] {
+            vector<vec3> out;
+            for ( const RenderParticle& particle : world.Get<RenderScene>().mParticles )
+                out.push_back( particle.mPosition - vec3( 5.0f, 1.0f, 0.0f ) );
+            return out;
+        };
+        f.After( world, cFrame );
+        const vector<vec3> before = places();
+        REQUIRE( before.size() == 40 );
+        f.After( world, 1.0f );
+        const vector<vec3> after = places();
+        for ( size_t at = 0; at < before.size(); ++at )
+        {
+            CHECK( glm::length( before[at] ) == doctest::Approx( 2.0f ).epsilon( 0.01 ) );
+            // A quarter of the way round, X to -Z.
+            CHECK( glm::distance( after[at], vec3( before[at].z, 0.0f, -before[at].x ) ) < 0.05f );
+        }
+        world.GetScene().Get<Particles>( f.mFire ).mPull = 1.0f;
+        f.After( world, 1.0f );
+        CHECK( glm::length( places()[0] ) == doctest::Approx( 1.0f ).epsilon( 0.03 ) );
+        f.After( world, 2.0f );
+        for ( const vec3& place : places() )
+            CHECK( glm::length( place ) < 1e-3f );
+    }
+}
+
+TEST_CASE( "The wind carries its share of them, whirls scatter them, neither the faster for being frames more" )
+{
+    const auto run = []( Particles jet, i32 frames ) {
+        Fixture f;
+        jet.mRate = 0.0f;
+        jet.mBurst = 200;
+        jet.mLifetime = 100.0f;
+        jet.mSpeed = 0.0f;
+        jet.mShape = "box"_n;
+        jet.mFollow = false;
+        Scene level = f.Level( jet );
+        const Entity wind = CreateChild( level, level.Root(), *Text::TryFrom( "wind" ) );
+        level.Add<Transform>( wind );
+        level.Add<Wind>( wind, Wind{ .mStrength = 0.5f, .mGusts = 0.0f } );
+        World world( f.mApp, std::move( level ) );
+        world.Frame( 1e-4f );
+        vector<vec3> moved;
+        for ( const RenderParticle& particle : world.Get<RenderScene>().mParticles )
+            moved.push_back( -particle.mPosition );
+        for ( i32 frame = 0; frame < frames; ++frame )
+            world.Frame( 1.0f / static_cast<f32>( frames ) );
+        for ( size_t at = 0; at < moved.size(); ++at )
+            moved[at] += world.Get<RenderScene>().mParticles[at].mPosition;
+        return moved;
+    };
+    Particles smoke = Jet();
+    smoke.mWind = 0.5f;
+    // Half of three meters a second, down the wind's -Z.
+    for ( const vec3& way : run( smoke, 60 ) )
+        CHECK( glm::distance( way, vec3( 0.0f, 0.0f, -1.5f ) ) < 0.02f );
+
+    smoke.mWind = 0.0f;
+    smoke.mTurbulence = 1.0f;
+    const auto mean = []( const vector<vec3>& ways ) {
+        f32 far = 0;
+        for ( const vec3& way : ways )
+            far += glm::length( way ) / static_cast<f32>( ways.size() );
+        return far;
+    };
+    const vector<vec3> ways = run( smoke, 60 );
+    CHECK( mean( ways ) > 0.3f );
+    CHECK( mean( ways ) < 1.6f );
+    CHECK( mean( run( smoke, 240 ) ) == doctest::Approx( mean( ways ) ).epsilon( 0.05 ) );
+    // Not all one way.
+    CHECK( glm::distance( ways[0], ways[1] ) + glm::distance( ways[1], ways[2] ) > 0.1f );
+}
+
+TEST_CASE( "They pass through a size and a color of the middle, and differ in size as they are told" )
+{
+    Fixture f;
+    Particles ball = Jet();
+    ball.mSizeStart = 0.0f;
+    ball.mSizeMiddle = 2.0f;
+    ball.mSizeEnd = 1.0f;
+    ball.mMiddle = 0.25f;
+    ball.mColorStart = Color{ .mR = 0.0f, .mG = 0.0f, .mB = 0.0f, .mA = 1.0f };
+    ball.mColorMiddle = Color{ .mR = 1.0f, .mG = 0.0f, .mB = 0.0f, .mA = 1.0f };
+    ball.mColorEnd = Color{ .mR = 0.0f, .mG = 0.0f, .mB = 0.0f, .mA = 0.0f };
+    World world( f.mApp, f.Level( ball ) );
+    f.After( world, 1.5f );
+    for ( const RenderParticle& particle : world.Get<RenderScene>().mParticles )
+    {
+        const f32 share = particle.mPosition.y / 2.0f;
+        const f32 size = share < 0.25f ? share * 8.0f : 2.0f - ( share - 0.25f ) / 0.75f;
+        CHECK( abs( particle.mSize - size ) < 0.02f );
+        CHECK( abs( particle.mColor.r - ( share < 0.25f ? share * 4.0f : 1.0f - ( share - 0.25f ) / 0.75f ) ) < 0.02f );
+    }
+    Particles& set = world.GetScene().Get<Particles>( f.mFire );
+    set.mMiddle = 0.0f;
+    set.mSizeStart = set.mSizeEnd = 1.0f;
+    set.mSizeSpread = 0.5f;
+    f.After( world, 1.5f );
+    const auto [least, most] = ranges::minmax( world.Get<RenderScene>().mParticles, {}, &RenderParticle::mSize );
+    CHECK( least.mSize >= 0.5f );
+    CHECK( least.mSize < 0.65f );
+    CHECK( most.mSize <= 1.5f );
+    CHECK( most.mSize > 1.35f );
+}
+
+TEST_CASE( "A sheet's pictures melt into one another through a life, or each particle keeps one of them" )
+{
+    Fixture f;
+    Particles sheet = Jet();
+    sheet.mColumns = 2;
+    sheet.mRows = 2;
+    World world( f.mApp, f.Level( sheet ) );
+    f.After( world, 1.5f );
+    const RenderScene& scene = world.Get<RenderScene>();
+    for ( const RenderParticle& particle : scene.mParticles )
+    {
+        const f32 at = particle.mPosition.y / 2.0f * 4.0f;
+        const f32 picture = particle.mUv.x * 2.0f + particle.mUv.y * 4.0f;
+        CHECK( particle.mUv.z - particle.mUv.x == doctest::Approx( 0.5f ) );
+        // Between the third and the fourth, and the fourth alone.
+        CHECK( abs( picture + ( picture < 2.5f ? particle.mNext : 0.0f ) - min( at, picture < 2.5f ? 4.0f : 3.0f ) ) <
+               0.02f );
+        CHECK( ( picture < 2.5f or particle.mNext == 0.0f ) );
+    }
+    world.GetScene().Get<Particles>( f.mFire ).mPictures = "random"_n;
+    f.After( world, 1.5f );
+    array<i32, 4> seen{};
+    for ( const RenderParticle& particle : scene.mParticles )
+    {
+        ++seen[static_cast<size_t>( particle.mUv.x * 2.0f + particle.mUv.y * 4.0f + 0.5f )];
+        CHECK( particle.mNext == 0.0f );
+    }
+    for ( const i32 times : seen )
+        CHECK( times > 3 );
+}
+
+TEST_CASE( "Flat ones lie across their entity's up; tumbling ones turn every way" )
+{
+    Fixture f;
+    Particles ring = Jet();
+    ring.mFacing = "flat"_n;
+    ring.mSpin = 3.0f;
+    World world( f.mApp, f.Level( ring, Transform{ .mRotation = { 0.0f, 0.0f, 1.5707964f } } ) );
+    f.After( world, 0.5f );
+    const RenderScene& scene = world.Get<RenderScene>();
+    const auto across = []( const RenderParticle& particle ) { return glm::cross( particle.mRight, particle.mUp ); };
+    for ( const RenderParticle& particle : scene.mParticles )
+        CHECK( abs( across( particle ).x ) == doctest::Approx( 1.0f ).epsilon( 1e-3 ) );
+    world.GetScene().Get<Particles>( f.mFire ).mFacing = "tumble"_n;
+    f.After( world, 1.5f );
+    const vec3 was = across( scene.mParticles.back() );
+    CHECK( glm::length( was ) == doctest::Approx( 1.0f ).epsilon( 1e-3 ) );
+    CHECK( ranges::any_of( scene.mParticles, [&]( const RenderParticle& particle ) {
+        return glm::dot( across( particle ), was ) < 0.3f;
+    } ) );
+}
+
 TEST_CASE( "A paused world's particles stand still; an editing one's go on, over again when they end" )
 {
     Fixture f;
@@ -241,6 +414,28 @@ TEST_CASE( "A particle hides what is behind it, one that glows adds to it, and a
                                  .mTint = Color{ .mR = 0.0f, .mG = 1.0f, .mB = 0.0f, .mA = 1.0f } } );
     } );
     CHECK( hidden.g > hidden.r );
+}
+
+TEST_CASE( "A soft particle fades before what it goes into, and is whole far before it" )
+{
+    const auto wall = []( f32 z ) {
+        return [z]( RenderFixture& f, Scene& scene ) {
+            const Entity entity = CreateChild( scene, scene.Root(), Make( "wall" ) );
+            scene.Add<Transform>( entity, Transform{ .mPosition = { 0.0f, 0.0f, z } } );
+            scene.Add<Model>( entity,
+                              Model{ .mAsset = f.ImportModel( "models/wall.glb", MakeBox( vec3( 9.0f, 9.0f, 0.2f ) ) ),
+                                     .mMaterials = {},
+                                     .mTint = Color{ .mR = 0.0f, .mG = 0.0f, .mB = 0.0f, .mA = 1.0f } } );
+        };
+    };
+    Particles smoke = Puff( cRed );
+    // A tenth of a meter before the wall.
+    CHECK( Middle( smoke, wall( -3.2f ) ).r > 0.8f );
+    smoke.mSoftness = 1.0f;
+    CHECK( Middle( smoke, wall( -3.2f ) ).r < 0.5f );
+    CHECK( Middle( smoke, wall( -5.0f ) ).r > 0.8f );
+    // Nothing behind at all.
+    CHECK( Middle( smoke ).r > 0.8f );
 }
 
 TEST_CASE( "A particle lit by the world is dark in the dark, bright by a lamp; one that is not is bright anywhere" )

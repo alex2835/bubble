@@ -89,6 +89,7 @@ void WriteEntity( App& app, string& out )
            "    function add(self, component: component): ()\n"
            "    function remove(self, component: component): ()\n"
            "    function child(self, name: string): entity?\n"
+           "    function children(self): { entity }\n"
            "    function find(self, path: string): entity?\n"
            "    function destroy(self): ()\n"
            "end\n\n";

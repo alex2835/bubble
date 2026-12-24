@@ -1421,6 +1421,8 @@ void Renderer::Draw( RenderView& view,
             mAssets );
     }
     const bool water = view.mStats.mWaters > 0 or mWater->Under();
+    // What the water and soft particles look at.
+    const bool behind = water or mParticles->Soft();
     // The way each point of the screen looks: the camera's turn alone.
     RenderCamera turned = camera;
     turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
@@ -1514,7 +1516,7 @@ void Renderer::Draw( RenderView& view,
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
         depth.view = view.mDepth.View();
         depth.depthLoadOp = WGPULoadOp_Clear;
-        depth.depthStoreOp = water ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
+        depth.depthStoreOp = behind ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
         depth.depthClearValue = 0.0f;
         WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         descriptor.label = ToGpuString( "surfaces" );
@@ -1537,9 +1539,9 @@ void Renderer::Draw( RenderView& view,
         drawBatches( pass.Get(), mDraws, mOrder, batches.first( opaque ), {} );
         DrawDecals( pass.Get(), drawn );
         mGrass->Draw( pass.Get() );
-        if ( water )
+        if ( behind )
         {
-            // It looks at what is drawn so far: a pass of its own copies
+            // They look at what is drawn so far: a pass of its own copies
             // that, and another goes on with the picture.
             wgpuRenderPassEncoderEnd( pass.Get() );
             mWater->Copy( encoder.Get(), view.mWater, view.mSamples ? view.mSamples : view.mHdr, view.mDepth,
@@ -1548,13 +1550,14 @@ void Renderer::Draw( RenderView& view,
             depth.depthLoadOp = WGPULoadOp_Undefined;
             depth.depthStoreOp = WGPUStoreOp_Undefined;
             depth.depthReadOnly = true;
-            descriptor.label = ToGpuString( "surfaces over water" );
+            descriptor.label = ToGpuString( "surfaces over what is behind" );
             pass = GpuRenderPassHandle( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
             setGroups();
-            mWater->Draw( pass.Get(), view.mWater );
+            if ( water )
+                mWater->Draw( pass.Get(), view.mWater );
         }
         drawBatches( pass.Get(), mDraws, mOrder, batches.subspan( opaque ), {} );
-        mParticles->Draw( pass.Get() );
+        mParticles->Draw( pass.Get(), behind ? view.mWater.mBehind.View() : nullptr );
         if ( not mLineData.empty() )
         {
             wgpuRenderPassEncoderSetPipeline( pass.Get(), mLinePipeline.Get() );

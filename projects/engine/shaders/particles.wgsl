@@ -1,4 +1,4 @@
-// Particles: pictures facing the eye, drawn over the surfaces and through
+// Particles: pictures facing the eye or a way of their own, drawn over the surfaces and through
 // the same fog. Built after lit.wgsl, whose frame, lights and sky they are
 // lit with; group 2 is theirs in place of a material's.
 
@@ -15,17 +15,29 @@ struct Particle
     turn: f32,
     // Its picture in the texture: the top left, the bottom right.
     uv: vec4f,
+    // Its own right and up in the world; of none, it faces the eye.
+    right: vec3f,
+    // How far it has gone to the next picture, whose top left is next_uv.
+    next: f32,
+    up: vec3f,
+    // It fades this many meters before what is behind.
+    softness: f32,
+    next_uv: vec2f,
     // 1 adds its light, 0 hides what is behind.
     glow: f32,
     // 1 is lit by the world's lights.
     lit: f32,
     // 1 is a soft round spot, with no picture of its own.
     spot: f32,
+    unused: vec3f,
 }
 
 @group( 2 ) @binding( 0 ) var<storage, read> particles: array<Particle>;
 @group( 2 ) @binding( 1 ) var picture: texture_2d<f32>;
 @group( 2 ) @binding( 2 ) var picture_sampler: sampler;
+// In alpha how far what is behind is along the way the camera looks: the
+// frame's copy (water_behind.wgsl), or anything when none is soft.
+@group( 2 ) @binding( 3 ) var behind: texture_2d<f32>;
 
 // lit.wgsl is of a material's; there is none here.
 fn surface( in: SurfaceInput ) -> SurfaceOutput
@@ -41,7 +53,9 @@ struct ParticleVaryings
     // -1 to 1 across it.
     @location( 2 ) across: vec2f,
     @location( 3 ) @interpolate( flat ) color: vec4f,
-    @location( 4 ) @interpolate( flat ) kind: vec3f,
+    @location( 4 ) @interpolate( flat ) kind: vec4f,
+    @location( 5 ) next_uv: vec2f,
+    @location( 6 ) @interpolate( flat ) fades: vec2f,
 }
 
 @vertex
@@ -58,7 +72,12 @@ fn vs_particle( @builtin( vertex_index ) index: u32, @builtin( instance_index ) 
     var up = normalize( vec3f( m[0].y, m[1].y, m[2].y ) );
     let drawn_out = length( particle.stretch );
     var half = vec2f( particle.size * 0.5 );
-    if ( drawn_out > 1e-4 )
+    if ( dot( particle.right, particle.right ) > 0.5 )
+    {
+        right = particle.right;
+        up = particle.up;
+    }
+    else if ( drawn_out > 1e-4 )
     {
         up = particle.stretch / drawn_out;
         let to_eye = normalize( frame.camera_position - particle.position );
@@ -80,9 +99,12 @@ fn vs_particle( @builtin( vertex_index ) index: u32, @builtin( instance_index ) 
     out.clip = m * vec4f( world, 1.0 );
     out.world = world;
     out.across = corner;
-    out.uv = mix( particle.uv.xy, particle.uv.zw, vec2f( corner.x, -corner.y ) * 0.5 + 0.5 );
+    let in_picture = vec2f( corner.x, -corner.y ) * 0.5 + 0.5;
+    out.uv = mix( particle.uv.xy, particle.uv.zw, in_picture );
+    out.next_uv = particle.next_uv + in_picture * ( particle.uv.zw - particle.uv.xy );
     out.color = particle.color;
-    out.kind = vec3f( particle.glow, particle.lit, particle.spot );
+    out.kind = vec4f( particle.glow, particle.lit, particle.spot, particle.next );
+    out.fades = vec2f( particle.softness, particle.size );
     return out;
 }
 
@@ -110,8 +132,21 @@ fn light_in_air( world: vec3f ) -> vec3f
 @fragment
 fn fs_particle( in: ParticleVaryings ) -> @location( 0 ) vec4f
 {
-    let texel = textureSample( picture, picture_sampler, in.uv );
-    var color = in.color * texel;
+    let first = textureSample( picture, picture_sampler, in.uv );
+    let second = textureSample( picture, picture_sampler, in.next_uv );
+    // By what each covers: a clear texel's color is nobody's.
+    let covers = mix( first.a, second.a, in.kind.w );
+    let tint = mix( first.rgb * first.a, second.rgb * second.a, in.kind.w ) / max( covers, 1e-4 );
+    var color = in.color * vec4f( tint, covers );
+    // Along the way the camera looks; what the eye goes through thins out
+    // before it is cut.
+    let away = 1.0 / in.clip.w;
+    color.a *= saturate( ( away - 0.05 ) / max( in.fades.y * 0.5, 1e-3 ) );
+    if ( in.fades.x > 0.0 )
+    {
+        let there = textureLoad( behind, min( vec2u( in.clip.xy ), textureDimensions( behind ) - 1u ), 0 ).a;
+        color.a *= saturate( ( there - away ) / in.fades.x );
+    }
     if ( in.kind.z > 0.5 )
     {
         let edge = saturate( 1.0 - length( in.across ) );

@@ -200,7 +200,10 @@ projects/engine/include/bubble/
                               a smaller zone over a larger), fog (a level's: color, density, thinner over its height,
                               start, share of the sky; from_sky: the sky's color behind it, sun_glow and lamp_glow: the light
                               it sends on, with its shadows - shafts), particles (particles.hpp, src/render/particles.cpp: born by rate and
-                              burst along +Y, sized and colored over a life, a sheet of pictures, glow, lit; simulated on
+                              burst along +Y, sized and colored over a life through a middle, a sheet of pictures - played, melting, or a
+                              random one each -, glow, lit; carried by whirls, the wind, swirl and pull - moved, never sped
+                              up -; facing the eye, flat or tumbling; soft before what is behind, by the water's copy of
+                              the depth, taken when any in view is; simulated on
                               the CPU each frame for the eye alone, in the editor too; ParticleWorld, a service: Emit,
                               Count - scripts' particles:emit( n ), .count -, drawn by src/render/gpu/gpu_particles),
                               post_process (a level's: exposure in stops, bloom and its

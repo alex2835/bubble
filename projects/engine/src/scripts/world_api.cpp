@@ -171,6 +171,13 @@ void RegisterEntity( LuaState& lua, World& world, const ScriptApi& api )
                  [&world]( Entity& self, const string& name ) {
                      return name.find( '/' ) == string::npos ? TryFind( world, self, name ) : nullopt;
                  } )
+        .Method( "children",
+                 [&lua, &world]( Entity& self ) {
+                     LuaTable children = lua.NewTable();
+                     for ( const Entity child : ChildrenOf( Living( world, self ), self ) )
+                         children.Append( child );
+                     return children;
+                 } )
         .Method( "find", [&world]( Entity& self, const string& path ) { return TryFind( world, self, path ); } )
         .Method( "destroy",
                  [&world]( Entity& self ) {

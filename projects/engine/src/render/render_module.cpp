@@ -581,10 +581,12 @@ ModuleType RenderModule( AssetRegistry& assets )
                                              .mTooltip = "How much one's lifetime differs: a share of it, more or "
                                                          "less" } )
                     .Field<&Particles::mShape>(
-                        "shape", { .mTooltip = "Where they are born: at the entity, or anywhere in a box or a sphere",
-                                   .mChoices = "point,box,sphere" } )
-                    .Field<&Particles::mShapeSize>( "shape_size",
-                                                    { .mTooltip = "The box's or the sphere's size across, in meters" } )
+                        "shape",
+                        { .mTooltip = "Where they are born: at the entity, anywhere in a box or a sphere, or along "
+                                      "the edge of a ring across its Y",
+                          .mChoices = "point,box,sphere,ring" } )
+                    .Field<&Particles::mShapeSize>(
+                        "shape_size", { .mTooltip = "The box's, the sphere's or the ring's size across, in meters" } )
                     .Field<&Particles::mSpread>(
                         "spread", { .mMin = 0,
                                     .mMax = 180,
@@ -604,6 +606,23 @@ ModuleType RenderModule( AssetRegistry& assets )
                                   .mMax = 100,
                                   .mTooltip = "How quickly the air stops them: 1 leaves a third of the speed after a "
                                               "second" } )
+                    .Field<&Particles::mTurbulence>(
+                        "turbulence", { .mMin = 0,
+                                        .mMax = 100,
+                                        .mTooltip = "Whirls of the air carry them, about this many meters a second: "
+                                                    "0.3 for smoke, 1 for fire, more for a storm" } )
+                    .Field<&Particles::mTurbulenceSize>(
+                        "turbulence_size",
+                        { .mMin = 0.01, .mMax = 1000, .mTooltip = "How big those whirls are, in meters" } )
+                    .Field<&Particles::mWind>(
+                        "wind", { .mTooltip = "The share of the level's `wind` that carries them: 1 for smoke and "
+                                              "leaves, 0.3 for rain, 0 for none" } )
+                    .Field<&Particles::mSwirl>( "swirl", { .mFlags = FieldInfo::Angle,
+                                                           .mTooltip = "How far they go round the entity's Y in a "
+                                                                       "second: a tornado, a portal; below 0 the "
+                                                                       "other way" } )
+                    .Field<&Particles::mPull>( "pull", { .mTooltip = "Meters a second toward the entity, where they "
+                                                                     "stop; below 0 away from it: a blast's ring" } )
                     .Field<&Particles::mFollow>(
                         "follow", { .mTooltip = "They move with the entity; off, it leaves them behind as a trail" } )
                     .Field<&Particles::mTexture>( "texture", { .mTooltip = "The picture; none is a soft round spot",
@@ -611,14 +630,22 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&Particles::mColumns>(
                         "columns", { .mMin = 1,
                                      .mMax = 64,
-                                     .mTooltip = "Pictures across, when the texture is a sheet of several: they are "
-                                                 "played through a life" } )
+                                     .mTooltip = "Pictures across, when the texture is a sheet of several" } )
                     .Field<&Particles::mRows>( "rows",
                                                { .mMin = 1, .mMax = 64, .mTooltip = "Pictures down the sheet" } )
+                    .Field<&Particles::mPictures>(
+                        "pictures", { .mTooltip = "What the sheet's pictures are for: played through a life, one "
+                                                  "melting into the next, or a random one for each particle",
+                                      .mChoices = "played,random" } )
                     .Field<&Particles::mSizeStart>( "size_start",
                                                     { .mMin = 0, .mMax = 100, .mTooltip = "Meters across when born" } )
                     .Field<&Particles::mSizeEnd>(
                         "size_end", { .mMin = 0, .mMax = 100, .mTooltip = "Meters across at the end of a life" } )
+                    .Field<&Particles::mSizeSpread>(
+                        "size_spread", { .mMin = 0,
+                                         .mMax = 1,
+                                         .mFlags = FieldInfo::Slider,
+                                         .mTooltip = "How much one's size differs: a share of it, more or less" } )
                     .Field<&Particles::mColorStart>(
                         "color_start",
                         { .mFlags = FieldInfo::Color, .mTooltip = "When born; the picture is multiplied by it" } )
@@ -626,6 +653,16 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                    { .mFlags = FieldInfo::Color,
                                                      .mTooltip = "At the end of a life: with no opacity, one fades "
                                                                  "out" } )
+                    .Field<&Particles::mMiddle>(
+                        "middle", { .mMin = 0,
+                                    .mMax = 1,
+                                    .mFlags = FieldInfo::Slider,
+                                    .mTooltip = "The share of a life at which it has size_middle and color_middle, on "
+                                                "the way from the start to the end; 0 goes straight" } )
+                    .Field<&Particles::mSizeMiddle>(
+                        "size_middle", { .mMin = 0, .mMax = 100, .mTooltip = "Meters across at the middle, if any" } )
+                    .Field<&Particles::mColorMiddle>(
+                        "color_middle", { .mFlags = FieldInfo::Color, .mTooltip = "At the middle, if any" } )
                     .Field<&Particles::mFadeIn>( "fade_in", { .mMin = 0,
                                                               .mMax = 1,
                                                               .mFlags = FieldInfo::Slider,
@@ -639,11 +676,21 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                          .mFlags = FieldInfo::Angle,
                                                          .mTooltip = "How fast one turns at most, a second, either "
                                                                      "way; 0 keeps them upright" } )
+                    .Field<&Particles::mFacing>(
+                        "facing", { .mTooltip = "Which way it is turned: to the eye; flat across the entity's Y, as a "
+                                                "ring on water; or tumble - every way in turn, by its spin -, as a "
+                                                "leaf",
+                                    .mChoices = "eye,flat,tumble" } )
                     .Field<&Particles::mStretch>(
                         "stretch", { .mMin = 0,
                                      .mMax = 10,
                                      .mTooltip = "Drawn out along its flight by this many seconds of it: 0.05 makes "
                                                  "streaks of sparks" } )
+                    .Field<&Particles::mSoftness>(
+                        "softness", { .mMin = 0,
+                                      .mMax = 100,
+                                      .mTooltip = "It fades this many meters before what it goes into - the ground, a "
+                                                  "wall -; 0 is cut off by it with a sharp edge, and cheaper" } )
                     .Field<&Particles::mGlow>(
                         "glow", { .mTooltip = "Adds its light to what is behind instead of hiding it: fire, sparks" } )
                     .Field<&Particles::mLit>(

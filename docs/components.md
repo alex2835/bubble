@@ -501,25 +501,37 @@ Small pictures born at the entity and gone in a moment: smoke, sparks, fire, dus
 | `most` | whole number | 500 | Never more than this at a time |
 | `lifetime` | number | 1.5 | How many seconds one lives |
 | `lifetime_spread` | number | 0.3 | How much one's lifetime differs: a share of it, more or less |
-| `shape` | `point`, `box`, `sphere` | `point` | Where they are born: at the entity, or anywhere in a box or a sphere |
-| `shape_size` | vector | 1, 1, 1 | The box's or the sphere's size across, in meters |
+| `shape` | `point`, `box`, `sphere`, `ring` | `point` | Where they are born: at the entity, anywhere in a box or a sphere, or along the edge of a ring across its Y |
+| `shape_size` | vector | 1, 1, 1 | The box's, the sphere's or the ring's size across, in meters |
 | `spread` | angle | 20.05° | How far from the entity's +Y they fly: 0 a jet, 180 every way |
 | `speed` | number | 2 | How fast they are born, in meters a second |
 | `speed_spread` | number | 0.3 | How much one's speed differs: a share of it, more or less |
 | `acceleration` | vector | 0, 0, 0 | Meters a second, each second, in the world: 0, -9.8, 0 falls, 0, 1, 0 rises like smoke |
 | `drag` | number | 0 | How quickly the air stops them: 1 leaves a third of the speed after a second |
+| `turbulence` | number | 0 | Whirls of the air carry them, about this many meters a second: 0.3 for smoke, 1 for fire, more for a storm |
+| `turbulence_size` | number | 1 | How big those whirls are, in meters |
+| `wind` | number | 0 | The share of the level's `wind` that carries them: 1 for smoke and leaves, 0.3 for rain, 0 for none |
+| `swirl` | angle | 0° | How far they go round the entity's Y in a second: a tornado, a portal; below 0 the other way |
+| `pull` | number | 0 | Meters a second toward the entity, where they stop; below 0 away from it: a blast's ring |
 | `follow` | on or off | off | They move with the entity; off, it leaves them behind as a trail |
 | `texture` | texture asset |  | The picture; none is a soft round spot |
-| `columns` | whole number | 1 | Pictures across, when the texture is a sheet of several: they are played through a life |
+| `columns` | whole number | 1 | Pictures across, when the texture is a sheet of several |
 | `rows` | whole number | 1 | Pictures down the sheet |
+| `pictures` | `played`, `random` | `played` | What the sheet's pictures are for: played through a life, one melting into the next, or a random one for each particle |
 | `size_start` | number | 0.2 | Meters across when born |
 | `size_end` | number | 0.4 | Meters across at the end of a life |
+| `size_spread` | number | 0 | How much one's size differs: a share of it, more or less |
 | `color_start` | color | 1, 1, 1, 1 | When born; the picture is multiplied by it |
 | `color_end` | color | 1, 1, 1, 0 | At the end of a life: with no opacity, one fades out |
+| `middle` | number | 0 | The share of a life at which it has size_middle and color_middle, on the way from the start to the end; 0 goes straight |
+| `size_middle` | number | 0.3 | Meters across at the middle, if any |
+| `color_middle` | color | 1, 1, 1, 1 | At the middle, if any |
 | `fade_in` | number | 0.1 | The share of a life one appears in; 0 at once |
 | `intensity` | number | 1 | How bright: over 1 it glows, with post_process.bloom |
 | `spin` | angle | 0° | How fast one turns at most, a second, either way; 0 keeps them upright |
+| `facing` | `eye`, `flat`, `tumble` | `eye` | Which way it is turned: to the eye; flat across the entity's Y, as a ring on water; or tumble - every way in turn, by its spin -, as a leaf |
 | `stretch` | number | 0 | Drawn out along its flight by this many seconds of it: 0.05 makes streaks of sparks |
+| `softness` | number | 0 | It fades this many meters before what it goes into - the ground, a wall -; 0 is cut off by it with a sharp edge, and cheaper |
 | `glow` | on or off | off | Adds its light to what is behind instead of hiding it: fire, sparks |
 | `lit` | on or off | off | The world's lights and shadows fall on it: smoke, dust. Off, it is as bright anywhere, and cheaper |
 

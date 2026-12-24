@@ -16,6 +16,34 @@ constexpr f32 cLongest = 0.1f;
 // than having flown: no trail between.
 constexpr f32 cJump = 10.0f;
 
+// How fast the air goes at the full strength of a level's wind, in meters a
+// second.
+constexpr f32 cWind = 6.0f;
+
+// The whirls of the air at a place and a time, about a meter a second:
+// waves of three ways put together so that nothing flows in or out of
+// anywhere (Arnold, Beltrami and Childress's flow), a big one and a small.
+vec3 Whirls( vec3 place, f32 time )
+{
+    const auto flow = []( vec3 p ) {
+        return vec3( sin( p.z ) + cos( p.y ), sin( p.x ) + cos( p.z ), sin( p.y ) + cos( p.x ) );
+    };
+    const vec3 big = place * 2.1f + vec3( 0.0f, -0.9f, 0.4f ) * time;
+    // Turned from the big one's ways, so that they never fall together.
+    const vec3 small = vec3( place.y * 0.8f + place.z * 0.6f, place.z * 0.8f - place.y * 0.6f, place.x ) * 4.7f +
+                       vec3( 1.7f, 0.6f, -1.3f ) * time;
+    return flow( big ) * 0.55f + flow( small ) * 0.3f;
+}
+
+// The wind's speed at a place: its gusts as wind.wgsl's, but straight.
+vec3 WindAt( const RenderWind& wind, vec3 place )
+{
+    const f32 along = glm::dot( vec2( place.x, place.z ) - wind.mTravel, wind.mWay );
+    const f32 wave = 0.5f + 0.5f * sin( cTurn * along / wind.mGustSize );
+    const f32 push = wind.mStrength * ( 1.0f - wind.mGusts + wind.mGusts * wave * wave * 2.2f );
+    return vec3( wind.mWay.x, 0.0f, wind.mWay.y ) * push * cWind;
+}
+
 // Evenly over the part of a sphere within `spread` of +Y.
 vec3 WayUp( Random& random, f32 spread )
 {
@@ -41,6 +69,12 @@ vec3 PlaceIn( Random& random, const Particles& particles )
         const vec3 way = WayUp( random, cTurn * 0.5f );
         return way * pow( random.Float(), 1.0f / 3.0f ) * 0.5f * particles.mShapeSize;
     }
+    if ( particles.mShape == "ring"_n )
+    {
+        const f32 around = random.Float() * cTurn;
+        const f32 y = random.Range( -0.5f, 0.5f );
+        return vec3( cos( around ) * 0.5f, y, sin( around ) * 0.5f ) * particles.mShapeSize;
+    }
     return vec3( 0.0f );
 }
 
@@ -48,6 +82,11 @@ vec3 PlaceIn( Random& random, const Particles& particles )
 f32 Spread( Random& random, f32 value, f32 share )
 {
     return value * ( 1.0f + random.Range( -1.0f, 1.0f ) * clamp( share, 0.0f, 1.0f ) );
+}
+
+i32 PicturesOf( const Particles& particles )
+{
+    return max( particles.mColumns, 1 ) * max( particles.mRows, 1 );
 }
 
 vec3 Turned( const mat4& world, vec3 direction )
@@ -67,12 +106,23 @@ ParticleWorld::Particle ParticleWorld::Born( System& system, const Particles& pa
     const f32 lifetime = max( Spread( random, particles.mLifetime, particles.mLifetimeSpread ), 0.01f );
     const f32 turn = particles.mSpin != 0.0f ? random.Float() * cTurn : 0.0f;
     const f32 spin = particles.mSpin * random.Range( -1.0f, 1.0f );
-    return Particle{ .mPosition = particles.mFollow ? place : vec3( world * vec4( place, 1.0f ) ),
-                     .mVelocity = ( particles.mFollow ? way : Turned( world, way ) ) * speed,
-                     .mAge = 0,
-                     .mLifetime = lifetime,
-                     .mTurn = turn,
-                     .mSpin = spin };
+    Particle particle{ .mPosition = particles.mFollow ? place : vec3( world * vec4( place, 1.0f ) ),
+                       .mVelocity = ( particles.mFollow ? way : Turned( world, way ) ) * speed,
+                       .mAge = 0,
+                       .mLifetime = lifetime,
+                       .mTurn = turn,
+                       .mSpin = spin };
+    if ( particles.mSizeSpread > 0.0f )
+        particle.mScale = Spread( random, 1.0f, particles.mSizeSpread );
+    if ( particles.mPictures == "random"_n )
+        particle.mPicture = static_cast<u32>( random.Float() * static_cast<f32>( PicturesOf( particles ) ) );
+    if ( particles.mFacing == "tumble"_n )
+    {
+        particle.mAxis = WayUp( random, cTurn * 0.5f );
+        const vec3 about = WayUp( random, cTurn * 0.5f );
+        particle.mTurned = glm::angleAxis( random.Float() * cTurn, about );
+    }
+    return particle;
 }
 
 void ParticleWorld::Bear( System& system, const Particles& particles, const mat4& world, f32 dt )
@@ -124,13 +174,50 @@ void ParticleWorld::Bear( System& system, const Particles& particles, const mat4
     system.mOwed = min( system.mOwed, 1.0f );
 }
 
-void ParticleWorld::Move( System& system, const Particles& particles, f32 dt )
+void ParticleWorld::Move( System& system,
+                          const Particles& particles,
+                          const mat4& world,
+                          const opt<RenderWind>& windMaybe,
+                          f32 dt )
 {
+    system.mTime += dt;
+    // They live in the world or, those that follow, in the entity's space:
+    // what is said of the world is taken there.
+    const mat4 toOwn = particles.mFollow ? glm::inverse( world ) : mat4( 1.0f );
+    const vec3 acceleration( toOwn * vec4( particles.mAcceleration, 0.0f ) );
+    const vec3 middle = particles.mFollow ? vec3( 0.0f ) : vec3( world[3] );
+    const vec3 axis = particles.mFollow ? vec3( 0.0f, 1.0f, 0.0f ) : Turned( world, vec3( 0.0f, 1.0f, 0.0f ) );
+    const quat swirl = glm::angleAxis( particles.mSwirl * dt, axis );
+    const f32 whirl = max( particles.mTurbulenceSize, 0.01f );
+    const bool blown = windMaybe and windMaybe->mStrength > 0.0f and particles.mWind != 0.0f;
+    const bool carried = blown or particles.mTurbulence != 0.0f or particles.mSwirl != 0.0f or particles.mPull != 0.0f;
+    // Whence it was carried to where it is.
+    const auto carry = [&]( Particle& particle ) {
+        const vec3 from = particle.mPosition;
+        if ( particles.mTurbulence != 0.0f )
+            particle.mPosition += Whirls( from / whirl, system.mTime ) * particles.mTurbulence * dt;
+        if ( blown )
+        {
+            const vec3 there = particles.mFollow ? vec3( world * vec4( from, 1.0f ) ) : from;
+            particle.mPosition += vec3( toOwn * vec4( WindAt( *windMaybe, there ), 0.0f ) ) * particles.mWind * dt;
+        }
+        if ( particles.mSwirl != 0.0f )
+        {
+            particle.mPosition = middle + swirl * ( particle.mPosition - middle );
+            particle.mVelocity = swirl * particle.mVelocity;
+        }
+        if ( particles.mPull != 0.0f )
+            if ( const vec3 out = particle.mPosition - middle; glm::length( out ) > 1e-5f )
+                particle.mPosition -= out * min( particles.mPull * dt / glm::length( out ), 1.0f );
+        particle.mCarried = ( particle.mPosition - from ) / dt;
+    };
     const f32 kept = exp( -max( particles.mDrag, 0.0f ) * dt );
     for ( Particle& particle : system.mAlive )
     {
         particle.mAge += dt;
-        particle.mVelocity = particle.mVelocity * kept + particles.mAcceleration * dt;
+        particle.mVelocity = particle.mVelocity * kept + acceleration * dt;
+        if ( carried )
+            carry( particle );
         particle.mPosition += particle.mVelocity * dt;
         particle.mTurn += particle.mSpin * dt;
     }
@@ -155,28 +242,71 @@ void ParticleWorld::Show( const System& system,
                                .mMax = vec3( -numeric_limits<f32>::max() ) };
     const vec4 from = ToLinear( particles.mColorStart );
     const vec4 to = ToLinear( particles.mColorEnd );
+    const vec4 between = ToLinear( particles.mColorMiddle );
+    const f32 middle = clamp( particles.mMiddle, 0.0f, 1.0f );
     const i32 columns = max( particles.mColumns, 1 );
-    const i32 rows = max( particles.mRows, 1 );
+    const i32 pictures = PicturesOf( particles );
+    const vec2 cell( 1.0f / static_cast<f32>( columns ), static_cast<f32>( columns ) / static_cast<f32>( pictures ) );
+    const auto cornerOf = [&]( i32 picture ) {
+        return vec2( static_cast<f32>( picture % columns ), static_cast<f32>( picture / columns ) ) * cell;
+    };
+    const bool played = particles.mPictures != "random"_n and pictures > 1;
+    const bool flat = particles.mFacing == "flat"_n;
+    const bool tumbles = particles.mFacing == "tumble"_n;
+    const vec3 flatRight = Turned( world, vec3( 1.0f, 0.0f, 0.0f ) );
+    // To the world's own up, seen from above.
+    const vec3 flatUp = Turned( world, vec3( 0.0f, 0.0f, -1.0f ) );
     for ( const Particle& particle : system.mAlive )
     {
         const f32 share = clamp( particle.mAge / particle.mLifetime, 0.0f, 1.0f );
-        vec4 color = glm::mix( from, to, share );
+        // Between which two of the three it is, and how far.
+        const bool early = share < middle;
+        const f32 way = middle <= 0.0f ? share
+                        : early        ? share / middle
+                                       : ( share - middle ) / max( 1.0f - middle, 1e-4f );
+        const bool straight = middle <= 0.0f;
+        vec4 color = glm::mix( straight or early ? from : between, not straight and early ? between : to, way );
         color = vec4( vec3( color ) * particles.mIntensity, color.a );
         if ( particles.mFadeIn > 0.0f )
             color.a *= min( share / particles.mFadeIn, 1.0f );
-        const i32 frame = min( static_cast<i32>( share * static_cast<f32>( columns * rows ) ), columns * rows - 1 );
-        const vec2 cell( 1.0f / static_cast<f32>( columns ), 1.0f / static_cast<f32>( rows ) );
-        const vec2 corner = vec2( static_cast<f32>( frame % columns ), static_cast<f32>( frame / columns ) ) * cell;
+        // The last one lasts as long as any other.
+        const f32 at = played ? share * static_cast<f32>( pictures ) : 0.0f;
+        const i32 picture = played ? min( static_cast<i32>( at ), pictures - 1 )
+                                   : min( static_cast<i32>( particle.mPicture ), pictures - 1 );
+        const vec2 corner = cornerOf( picture );
+        const bool more = played and picture + 1 < pictures;
         const vec3 position = particles.mFollow ? vec3( world * vec4( particle.mPosition, 1.0f ) ) : particle.mPosition;
-        const vec3 velocity = particles.mFollow ? vec3( world * vec4( particle.mVelocity, 0.0f ) ) : particle.mVelocity;
-        const f32 size = max( glm::mix( particles.mSizeStart, particles.mSizeEnd, share ), 0.0f );
+        const vec3 flown = particle.mVelocity + particle.mCarried;
+        const vec3 velocity = particles.mFollow ? vec3( world * vec4( flown, 0.0f ) ) : flown;
+        const f32 size =
+            particle.mScale * max( glm::mix( straight or early ? particles.mSizeStart : particles.mSizeMiddle,
+                                             not straight and early ? particles.mSizeMiddle : particles.mSizeEnd, way ),
+                                   0.0f );
+        vec3 right( 0.0f );
+        vec3 up( 0.0f );
+        if ( flat )
+        {
+            right = flatRight * cos( particle.mTurn ) + flatUp * sin( particle.mTurn );
+            up = flatUp * cos( particle.mTurn ) - flatRight * sin( particle.mTurn );
+        }
+        else if ( tumbles )
+        {
+            const quat turned = glm::angleAxis( particle.mTurn, particle.mAxis ) * particle.mTurned;
+            right = turned * vec3( 1.0f, 0.0f, 0.0f );
+            up = turned * vec3( 0.0f, 1.0f, 0.0f );
+        }
         const vec3 stretch = velocity * particles.mStretch;
         scene.mParticles.push_back( RenderParticle{ .mPosition = position,
                                                     .mSize = size,
                                                     .mColor = color,
                                                     .mStretch = stretch,
                                                     .mTurn = particle.mTurn,
-                                                    .mUv = vec4( corner, corner + cell ) } );
+                                                    .mUv = vec4( corner, corner + cell ),
+                                                    .mRight = right,
+                                                    .mNext = more ? at - static_cast<f32>( picture ) : 0.0f,
+                                                    .mUp = up,
+                                                    .mSoftness = max( particles.mSoftness, 0.0f ),
+                                                    .mNextUv = more ? cornerOf( picture + 1 ) : corner } );
         const vec3 reach( size + glm::length( stretch ) );
         group.mMin = glm::min( group.mMin, position - reach );
         group.mMax = glm::max( group.mMax, position + reach );
@@ -222,7 +352,7 @@ void ParticleWorld::Advance( f32 dt, RenderScene& scene )
         const mat4 world = worldMaybe ? worldMaybe->mMatrix : mat4( 1.0f );
         if ( dt > 0.0f )
         {
-            Move( system, particles, dt );
+            Move( system, particles, world, scene.mWindMaybe, dt );
             Bear( system, particles, world, dt );
             system.mWasAt = vec3( world[3] );
         }

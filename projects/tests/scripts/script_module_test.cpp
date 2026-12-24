@@ -279,6 +279,11 @@ function on_start( self )
     record( e.name .. " " .. e.path .. " " .. tostring( e.parent ) )
     record( door.path .. " " .. tostring( door == same ) .. " " .. tostring( door == e ) )
     record( tostring( e:child( "window" ) ) .. " " .. tostring( e:find( "/house/door" ) == door ) )
+    local names = ""
+    for _, child in e:children() do
+        names ..= child.name .. ","
+    end
+    record( names .. #door:children() )
     door:destroy()
     record( tostring( door.alive ) .. " " .. tostring( door ) )
     record( typeof( e ) )
@@ -287,9 +292,10 @@ end
     Scene scene;
     const Entity house = ScriptWorld::Add( scene, "house", script );
     CreateChild( scene, house, MakeText( "door" ) );
+    CreateChild( scene, house, MakeText( "roof" ) );
     World world( w.mApp, std::move( scene ) );
     w.Load( world );
-    CHECK( w.TakeRecorded() == vector<string>{ "house /house /", "/house/door true false", "nil true",
+    CHECK( w.TakeRecorded() == vector<string>{ "house /house /", "/house/door true false", "nil true", "door,roof,0",
                                                "false entity 2 (gone)", "entity" } );
 }
 

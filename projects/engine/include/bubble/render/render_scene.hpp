@@ -406,7 +406,7 @@ struct RenderWind
     f32 mGustSize = 1;
 };
 
-// One particle to draw, facing the camera (particles.hpp).
+// One particle to draw (particles.hpp).
 struct RenderParticle
 {
     vec3 mPosition{ 0.0f };
@@ -418,6 +418,15 @@ struct RenderParticle
     f32 mTurn = 0;
     // Its picture in its texture: the top left, the bottom right.
     vec4 mUv{ 0.0f, 0.0f, 1.0f, 1.0f };
+    // Its own right and up in the world, of unit length; of none, it faces
+    // the eye.
+    vec3 mRight{ 0.0f };
+    // How far it has gone to the next picture, whose top left mNextUv is.
+    f32 mNext = 0;
+    vec3 mUp{ 0.0f };
+    // It fades this many meters before what it goes into.
+    f32 mSoftness = 0;
+    vec2 mNextUv{ 0.0f };
 };
 
 // One entity's particles: mCount of the scene's from mFirst.
