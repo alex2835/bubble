@@ -1,6 +1,7 @@
 // A body of several shapes: the colliders under a rigid_body, each where its
 // transform puts it, and a convex hull of a model, which moves where a mesh
 // cannot.
+#include "bubble/render/scatter.hpp"
 #include "physics/physics_fixture.hpp"
 
 using namespace bubble;
@@ -154,4 +155,35 @@ TEST_CASE( "A snapshot of a body of parts plays on as the world did" )
     world.Restore( snapshot );
     f.Steps( world, 60 );
     CHECK( positions( world ) == expected );
+}
+
+TEST_CASE( "A scatter's trunks are in the way, where they stand, and gone with it" )
+{
+    PhysicsFixture f( []( App& app, AssetRegistry& assets ) { app.AddModule( ScatterModule( assets ) ); } );
+    Scene scene;
+    const Entity ground = PhysicsFixture::Place( scene, "ground", Transform{ .mPosition = { 5.0f, 1.0f, 0.0f } } );
+    scene.Add<Model>(
+        ground, Model{ .mAsset = f.AddModel( "ground.obj", MakePlane( 20.0f ) ), .mMaterials = {}, .mTint = {} } );
+    const Entity wood = PhysicsFixture::Place( scene, "wood", Transform{ .mRotation = { 0.0f, 0.7f, 0.0f } }, ground );
+    scene.Add<Scatter>( wood, Scatter{ .mModels = { f.AddModel( "tree.obj", MakeBox( vec3( 1.0f, 6.0f, 1.0f ) ) ) },
+                                       .mDensity = 2.0f,
+                                       .mTrunk = 0.4f } );
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 2 );
+    PhysicsWorld& physics = world.Get<PhysicsWorld>();
+    const ScatterLayout layout = *world.GetScene().Get<ScatterRuntime>( wood ).mLayout;
+    REQUIRE( layout.mTrunks.size() > 3 );
+    for ( const auto& [foot, height] : layout.mTrunks )
+    {
+        const vec3 middle = vec3( foot ) + vec3( 0.0f, height * 0.5f, 0.0f );
+        const auto hitMaybe = physics.TryRaycast( middle + vec3( 1.0f, 0.0f, 0.0f ), middle );
+        REQUIRE( hitMaybe );
+        CHECK( hitMaybe->mEntity == wood );
+        CHECK( hitMaybe->mPoint.x == doctest::Approx( middle.x + foot.w ).epsilon( 0.01 ) );
+        CHECK_FALSE( physics.TryRaycast( middle + vec3( 1.0f, height, 0.0f ), middle + vec3( 0.0f, height, 0.0f ) ) );
+    }
+    const vec3 middle = vec3( layout.mTrunks[0].first ) + vec3( 0.0f, 1.0f, 0.0f );
+    world.GetScene().Remove<Scatter>( wood );
+    f.Steps( world, 2 );
+    CHECK_FALSE( physics.TryRaycast( middle + vec3( 1.0f, 0.0f, 0.0f ), middle ) );
 }

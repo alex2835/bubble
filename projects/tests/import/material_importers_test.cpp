@@ -22,7 +22,7 @@ TEST_CASE( "A material is imported as the engine reads it, and a broken one says
 
     CHECK( importer.mImport( R"({ "shine": 1 })", Json(), path ).error() ==
            "materials/red.mat:1:12: shine: not a field (fields: version, shader, base, double_sided, transparent, "
-           "params)" );
+           "cutout, sway, flutter, params)" );
     CHECK( importer.mImport( "7", Json(), path ).error() == "materials/red.mat: a material is a JSON object, not 7" );
 }
 

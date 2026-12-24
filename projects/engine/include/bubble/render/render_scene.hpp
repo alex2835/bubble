@@ -5,6 +5,7 @@
 #include "bubble/assets/texture_asset.hpp"
 #include "bubble/core/color.hpp"
 #include "bubble/render/debug_draw.hpp"
+#include "bubble/render/scatter.hpp"
 #include "bubble/scene/entity.hpp"
 #include "bubble/types/matrix.hpp"
 #include "bubble/world/module.hpp"
@@ -333,6 +334,15 @@ struct RenderGrass
     Grass mLook;
 };
 
+// A scatter as the renderer takes it.
+struct RenderScatter
+{
+    Entity mEntity;
+    Ref<const ScatterLayout> mLayout;
+    f32 mDistance = 0;
+    bool mCastsShadows = true;
+};
+
 // The wind as the renderer takes it.
 struct RenderWind
 {
@@ -392,6 +402,7 @@ struct RenderScene
     opt<Fog> mFogMaybe;
     opt<PostProcess> mPostMaybe;
     vector<RenderGrass> mGrass;
+    vector<RenderScatter> mScatters;
     opt<RenderWind> mWindMaybe;
     vector<RenderParticle> mParticles;
     vector<RenderParticleGroup> mParticleGroups;

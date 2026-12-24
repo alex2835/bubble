@@ -4,12 +4,19 @@
 #include "bubble/assets/shader_asset.hpp"
 #include "bubble/render/gpu/gpu.hpp"
 #include "bubble/render/gpu/gpu_assets.hpp"
+#include "bubble/render/gpu/gpu_pipeline.hpp"
 #include "bubble/render/material_layout.hpp"
 
 namespace bubble
 {
 constexpr WGPUTextureFormat cHdrFormat = WGPUTextureFormat_RGBA16Float;
 constexpr WGPUTextureFormat cDepthFormat = WGPUTextureFormat_Depth32Float;
+// Depth is reversed: pushing a caster away from the light is a bias down.
+constexpr GpuDepthOptions cShadowDepth{ .mFormat = cDepthFormat,
+                                        .mCompare = WGPUCompareFunction_Greater,
+                                        .mWrite = true,
+                                        .mBias = -2,
+                                        .mBiasSlopeScale = -2.0f };
 
 // A material's shader on the GPU: its WGSL with the engine's lit.wgsl after
 // it, what it declares, the layout of its bind group (group 2), and a
@@ -37,6 +44,7 @@ public:
                     WGPUBindGroupLayout frame,
                     WGPUBindGroupLayout objects,
                     WGPUBindGroupLayout skyLight,
+                    WGPUBindGroupLayout shadowFrame,
                     u32 samples );
 
     // Takes the check's answer when it has come.
@@ -47,6 +55,19 @@ public:
     const MaterialLayout& Layout() const { return mLayout; }
     WGPUBindGroupLayout GroupLayout() const { return mGroupLayout.Get(); }
     WGPURenderPipeline Pipeline( bool transparent, bool doubleSided, bool skinned ) const;
+    // Its pipelines for a cut-out material, made when the first asks: most
+    // shaders have none. The engine's own are trusted, a user's wait for
+    // their check as the shader did.
+    State PollCutout();
+    WGPURenderPipeline CutoutPipeline( bool doubleSided, bool skinned ) const
+    {
+        return mCutoutPipelines[( skinned ? 2 : 0 ) + ( doubleSided ? 1 : 0 )].Get();
+    }
+    // For a light's shadow map, or for the camera's depth.
+    WGPURenderPipeline CutoutDepthPipeline( bool shadow, bool skinned ) const
+    {
+        return mCutoutDepthPipelines[( skinned ? 2 : 0 ) + ( shadow ? 1 : 0 )].Get();
+    }
     WGPURenderPipeline DecalPipeline( bool doubleSided ) const { return mDecalPipelines[doubleSided ? 1 : 0].Get(); }
 
 private:
@@ -58,6 +79,19 @@ private:
     array<GpuRenderPipelineHandle, 8> mPipelines;
     array<GpuRenderPipelineHandle, 2> mDecalPipelines;
     opt<GpuCheck> mCheck;
+    Gpu& mGpu;
+    string mLabel;
+    bool mTrusted = false;
+    WGPUBindGroupLayout mFrameLayout = nullptr;
+    WGPUBindGroupLayout mObjectsLayout = nullptr;
+    WGPUBindGroupLayout mSkyLightLayout = nullptr;
+    WGPUBindGroupLayout mShadowFrameLayout = nullptr;
+    u32 mSamples = 1;
+    // Nothing until a cut-out material asks.
+    opt<State> mCutoutStateMaybe;
+    array<GpuRenderPipelineHandle, 4> mCutoutPipelines;
+    array<GpuRenderPipelineHandle, 4> mCutoutDepthPipelines;
+    opt<GpuCheck> mCutoutCheck;
 };
 
 // A material as a draw takes it: a pipeline and its bind group.
@@ -70,8 +104,16 @@ struct GpuMaterial
     WGPURenderPipeline mSkinnedPipeline = nullptr;
     // As a decal, over a surface of one side and of two.
     array<WGPURenderPipeline, 2> mDecalPipelines{};
+    // A cut-out one's, for the shadow maps and the camera's depth, a mesh not
+    // skinned and a skinned one; null for any other, whose depth is any
+    // mesh's.
+    array<WGPURenderPipeline, 2> mShadowPipelines{};
+    array<WGPURenderPipeline, 2> mDepthPipelines{};
     bool mTransparent = false;
     bool mDoubleSided = false;
+    bool mCutout = false;
+    // lit.wgsl's Object::bends.
+    u32 mBends = 0;
     GpuBuffer mUniforms;
     GpuBindGroupHandle mGroup;
     // As a decal: its images end at their edges rather than go round, which
@@ -93,6 +135,7 @@ public:
                   WGPUBindGroupLayout frame,
                   WGPUBindGroupLayout objects,
                   WGPUBindGroupLayout skyLight,
+                  WGPUBindGroupLayout shadowFrame,
                   u32 samples );
     ~GpuMaterials();
     GpuMaterials( const GpuMaterials& ) = delete;
@@ -148,14 +191,23 @@ private:
         Scope<MaterialShader> mShader;
     };
 
+    // How a material is drawn, besides its shader.
+    struct Ways
+    {
+        bool mTransparent = false;
+        bool mDoubleSided = false;
+        f32 mCutout = 0;
+        f32 mSway = 0;
+        f32 mFlutter = 0;
+    };
+
     void Resolve( Entry& entry, const AssetRef<MaterialAsset>& materialRef );
     void Fail( Entry& entry, const string& reason );
     ShaderCopy& ShaderFor( const AssetRef<ShaderAsset>& shaderRef );
     GpuMaterial Build( const MaterialShader& shader,
                        const vector<OptRef<const MaterialAsset>>& chain,
                        const vector<WGPUTextureView>& textures,
-                       bool transparent,
-                       bool doubleSided );
+                       const Ways& ways );
     WGPUTextureView DefaultTexture( TextureDefault kind ) const;
 
     Gpu& mGpu;
@@ -164,6 +216,7 @@ private:
     WGPUBindGroupLayout mFrameLayout;
     WGPUBindGroupLayout mObjectsLayout;
     WGPUBindGroupLayout mSkyLightLayout;
+    WGPUBindGroupLayout mShadowFrameLayout;
     u32 mSamples = 1;
     u64 mFrame = 0;
     u32 mGenerations = 0;

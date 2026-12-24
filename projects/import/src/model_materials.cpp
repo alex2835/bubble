@@ -409,10 +409,15 @@ private:
             file.push_back( Json::Member{ "double_sided", Json( true ) } );
         // glTF says how its alpha is meant; elsewhere less than whole is see-through.
         aiString mode;
-        const bool blended = source.Get( AI_MATKEY_GLTF_ALPHAMODE, mode ) == aiReturn_SUCCESS
-                                 ? string_view( mode.C_Str() ) != "OPAQUE"
-                                 : opacity < 1.0f;
-        if ( blended )
+        const bool told = source.Get( AI_MATKEY_GLTF_ALPHAMODE, mode ) == aiReturn_SUCCESS;
+        const string_view alphaMode( mode.C_Str() );
+        if ( told and alphaMode == "MASK" )
+        {
+            f32 cutoff = 0.5f;
+            source.Get( AI_MATKEY_GLTF_ALPHACUTOFF, cutoff );
+            file.push_back( Json::Member{ "cutout", Json( Tidy( clamp( cutoff, 0.0f, 1.0f ) ) ) } );
+        }
+        else if ( told ? alphaMode != "OPAQUE" : opacity < 1.0f )
             file.push_back( Json::Member{ "transparent", Json( true ) } );
         file.push_back( Json::Member{ "params", Json( std::move( params ) ) } );
         return Json( std::move( file ) ).Write();

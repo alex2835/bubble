@@ -1,8 +1,8 @@
 // Grass: blades that are nowhere but here. A draw says how many there are,
 // and the vertex stage works each out of its number - where it stands, how
 // tall it is, which way it leans and how the wind lays it -, standing on the
-// ground as it was drawn from above (grass_ground.wgsl). Built after lit.wgsl
-// and fog.wgsl, whose frame, lights and sky it is lit with; group 2 is its
+// ground as it was drawn from above (grass_ground.wgsl). Built after lit.wgsl,
+// fog.wgsl and wind.wgsl, whose frame, lights and sky it is lit with; group 2 is its
 // own in place of a material's.
 
 struct Field
@@ -19,15 +19,6 @@ struct Field
     height: f32,
     root_color: vec3f,
     width: f32,
-    // The way the wind blows in the world's X and Z, and how far it has come.
-    wind_way: vec2f,
-    wind_travel: vec2f,
-    wind_strength: f32,
-    // How much of it is gusts, and how far one is from the next, in meters.
-    gusts: f32,
-    gust_size: f32,
-    // Seconds, for the trembling.
-    time: f32,
     // Full to `near` meters, none from `far` on.
     near: f32,
     far: f32,
@@ -55,30 +46,6 @@ struct Chunk
 fn surface( in: SurfaceInput ) -> SurfaceOutput
 {
     return surface_defaults( in );
-}
-
-// Four numbers from 0 to 1 that look like nothing of the two they come of
-// (Jarzynski and Olano's pcg).
-fn random( a: u32, b: u32 ) -> vec4f
-{
-    var v = vec4u( a, b, a ^ 0x9e3779b9u, b + 0x7f4a7c15u ) * 1664525u + 1013904223u;
-    v += v.yzxy * v.wxyz;
-    v ^= v >> vec4u( 16u );
-    v += v.yzxy * v.wxyz;
-    return vec4f( v >> vec4u( 8u ) ) / 16777216.0;
-}
-
-fn noise( p: vec2f ) -> f32
-{
-    let cell = floor( p );
-    let f = p - cell;
-    let s = f * f * ( 3.0 - 2.0 * f );
-    let i = vec2i( cell );
-    let a = random( bitcast<u32>( i.x ), bitcast<u32>( i.y ) ).x;
-    let b = random( bitcast<u32>( i.x + 1 ), bitcast<u32>( i.y ) ).x;
-    let c = random( bitcast<u32>( i.x ), bitcast<u32>( i.y + 1 ) ).x;
-    let d = random( bitcast<u32>( i.x + 1 ), bitcast<u32>( i.y + 1 ) ).x;
-    return mix( mix( a, b, s.x ), mix( c, d, s.x ), s.y );
 }
 
 // The ground at a place: its normal, and its height in w - far below when
@@ -115,22 +82,6 @@ fn ground_at( place: vec2f ) -> vec4f
     }
     let height = ( mix( mix( h00, h10, f.x ), mix( h01, h11, f.x ), f.y ) - 0.01 ) * meters;
     return vec4f( normal, field.low.y + height );
-}
-
-// How much of a gust is over a place, 0 to 1: fronts across the wind, not
-// quite straight, in trains that come and go, all moving along it.
-fn gust_at( place: vec2f ) -> f32
-{
-    let from_wind = place - field.wind_travel;
-    let along = dot( from_wind, field.wind_way );
-    let across = dot( from_wind, vec2f( -field.wind_way.y, field.wind_way.x ) );
-    let size = field.gust_size;
-    let bent = noise( vec2f( along, across * 0.6 ) / ( size * 1.7 ) ) * 1.6;
-    let wave = 0.5 + 0.5 * sin( 6.2831853 * ( along / size + bent ) );
-    // It comes at once and goes slowly.
-    let front = wave * wave * ( 0.6 + 0.4 * wave );
-    let train = smoothstep( 0.2, 0.7, noise( vec2f( along * 0.45, across * 0.8 ) / ( size * 2.0 ) + 37.0 ) );
-    return front * train;
 }
 
 struct Blade
@@ -174,9 +125,9 @@ fn vs_blade( @builtin( vertex_index ) index: u32, @builtin( instance_index ) at:
 
     // As even as numbers can lie, however many of the first are taken
     // (Roberts's R2), and not quite.
-    let tile = random( chunk.seed, 7u );
-    let own = random( chunk.seed, number + 16u );
-    let more = random( chunk.seed ^ 0x5bd1e995u, number + 16u );
+    let tile = wind_random( chunk.seed, 7u );
+    let own = wind_random( chunk.seed, number + 16u );
+    let more = wind_random( chunk.seed ^ 0x5bd1e995u, number + 16u );
     let even = fract( tile.xy + vec2f( 0.7548776662, 0.5698402909 ) * f32( number ) );
     let place = chunk.corner + fract( even + ( more.xy - 0.5 ) * 0.7 / sqrt( field.blades ) ) * field.tile;
 
@@ -201,19 +152,19 @@ fn vs_blade( @builtin( vertex_index ) index: u32, @builtin( instance_index ) at:
     }
 
     // Taller and lower in patches, and each by itself.
-    let patch_of = noise( place / 2.7 );
+    let patch_of = wind_noise( place / 2.7 );
     let unlike = mix( 1.0, ( 0.45 + 0.85 * patch_of ) * ( 0.7 + 0.6 * own.x ), field.variation );
     let height = field.height * unlike * grown * mix( 0.35, 1.0, ending_at( away ) );
 
     // How it bends, as an angle at its tip about the way it goes: its own
     // lean, the wind's, and trembling in it.
-    let gust = gust_at( place );
+    let gust = gust_at( frame.wind, place );
     let turn = own.y * 6.2831853;
-    let wind = field.wind_strength * ( 1.0 - field.gusts + field.gusts * gust * 2.2 );
-    let shaking = field.wind_strength * ( 0.05 + 0.1 * gust ) * sin( field.time * ( 5.0 + 4.0 * own.z ) + own.w * 40.0 );
+    let wind = wind_push( frame.wind, gust );
+    let shaking = frame.wind.strength * ( 0.05 + 0.1 * gust ) * sin( frame.wind.time * ( 5.0 + 4.0 * own.z ) + own.w * 40.0 );
     var bend = vec2f( cos( turn ), sin( turn ) ) * ( 0.12 + 0.5 * own.z * field.variation ) +
-               field.wind_way * ( wind * ( 0.8 + 0.4 * more.z ) + shaking ) +
-               vec2f( -field.wind_way.y, field.wind_way.x ) * shaking * 0.7;
+               frame.wind.way * ( wind * ( 0.8 + 0.4 * more.z ) + shaking ) +
+               vec2f( -frame.wind.way.y, frame.wind.way.x ) * shaking * 0.7;
     let much = max( length( bend ), 0.01 );
     let way = bend / much;
     // Never quite down.
@@ -241,8 +192,8 @@ fn vs_blade( @builtin( vertex_index ) index: u32, @builtin( instance_index ) at:
     // Round, as a blade folded along its middle is.
     out.normal = normalize( cross( side, tangent ) ) + side * side_of * 0.5;
     out.up = vec4f( stands.xyz, t );
-    out.shade = vec2f( mix( 1.0, ( 0.75 + 0.5 * own.w ) * ( 0.8 + 0.4 * noise( place / 11.0 + 91.0 ) ), field.variation ),
-                       gust * field.gusts * min( field.wind_strength * 1.6, 1.0 ) );
+    out.shade = vec2f( mix( 1.0, ( 0.75 + 0.5 * own.w ) * ( 0.8 + 0.4 * wind_noise( place / 11.0 + 91.0 ) ), field.variation ),
+                       gust * frame.wind.gusts * min( frame.wind.strength * 1.6, 1.0 ) );
     return out;
 }
 

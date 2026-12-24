@@ -110,6 +110,13 @@ private:
     // A row of a table: its label, then its widget's cell.
     void RowLabel( const char* label );
     void MaterialFlag( const char* label, const string& path, opt<bool> own, bool inherited, bool based );
+    // A number from 0 to 1.
+    void MaterialShare( const char* label,
+                        const string& path,
+                        const char* tooltip,
+                        opt<f32> own,
+                        f32 inherited,
+                        bool based );
     void MaterialParamRow( const MaterialAsset& material, span<const MaterialAsset> bases, const MaterialParam& param );
     // A data document's label, set ones told apart; their menu takes them
     // back to the base's value, or the default.

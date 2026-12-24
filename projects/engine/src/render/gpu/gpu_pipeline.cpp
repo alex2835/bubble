@@ -74,6 +74,7 @@ GpuRenderPipelineHandle CreateRenderPipeline( const Gpu& gpu, const GpuPipelineO
     descriptor.primitive.frontFace = WGPUFrontFace_CCW;
     descriptor.primitive.cullMode = options.mCullMode;
     descriptor.multisample.count = options.mSamples;
+    descriptor.multisample.alphaToCoverageEnabled = options.mAlphaToCoverage;
     descriptor.depthStencil = options.mDepth ? &depth : nullptr;
     descriptor.fragment = options.mFragmentEntry.empty() ? nullptr : &fragment;
     // The pipeline keeps its layout; ours goes when this returns.

@@ -488,6 +488,8 @@ private:
             mTouched.clear();
             return;
         }
+        for ( const Entity entity : mScatters.Changed( scene ) )
+            Touch( entity );
         const bool arrived =
             ranges::any_of( mWaiting, []( const auto& at ) { return at.second.State() != AssetState::Loading; } );
         if ( mKnown and mTouched.empty() and not mNavmeshesTouched and not arrived )
@@ -516,6 +518,7 @@ private:
             add( scene.EntitiesWith<CapsuleCollider>() );
             add( scene.EntitiesWith<ConvexCollider>() );
             add( scene.EntitiesWith<MeshCollider>() );
+            add( scene.EntitiesWith<ScatterRuntime>() );
         }
         hset<Entity> seen;
         for ( const Entity entity : touched )
@@ -934,6 +937,7 @@ private:
     hmap<Entity, Held> mSources;
     // Colliders whose models load.
     hmap<Entity, AssetRef<ModelAsset>> mWaiting;
+    ScatterWatch mScatters;
     vector<Entity> mTouched;
     hmap<Entity, ObstacleRun> mObstacles;
     hmap<Entity, AgentRun> mAgents;

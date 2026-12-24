@@ -3,6 +3,7 @@
 // obstacle that comes and goes, what scripts reach, and a world's snapshot
 // that plays on the same.
 #include "bubble/navigation/navigation.hpp"
+#include "bubble/render/scatter.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "physics/physics_fixture.hpp"
 
@@ -14,7 +15,10 @@ namespace
 struct NavigationFixture : PhysicsFixture
 {
     NavigationFixture()
-        : PhysicsFixture( []( App& app, AssetRegistry& assets ) { app.AddModule( NavigationModule( assets ) ); } )
+        : PhysicsFixture( []( App& app, AssetRegistry& assets ) {
+              app.AddModule( ScatterModule( assets ) );
+              app.AddModule( NavigationModule( assets ) );
+          } )
     {
     }
 
@@ -430,4 +434,39 @@ TEST_CASE( "A snapshot's agents go on as they did, here and in another world" )
     other.Restore( snapshot );
     f.Steps( other, 200 );
     CHECK( positions( other ) == after );
+}
+
+TEST_CASE( "A path goes round a scatter's trunks" )
+{
+    NavigationFixture f;
+    Scene scene;
+    NavigationFixture::Level( scene );
+    // One tree in the middle of a strip that is all its ground: a square of
+    // the grid is as large as the strip.
+    const Entity strip = PhysicsFixture::Place( scene, "strip", Transform{ .mPosition = { 0.0f, 0.0f, 0.0f } } );
+    scene.Add<Model>( strip,
+                      Model{ .mAsset = f.AddModel( "strip.obj", MakePlane( 14.0f ) ), .mMaterials = {}, .mTint = {} } );
+    scene.Add<Scatter>( strip, Scatter{ .mModels = { f.AddModel( "tree.obj", MakeBox( vec3( 1.0f, 6.0f, 1.0f ) ) ) },
+                                        .mDensity = 4.0f,
+                                        .mMinScale = 1.0f,
+                                        .mMaxScale = 1.0f,
+                                        .mTrunk = 0.5f } );
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 5 );
+    const ScatterLayout& layout = *world.GetScene().Get<ScatterRuntime>( strip ).mLayout;
+    REQUIRE_FALSE( layout.mTrunks.empty() );
+    // Straight through the first of them that has room about it.
+    const vec3 trunk( layout.mTrunks[0].first );
+    const auto pathMaybe =
+        world.Get<NavigationWorld>().TryFindPath( trunk + vec3( 0.0f, 0.0f, -1.5f ), trunk + vec3( 0.0f, 0.0f, 1.5f ) );
+    REQUIRE( pathMaybe );
+    CHECK( LengthOf( *pathMaybe ) > 3.1f );
+    f32 nearest = 100.0f;
+    for ( size_t at = 1; at < pathMaybe->mPoints.size(); ++at )
+        for ( const f32 along : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f } )
+        {
+            const vec3 point = glm::mix( pathMaybe->mPoints[at - 1], pathMaybe->mPoints[at], along );
+            nearest = min( nearest, glm::length( vec2( point.x - trunk.x, point.z - trunk.z ) ) );
+        }
+    CHECK( nearest > 0.5f );
 }

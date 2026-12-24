@@ -73,7 +73,8 @@ projects/engine/include/bubble/
                               SkinPose: a skinned model's matrices this frame, runtime); FontAsset (an MSDF atlas -
                               a TextureAsset of data -, metrics, glyphs, kerning; "BFNT", RegisterFontLoader);
                               MakeBox/MakePlane/MakeSphere (models made in code); ShaderAsset (a material's WGSL),
-                              MaterialAsset (.mat JSON: shader or base, double_sided, transparent, params by name);
+                              MaterialAsset (.mat JSON: shader or base, double_sided, transparent, cutout - an alpha under which
+                              there is nothing -, sway and flutter - what the wind does to it -, params by name);
                               PrefabAsset (a .prefab's text, parsed where it is used)
     animation/                on ozz's runtime (src/animation alone): animation_graph (.anim: parameters, states - a
                               clip, a blend along a parameter, nothing; both named in snake_case -, transitions by
@@ -183,7 +184,8 @@ projects/engine/include/bubble/
                               decal's material through lit.wgsl's fs_decal, between the opaque and the transparent;
                               grass in src/render/gpu/gpu_grass: no model of it - grass.wgsl makes each blade of its
                               number, on the ground's height drawn once from above -, tiles of 4 meters in view, fewer
-                              and wider blades with distance, RendererOptions::mGrass; it casts no shadows), RenderView (one
+                              and wider blades with distance, RendererOptions::mGrass; it casts no shadows; a cut-out material has pipelines of its own, made when
+                              the first asks - fs_cutout, alpha to coverage, and fs_cutout_depth for shadows and the depth), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, SetOutlined - a line around
                               entities through what stands before them, gpu_outline -, Stats), EngineShader (the WGSL of
@@ -204,7 +206,12 @@ projects/engine/include/bubble/
                               post_process (a level's: exposure in stops, bloom and its
                               threshold, contrast, saturation, vignette, ambient occlusion and its radius), model (asset,
                               materials by mesh - an empty slot the model's own -, tint, casts_shadows, takes_decals), grass (over
-                              its entity's own model: density, height, colors, variation, distance, max_slope), wind (a
+                              its entity's own model: density, height, colors, variation, distance, max_slope), scatter
+                              (scatter.hpp, src/render/scatter.cpp: models strewn over the entity's own model or its nearest
+                              parent's - density, scales, groves, lean, sink, seed -; PlacesOf works them out from the fields and
+                              the ground alone, ScatterModule - before navigation and physics, in the editor too - keeps an
+                              entity's ScatterRuntime, a shared ScatterLayout, in step; the Renderer makes items of its cells near
+                              the eye; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (a
                               world's first: along its -Z over the ground, gusts in waves; RenderWind keeps how far
                               they have gone, by the frames' time, in the editor too), decal (a
                               material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take none); RenderModule gathers them each frame into RenderScene (items,
@@ -299,7 +306,8 @@ projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gi
                               sky (behind everything, and the cube maps it lights with), atmosphere (the air the sun shines
                               through), shadow, pick (each with a
                               skinned vertex stage too), post (samples into pixels, bloom, exposure,
-                              tonemapping), fog (its share, for lit, sky and particles), fog_volume (the light in it), grass and grass_ground, occlusion (GTAO from the depth, smoothed), particles, outline, ui (images and MSDF glyphs)
+                              tonemapping), fog (its share, for lit, sky and particles), fog_volume (the light in it), grass and grass_ground, wind (its struct in the frame, gusts, what it does to
+                              a point - swayed -: for lit, shadow, pick and grass alike), occlusion (GTAO from the depth, smoothed), particles, outline, ui (images and MSDF glyphs)
 projects/import/include/bubble/import/
                               bubble_import, on the engine and never included by it: ProjectFiles (the project's
                               files: read, list with stamps, a save replaces the file whole, remove, move), ImportFile

@@ -262,7 +262,7 @@ Importer FontImporter( string_view extension )
 {
     return Importer{ .mExtension = string( extension ),
                      .mKind = string( cFontKind ),
-                     .mVersion = 2,
+                     .mVersion = 3,
                      .mImport = []( string_view source, const Json& settings,
                                     const AssetPath& path ) -> expected<ImportedAsset, string> {
                          auto fontMaybe = TryImportFont( source, settings, path );

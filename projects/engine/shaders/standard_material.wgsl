@@ -2,7 +2,7 @@
 // its map, metallic and roughness and their map (blue and green), a normal
 // map, ambient occlusion (red), emission and its map. The maps are images
 // imported as sRGB for colors - the color and emission maps - and as data
-// for the rest.
+// for the rest. Translucency is a leaf's: the light that comes through it.
 
 struct Material
 {
@@ -13,6 +13,7 @@ struct Material
     normal_scale: f32, // @default( 1 )
     occlusion_strength: f32, // @default( 1 )
     emissive_strength: f32, // @default( 1 )
+    translucency: f32, // @default( 0 )
 }
 
 @group( 2 ) @binding( 0 ) var<uniform> material: Material;
@@ -38,5 +39,6 @@ fn surface( in: SurfaceInput ) -> SurfaceOutput
     out.occlusion = mix( 1.0, occlusion, material.occlusion_strength );
     out.emissive = material.emissive * material.emissive_strength *
                    textureSample( emissive_map, material_sampler, in.uv ).rgb;
+    out.translucency = material.translucency;
     return out;
 }

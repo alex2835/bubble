@@ -40,11 +40,24 @@ TEST_CASE( "A material's file gives its base, its flags and its parameters, and 
     CHECK( *againMaybe == material );
 }
 
+TEST_CASE( "A material's cut and how the wind moves it are numbers from 0 to 1" )
+{
+    const auto leafMaybe = TryReadMaterialAsset( R"({ "cutout": 0.25, "sway": 0.5, "flutter": 1 })" );
+    REQUIRE_MESSAGE( leafMaybe, leafMaybe.error() );
+    CHECK( leafMaybe->mCutout == 0.25f );
+    CHECK( leafMaybe->mSway == 0.5f );
+    CHECK( leafMaybe->mFlutter == 1.0f );
+    CHECK( *TryReadMaterialAsset( WriteMaterialAsset( *leafMaybe ) ) == *leafMaybe );
+    CHECK_FALSE( TryReadMaterialAsset( "{}" )->mCutout );
+    CHECK( TryReadMaterialAsset( R"({ "sway": 3 })" ).error() == "1:11: sway: a number from 0 to 1, not 3" );
+}
+
 TEST_CASE( "What is wrong with a material's file is said where it is" )
 {
     CHECK( TryReadMaterialAsset( "[]" ).error() == "a material is a JSON object, not an array of 0" );
     CHECK( TryReadMaterialAsset( R"({ "shine": 1 })" ).error() ==
-           "1:12: shine: not a field (fields: version, shader, base, double_sided, transparent, params)" );
+           "1:12: shine: not a field (fields: version, shader, base, double_sided, transparent, cutout, sway, "
+           "flutter, params)" );
     CHECK( TryReadMaterialAsset( R"({ "version": 2 })" ).error() == "1:14: version: 2 is not a version this reads (it "
                                                                     "reads 1)" );
     CHECK( TryReadMaterialAsset( R"({ "params": { "roughness": "high" } })" ).error() ==

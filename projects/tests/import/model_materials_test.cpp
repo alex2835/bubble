@@ -48,7 +48,7 @@ string Pixel()
 
 // One triangle of a material whose color image is packed in the file, the
 // factors in linear light.
-string PackedGlb()
+string PackedGlb( string_view alpha = R"("alphaMode": "OPAQUE")" )
 {
     string bin;
     for ( const f32 value : { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f } )
@@ -60,7 +60,7 @@ string PackedGlb()
         R"({{ "asset": {{ "version": "2.0" }}, "scene": 0, "scenes": [ {{ "nodes": [ 0 ] }} ],
   "nodes": [ {{ "mesh": 0 }} ],
   "meshes": [ {{ "primitives": [ {{ "attributes": {{ "POSITION": 0 }}, "material": 0 }} ] }} ],
-  "materials": [ {{ "doubleSided": true, "alphaMode": "OPAQUE", "emissiveFactor": [ 1, 0, 0 ],
+  "materials": [ {{ "doubleSided": true, {}, "emissiveFactor": [ 1, 0, 0 ],
       "pbrMetallicRoughness": {{ "baseColorFactor": [ 0.21404, 1, 1, 1 ], "metallicFactor": 0.75,
           "baseColorTexture": {{ "index": 0 }}, "metallicRoughnessTexture": {{ "index": 1 }} }} }} ],
   "textures": [ {{ "source": 0 }}, {{ "source": 1 }} ],
@@ -71,7 +71,7 @@ string PackedGlb()
                    {{ "buffer": 0, "byteOffset": {}, "byteLength": {} }} ],
   "accessors": [ {{ "bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 3,
                     "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] }} ] }})",
-        bin.size(), imageAt, png.size() );
+        alpha, bin.size(), imageAt, png.size() );
     text.resize( ( text.size() + 3 ) / 4 * 4, ' ' );
     bin.resize( ( bin.size() + 3 ) / 4 * 4, '\0' );
     string glb;
@@ -223,6 +223,23 @@ TEST_CASE( "Images packed in a .glb are unpacked beside its materials, its linea
     CHECK( images == 2 );
     CHECK( project.Model( "models/Robot.glb" ).mMeshes[0].mMaterialId ==
            project.Import( folder + "material_1.mat" ).mId );
+}
+
+TEST_CASE( "What a model cuts out by its alpha is cut out, and what it blends is transparent" )
+{
+    const auto taken = []( string_view alpha ) {
+        Project project{ { { "models/Robot.glb", PackedGlb( alpha ) } } };
+        project.Extract( "models/Robot.glb" );
+        return project.Material( "models/robot_materials/material_1.mat" );
+    };
+    const MaterialAsset leaf = taken( R"("alphaMode": "MASK", "alphaCutoff": 0.2)" );
+    CHECK( leaf.mCutout == 0.2f );
+    CHECK_FALSE( leaf.mTransparent );
+    // glTF's own where the file does not say.
+    CHECK( taken( R"("alphaMode": "MASK")" ).mCutout == 0.5f );
+    const MaterialAsset glass = taken( R"("alphaMode": "BLEND")" );
+    CHECK( glass.mTransparent == true );
+    CHECK_FALSE( glass.mCutout );
 }
 
 TEST_CASE( "A model that does not read says why, and leaves nothing behind" )

@@ -59,6 +59,9 @@ struct GpuPipelineOptions
     bool mBlend = false;
     // It does: it says apart what it adds and - its alpha - what it hides.
     bool mPremultiplied = false;
+    // The fragment's alpha says how many of the pixel's samples it covers: of
+    // several samples only.
+    bool mAlphaToCoverage = false;
     // Of a pixel, as its pass's targets have them.
     u32 mSamples = 1;
 };

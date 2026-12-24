@@ -7,6 +7,7 @@
 #include "bubble/render/gpu/shaders.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
+#include <glm/packing.hpp>
 
 namespace bubble
 {
@@ -75,7 +76,16 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                 WGPUBindGroupLayout frame,
                                 WGPUBindGroupLayout objects,
                                 WGPUBindGroupLayout skyLight,
+                                WGPUBindGroupLayout shadowFrame,
                                 u32 samples )
+    : mGpu( gpu ),
+      mLabel( label ),
+      mTrusted( trusted ),
+      mFrameLayout( frame ),
+      mObjectsLayout( objects ),
+      mSkyLightLayout( skyLight ),
+      mShadowFrameLayout( shadowFrame ),
+      mSamples( samples )
 {
     auto layoutMaybe = TryReflectMaterial( source, label );
     if ( not layoutMaybe )
@@ -86,7 +96,8 @@ MaterialShader::MaterialShader( Gpu& gpu,
     }
     mLayout = std::move( *layoutMaybe );
     // The material's lines first, so an error's line is its file's.
-    const string wgsl = format( "{}\n{}\n{}", source, EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ) );
+    const string wgsl = format( "{}\n{}\n{}\n{}", source, EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
+                                EngineShader( "wind.wgsl" ) );
 
     vector<WGPUBindGroupLayoutEntry> entries;
     if ( mLayout.mUniformBinding )
@@ -168,6 +179,56 @@ MaterialShader::State MaterialShader::Poll()
     return mState;
 }
 
+MaterialShader::State MaterialShader::PollCutout()
+{
+    if ( not mCutoutStateMaybe )
+    {
+        mCutoutStateMaybe = mTrusted ? State::Ready : State::Waiting;
+        mCutoutCheck = mGpu.Check( [&] {
+            for ( const bool skinned : { false, true } )
+                for ( const bool second : { false, true } )
+                {
+                    const size_t at = ( skinned ? 2 : 0 ) + ( second ? 1 : 0 );
+                    const vector<GpuVertexBufferLayout> buffers =
+                        skinned ? vector<GpuVertexBufferLayout>{ ModelVertexLayout(), ModelSkinLayout() }
+                                : vector<GpuVertexBufferLayout>{ ModelVertexLayout() };
+                    GpuPipelineOptions options;
+                    options.mLabel = mLabel;
+                    options.mShader = mModule.Get();
+                    options.mVertexEntry = skinned ? "vs_skinned" : "vs_main";
+                    options.mVertexBuffers = buffers;
+                    options.mDepth = GpuDepthOptions{ .mFormat = cDepthFormat };
+                    options.mFragmentEntry = "fs_cutout";
+                    options.mBindGroupLayouts = { mFrameLayout, mObjectsLayout, mGroupLayout.Get(), mSkyLightLayout };
+                    options.mColorFormat = cHdrFormat;
+                    options.mCullMode = second ? WGPUCullMode_None : WGPUCullMode_Back;
+                    options.mAlphaToCoverage = mSamples > 1;
+                    options.mSamples = mSamples;
+                    mCutoutPipelines[at] = CreateRenderPipeline( mGpu, options );
+                    // Its shadow is both its sides', as any mesh's.
+                    options.mFragmentEntry = "fs_cutout_depth";
+                    options.mBindGroupLayouts = { mShadowFrameLayout, mObjectsLayout, mGroupLayout.Get() };
+                    options.mColorFormat = WGPUTextureFormat_Undefined;
+                    options.mCullMode = WGPUCullMode_None;
+                    options.mAlphaToCoverage = false;
+                    options.mSamples = 1;
+                    if ( second )
+                        options.mDepth = cShadowDepth;
+                    mCutoutDepthPipelines[at] = CreateRenderPipeline( mGpu, options );
+                }
+        } );
+    }
+    if ( mCutoutCheck )
+        if ( const auto resultMaybe = mCutoutCheck->TryResult() )
+        {
+            mCutoutStateMaybe = *resultMaybe ? State::Ready : State::Failed;
+            if ( not *resultMaybe )
+                mError = resultMaybe->error();
+            mCutoutCheck.reset();
+        }
+    return *mCutoutStateMaybe;
+}
+
 WGPURenderPipeline MaterialShader::Pipeline( bool transparent, bool doubleSided, bool skinned ) const
 {
     return mPipelines[PipelineIndex( transparent, doubleSided, skinned )].Get();
@@ -179,6 +240,7 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
                             WGPUBindGroupLayout frame,
                             WGPUBindGroupLayout objects,
                             WGPUBindGroupLayout skyLight,
+                            WGPUBindGroupLayout shadowFrame,
                             u32 samples )
     : mGpu( gpu ),
       mAssets( assets ),
@@ -186,6 +248,7 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
       mFrameLayout( frame ),
       mObjectsLayout( objects ),
       mSkyLightLayout( skyLight ),
+      mShadowFrameLayout( shadowFrame ),
       mSamples( samples )
 {
     WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
@@ -206,11 +269,11 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
     mFlatNormal = OneTexel( gpu, { 128, 128, 255, 255 }, "flat normal" );
 
     mStandardShader = CreateScope<MaterialShader>( gpu, EngineShader( cStandardLabel ), cStandardLabel, true, frame,
-                                                   objects, skyLight, samples );
+                                                   objects, skyLight, shadowFrame, samples );
     if ( mStandardShader->Poll() == MaterialShader::State::Failed )
         throw logic_error( format( "the standard material does not keep the contract: {}", mStandardShader->Error() ) );
     const MaterialAsset none;
-    mStandard = Build( *mStandardShader, { none }, {}, false, false );
+    mStandard = Build( *mStandardShader, { none }, {}, Ways() );
     // Black, and glowing: magenta whatever the light.
     const MaterialAsset placeholder{ .mShader = {},
                                      .mBase = {},
@@ -220,7 +283,7 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
                                          { "base_color", MaterialValue{ .mNumbers = { 0, 0, 0, 1 }, .mTexture = {} } },
                                          { "emissive", MaterialValue{ .mNumbers = { 1, 0, 1 }, .mTexture = {} } },
                                      } };
-    mPlaceholder = Build( *mStandardShader, { placeholder }, {}, false, true );
+    mPlaceholder = Build( *mStandardShader, { placeholder }, {}, Ways{ .mDoubleSided = true } );
 }
 
 GpuMaterials::~GpuMaterials() = default;
@@ -282,8 +345,9 @@ GpuMaterials::ShaderCopy& GpuMaterials::ShaderFor( const AssetRef<ShaderAsset>& 
     ShaderCopy& copy = mShaders[shaderEntry.Id()];
     if ( not copy.mShader or copy.mVersion != shaderEntry.Version() )
     {
-        copy.mShader = CreateScope<MaterialShader>( mGpu, shaderRef.TryGet()->mSource, shaderEntry.Path().View(), false,
-                                                    mFrameLayout, mObjectsLayout, mSkyLightLayout, mSamples );
+        copy.mShader =
+            CreateScope<MaterialShader>( mGpu, shaderRef.TryGet()->mSource, shaderEntry.Path().View(), false,
+                                         mFrameLayout, mObjectsLayout, mSkyLightLayout, mShadowFrameLayout, mSamples );
         copy.mVersion = shaderEntry.Version();
         copy.mGeneration = ++mGenerations;
     }
@@ -346,6 +410,26 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
         if ( auto fitMaybe = TryFit( *chain[at], layout, shaderName ); not fitMaybe )
             return Fail( entry, format( "{}: {}", chainRefs[at].Entry().Path().View(), fitMaybe.error() ) );
 
+    // The first that says, or nothing of it.
+    const auto fromChain = [&]<typename T>( opt<T> MaterialAsset::* field ) {
+        for ( const OptRef<const MaterialAsset>& material : chain )
+            if ( const opt<T>& value = ( *material ).*field )
+                return *value;
+        return T{};
+    };
+    const Ways ways{ .mTransparent = fromChain( &MaterialAsset::mTransparent ),
+                     .mDoubleSided = fromChain( &MaterialAsset::mDoubleSided ),
+                     .mCutout = fromChain( &MaterialAsset::mCutout ),
+                     .mSway = fromChain( &MaterialAsset::mSway ),
+                     .mFlutter = fromChain( &MaterialAsset::mFlutter ) };
+    if ( ways.mCutout > 0.0f and not ways.mTransparent )
+        switch ( shader->PollCutout() )
+        {
+            case MaterialShader::State::Failed: return Fail( entry, shader->Error() );
+            case MaterialShader::State::Waiting: return;
+            case MaterialShader::State::Ready: break;
+        }
+
     // All of them asked for at once; the default for one that failed.
     bool loading = false;
     vector<WGPUTextureView> textures;
@@ -377,14 +461,7 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
     entry.mUse = Use::Own;
     if ( entry.mBuilt and entry.mSeen == seen )
         return;
-    const auto flagOf = [&]( opt<bool> MaterialAsset::* flag ) {
-        for ( const OptRef<const MaterialAsset>& material : chain )
-            if ( const opt<bool>& value = ( *material ).*flag )
-                return *value;
-        return false;
-    };
-    entry.mBuilt = Build( *shader, chain, textures, flagOf( &MaterialAsset::mTransparent ),
-                          flagOf( &MaterialAsset::mDoubleSided ) );
+    entry.mBuilt = Build( *shader, chain, textures, ways );
     entry.mSeen = std::move( seen );
     entry.mLogged.clear();
 }
@@ -392,18 +469,35 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
 GpuMaterial GpuMaterials::Build( const MaterialShader& shader,
                                  const vector<OptRef<const MaterialAsset>>& chain,
                                  const vector<WGPUTextureView>& textures,
-                                 bool transparent,
-                                 bool doubleSided )
+                                 const Ways& ways )
 {
     const MaterialLayout& layout = shader.Layout();
+    const bool transparent = ways.mTransparent;
+    const bool doubleSided = ways.mDoubleSided;
+    const bool cutout = ways.mCutout > 0.0f and not transparent;
+    // 0 would be not cut.
+    const f32 cut = cutout ? max( ways.mCutout, 1.0f / 255.0f ) : 0.0f;
     GpuMaterial material{ .mPipeline = shader.Pipeline( transparent, doubleSided, false ),
                           .mSkinnedPipeline = shader.Pipeline( transparent, doubleSided, true ),
                           .mDecalPipelines = { shader.DecalPipeline( false ), shader.DecalPipeline( true ) },
+                          .mShadowPipelines = {},
+                          .mDepthPipelines = {},
                           .mTransparent = transparent,
                           .mDoubleSided = doubleSided,
+                          .mCutout = cutout,
+                          .mBends = glm::packUnorm4x8( vec4( cut, ways.mSway, ways.mFlutter, 0.0f ) ),
                           .mUniforms = {},
                           .mGroup = {},
                           .mDecalGroup = {} };
+    if ( cutout )
+    {
+        material.mPipeline = shader.CutoutPipeline( doubleSided, false );
+        material.mSkinnedPipeline = shader.CutoutPipeline( doubleSided, true );
+        material.mShadowPipelines = { shader.CutoutDepthPipeline( true, false ),
+                                      shader.CutoutDepthPipeline( true, true ) };
+        material.mDepthPipelines = { shader.CutoutDepthPipeline( false, false ),
+                                     shader.CutoutDepthPipeline( false, true ) };
+    }
     vector<WGPUBindGroupEntry> entries;
     if ( layout.mUniformBinding )
     {

@@ -95,12 +95,13 @@ opt<MaterialValue> TryInherited( span<const MaterialAsset> bases, string_view na
     return nullopt;
 }
 
-bool InheritedFlag( span<const MaterialAsset> bases, opt<bool> MaterialAsset::* flag )
+template <typename T>
+T Inherited( span<const MaterialAsset> bases, opt<T> MaterialAsset::* field )
 {
     for ( const MaterialAsset& base : bases )
-        if ( base.*flag )
-            return *( base.*flag );
-    return false;
+        if ( base.*field )
+            return *( base.*field );
+    return T{};
 }
 }
 
@@ -428,9 +429,16 @@ void Inspector::Material( DataDocument& document )
         }
         Shown( "shader" );
         MaterialFlag( "Double sided", "double_sided", material.mDoubleSided,
-                      InheritedFlag( bases, &MaterialAsset::mDoubleSided ), based );
+                      Inherited( bases, &MaterialAsset::mDoubleSided ), based );
         MaterialFlag( "Transparent", "transparent", material.mTransparent,
-                      InheritedFlag( bases, &MaterialAsset::mTransparent ), based );
+                      Inherited( bases, &MaterialAsset::mTransparent ), based );
+        MaterialShare( "Cutout", "cutout", "Not there at all where its alpha is less: leaves cut out of an image",
+                       material.mCutout, Inherited( bases, &MaterialAsset::mCutout ), based );
+        MaterialShare( "Sway", "sway",
+                       "How far the wind leans it: 1 as grass, a tree about 0.05 - its bark and its leaves alike",
+                       material.mSway, Inherited( bases, &MaterialAsset::mSway ), based );
+        MaterialShare( "Flutter", "flutter", "How its surface trembles in the wind: leaves", material.mFlutter,
+                       Inherited( bases, &MaterialAsset::mFlutter ), based );
         ImGui::EndTable();
     }
 
@@ -1260,6 +1268,28 @@ void Inspector::MaterialFlag( const char* label, const string& path, opt<bool> o
     const bool changed = ImGui::Checkbox( ( "##" + path ).c_str(), &on );
     if ( changed )
         DataSet( path, Value( on ) );
+    Shown( path );
+    Hold( changed );
+}
+
+void Inspector::MaterialShare( const char* label,
+                               const string& path,
+                               const char* tooltip,
+                               opt<f32> own,
+                               f32 inherited,
+                               bool based )
+{
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    DataLabel( label, path, own.has_value(), based );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", tooltip );
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth( -1.0f );
+    f32 share = own.value_or( inherited );
+    const bool changed = ImGui::SliderFloat( ( "##" + path ).c_str(), &share, 0.0f, 1.0f, "%.2f" );
+    if ( changed )
+        DataSet( path, Value( clamp( share, 0.0f, 1.0f ) ) );
     Shown( path );
     Hold( changed );
 }

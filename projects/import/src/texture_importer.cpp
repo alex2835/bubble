@@ -62,7 +62,8 @@ u8 FromLinear( f32 linear )
 
 // The level below `above`: each pixel the mean of the 2×2 over it - at an
 // odd edge, the last row or column again. A color image's colors are
-// averaged as light, alpha and data as stored.
+// averaged as light, each by its alpha - what lies under the see-through
+// parts of a leaf would darken its edge -, alpha and data as stored.
 TextureMip Halve( const TextureMip& above, bool srgb, Jobs& jobs )
 {
     // What each stored value is as light, worked out once.
@@ -74,20 +75,33 @@ TextureMip Halve( const TextureMip& above, bool srgb, Jobs& jobs )
     jobs.ParallelFor( below.mHeight, 16, [&]( u32 begin, u32 end ) {
         for ( u32 y = begin; y < end; ++y )
             for ( u32 x = 0; x < below.mWidth; ++x )
+            {
+                array<const u8*, 4> over{};
+                size_t corner = 0;
+                f32 alphas = 0;
+                for ( const u32 sy : { 2 * y, min( 2 * y + 1, above.mHeight - 1 ) } )
+                    for ( const u32 sx : { 2 * x, min( 2 * x + 1, above.mWidth - 1 ) } )
+                    {
+                        over[corner] = &above.mPixels[( size_t{ sy } * above.mWidth + sx ) * 4];
+                        alphas += static_cast<f32>( over[corner++][3] );
+                    }
                 for ( u32 channel = 0; channel < 4; ++channel )
                 {
                     const bool asLight = srgb and channel < 3;
+                    // None of them seen, they count alike.
+                    const bool weighed = asLight and alphas > 0.0f;
                     f32 sum = 0;
-                    for ( const u32 sy : { 2 * y, min( 2 * y + 1, above.mHeight - 1 ) } )
-                        for ( const u32 sx : { 2 * x, min( 2 * x + 1, above.mWidth - 1 ) } )
-                        {
-                            const u8 stored = above.mPixels[( size_t{ sy } * above.mWidth + sx ) * 4 + channel];
-                            sum += asLight ? light[stored] : static_cast<f32>( stored ) / 255.0f;
-                        }
-                    const f32 mean = sum / 4.0f;
+                    for ( const u8* pixel : over )
+                    {
+                        const u8 stored = pixel[channel];
+                        sum += ( asLight ? light[stored] : static_cast<f32>( stored ) / 255.0f ) *
+                               ( weighed ? static_cast<f32>( pixel[3] ) : 1.0f );
+                    }
+                    const f32 mean = sum / ( weighed ? alphas : 4.0f );
                     below.mPixels[( size_t{ y } * below.mWidth + x ) * 4 + channel] =
                         asLight ? FromLinear( mean ) : static_cast<u8>( round( mean * 255.0f ) );
                 }
+            }
     } );
     return below;
 }
@@ -184,7 +198,7 @@ vector<Importer> TextureImporters( Jobs& jobs )
         importers.push_back( Importer{
             .mExtension = string( extension ),
             .mKind = string( cTextureKind ),
-            .mVersion = 2,
+            .mVersion = 3,
             .mImport = [&jobs]( string_view source, const Json& settings, const AssetPath& path )
                 -> expected<ImportedAsset, string> { return TryImportTexture( source, settings, path, jobs ); },
             .mSettings = { ImportSetting{ .mName = "srgb",

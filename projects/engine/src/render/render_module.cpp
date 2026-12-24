@@ -121,6 +121,7 @@ private:
         mScene.mFogMaybe.reset();
         mScene.mPostMaybe.reset();
         mScene.mGrass.clear();
+        mScene.mScatters.clear();
         mScene.mParticles.clear();
         mScene.mParticleGroups.clear();
         mScene.mLines = mDebug.Take();
@@ -152,6 +153,14 @@ private:
                                                        .mTint = ToLinear( decal.mTint ),
                                                        .mAngle = decal.mAngle,
                                                        .mOrder = decal.mOrder } );
+        } );
+        scene.ForEach<Scatter>( [&]( Entity entity, const Scatter& scatter ) {
+            const auto runtimeMaybe = scene.TryGet<ScatterRuntime>( entity );
+            if ( runtimeMaybe and not runtimeMaybe->mLayout->mPlaces.empty() )
+                mScene.mScatters.push_back( RenderScatter{ .mEntity = entity,
+                                                           .mLayout = runtimeMaybe->mLayout,
+                                                           .mDistance = scatter.mDistance,
+                                                           .mCastsShadows = scatter.mCastsShadows } );
         } );
         scene.ForEach<ModelRuntime, Grass>( [&]( Entity entity, const ModelRuntime& runtime, const Grass& grass ) {
             mScene.mGrass.push_back( RenderGrass{
@@ -673,6 +682,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                         "box", { .mTooltip = "A box along the world's axes.", .mParameters = "min, max, color" } )
                     .Method<&DebugDraw::Sphere>( "sphere", { .mTooltip = "Three circles, one about each axis.",
                                                              .mParameters = "centre, radius, color" } );
+                DescribeScatter( reflection, componentTypes );
                 componentTypes.Add<Camera>( "rendering" );
                 componentTypes.Add<DirectionalLight>( "lighting" );
                 componentTypes.Add<PointLight>( "lighting" );

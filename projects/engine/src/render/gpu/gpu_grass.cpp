@@ -21,12 +21,6 @@ struct GpuGrass::Uniforms
     f32 mHeight = 0;
     vec3 mRootColor{ 0.0f };
     f32 mWidth = 0;
-    vec2 mWindWay{ 1.0f, 0.0f };
-    vec2 mWindTravel{ 0.0f };
-    f32 mWindStrength = 0;
-    f32 mGusts = 0;
-    f32 mGustSize = 1;
-    f32 mTime = 0;
     f32 mNear = 0;
     f32 mFar = 0;
     f32 mVariation = 0;
@@ -97,14 +91,13 @@ GpuGrass::GpuGrass( Gpu& gpu,
                     u32 samples )
     : mGpu( gpu )
 {
-    static_assert( sizeof( Uniforms ) == 128 );
-    static_assert( offsetof( Uniforms, mWindWay ) == 64 );
-    static_assert( offsetof( Uniforms, mNear ) == 96 );
+    static_assert( sizeof( Uniforms ) == 96 );
+    static_assert( offsetof( Uniforms, mNear ) == 64 );
     static_assert( sizeof( Chunk ) == 16 );
-    mShader = CreateShader(
-        gpu,
-        format( "{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ), EngineShader( "grass.wgsl" ) ),
-        "grass.wgsl" );
+    mShader = CreateShader( gpu,
+                            format( "{}\n{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
+                                    EngineShader( "wind.wgsl" ), EngineShader( "grass.wgsl" ) ),
+                            "grass.wgsl" );
     mGroundShader = CreateShader( gpu, EngineShader( "grass_ground.wgsl" ), "grass_ground.wgsl" );
     WGPUBindGroupLayoutEntry ground = TextureEntry( 2, WGPUTextureSampleType_Depth );
     ground.visibility = WGPUShaderStage_Vertex;
@@ -287,7 +280,6 @@ u64 GpuGrass::Prepare( WGPUCommandEncoder encoder,
         ++mUsed;
         blades += mAllChunks.size() * cBladesOfChunk;
 
-        const RenderWind wind = scene.mWindMaybe.value_or( RenderWind() );
         const Uniforms uniforms{ .mLow = ground.mLow,
                                  .mTile = tile,
                                  .mSize = ground.mSize,
@@ -297,12 +289,6 @@ u64 GpuGrass::Prepare( WGPUCommandEncoder encoder,
                                  .mRootColor = vec3( ToLinear( grass.mLook.mRootColor ) ),
                                  // Fewer blades hide as much of the ground.
                                  .mWidth = grass.mLook.mWidth / sqrt( min( seen.mShare, 1.0f ) ),
-                                 .mWindWay = wind.mWay,
-                                 .mWindTravel = wind.mTravel,
-                                 .mWindStrength = wind.mStrength,
-                                 .mGusts = wind.mGusts,
-                                 .mGustSize = wind.mGustSize,
-                                 .mTime = wind.mTime,
                                  .mNear = near,
                                  .mFar = far,
                                  .mVariation = clamp( grass.mLook.mVariation, 0.0f, 1.0f ),

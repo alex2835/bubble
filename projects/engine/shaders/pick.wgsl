@@ -4,6 +4,7 @@
 struct Frame
 {
     view_projection: mat4x4f,
+    wind: Wind,
 }
 
 // As lit.wgsl has it: the array's stride is the whole struct.
@@ -14,6 +15,8 @@ struct Object
     tint: vec4f,
     entity: u32,
     skin: u32,
+    decal: u32,
+    bends: u32,
 }
 
 @group( 0 ) @binding( 0 ) var<uniform> frame: Frame;
@@ -30,7 +33,10 @@ struct Varyings
 fn vs_main( @builtin( instance_index ) object: u32, @location( 0 ) position: vec3f ) -> Varyings
 {
     var out: Varyings;
-    out.clip = frame.view_projection * objects[object].model * vec4f( position, 1.0 );
+    let model = objects[object].model;
+    let still = model * vec4f( position, 1.0 );
+    out.clip = frame.view_projection *
+               vec4f( swayed( frame.wind, still.xyz, model[3].xyz, objects[object].bends ), 1.0 );
     out.entity = objects[object].entity;
     return out;
 }

@@ -33,8 +33,8 @@ GpuParticles::GpuParticles( Gpu& gpu,
     static_assert( offsetof( RenderParticle, mUv ) == 48 );
     static_assert( sizeof( Data ) == 80 );
     mShader = CreateShader( gpu,
-                            format( "{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
-                                    EngineShader( "particles.wgsl" ) ),
+                            format( "{}\n{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
+                                    EngineShader( "wind.wgsl" ), EngineShader( "particles.wgsl" ) ),
                             "particles.wgsl" );
     mLayout = CreateLayout( gpu, "particles",
                             vector<WGPUBindGroupLayoutEntry>{

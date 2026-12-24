@@ -11,6 +11,7 @@
 #include "bubble/navigation/navigation.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/scatter.hpp"
 #include "bubble/scripts/script_asset.hpp"
 #include "bubble/ui/ui.hpp"
 #include "bubble/world/game.hpp"
@@ -29,6 +30,7 @@ void AddEngineModules( App& app,
         localization = CreateRef<Localization>( assets );
     app.AddModule( TransformModule() );
     app.AddModule( ScriptModule( assets, std::move( scripts ) ) );
+    app.AddModule( ScatterModule( assets ) );
     app.AddModule( NavigationModule( assets ) );
     app.AddModule( PhysicsModule( assets ) );
     app.AddModule( AudioModule( assets, audio ) );

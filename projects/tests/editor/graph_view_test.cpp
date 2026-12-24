@@ -9,6 +9,7 @@
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/inspector.hpp"
 #include "bubble/editor/play_session.hpp"
+#include "bubble/types/thread.hpp"
 #include <doctest.h>
 #include <imgui.h>
 
@@ -270,8 +271,14 @@ TEST_CASE( "With no game playing, the preview plays the graph on a model, its pa
     const auto play = [&]( int frames ) {
         for ( int frame = 0; frame < frames; ++frame )
         {
-            ui.mProject->GetApp().GetJobs().RunMainQueue();
             preview.Frame( hero, 1.0 / 60 );
+            // What the frame asked for, read in the background, is there for
+            // the next one.
+            for ( int wait = 0; wait < 5000 and ui.mProject->GetAssets().LoadingCount() > 0; ++wait )
+            {
+                ui.mProject->GetApp().GetJobs().RunMainQueue();
+                this_thread::sleep_for( chrono::milliseconds( 1 ) );
+            }
         }
         ui.Frame();
     };

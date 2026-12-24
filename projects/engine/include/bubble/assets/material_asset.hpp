@@ -34,6 +34,15 @@ struct MaterialAsset
     opt<bool> mDoubleSided;
     // Drawn after everything opaque, blended by its alpha.
     opt<bool> mTransparent;
+    // Opaque where its alpha is this at least, not there at all under it:
+    // leaves cut out of an image. 0 cuts nothing; a transparent one is not cut.
+    opt<f32> mCutout = {};
+    // How far the wind leans the whole of what wears it, by its height over
+    // its entity: 0 not at all, 1 as a blade of grass. A tree's bark and its
+    // leaves have the same, or they part.
+    opt<f32> mSway = {};
+    // How its surface trembles in the wind, 0 to 1: leaves.
+    opt<f32> mFlutter = {};
     // By the parameter's name, as the shader declares it.
     vector<pair<string, MaterialValue>> mParams;
 
@@ -46,7 +55,7 @@ constexpr string_view cMaterialKind = "material";
 //
 //     { "version": 1,
 //       "base": { "asset": "5d2a...", "path": "materials/metal.mat" },
-//       "double_sided": true,
+//       "double_sided": true, "cutout": 0.5, "sway": 0.1, "flutter": 0.5,
 //       "params": { "base_color": [ 0.8, 0.1, 0.1, 1 ], "roughness": 0.3,
 //                   "base_color_map": { "asset": "9c41...", "path": "images/rust.png" } } }
 //

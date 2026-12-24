@@ -380,7 +380,9 @@ private:
     // Makes a map with as many layers, and says whether it had fewer.
     bool FitLayers( ShadowMap& map, u32 layers );
     void Resize( RenderView& view, ivec2 size );
-    void Collect( const RenderScene& scene );
+    void Collect( const RenderScene& scene, vec3 eye );
+    // What is near enough of the scene's scatters, an item each.
+    void CollectScatters( const RenderScene& scene, vec3 eye );
     void CollectSkyZones( const RenderScene& scene );
     // The scene's decals in view and what they lie on, of mDraws in order:
     // their objects go to the object data.
@@ -393,6 +395,8 @@ private:
     // transparent after, the farthest first, a call each. Instances go to
     // the object data in the order they are drawn.
     void Order( const vector<DrawCall>& draws, vector<u32>& order, vector<Batch>& batches, bool shadow );
+    // Its item's, with what its material says of it.
+    ObjectData ObjectOf( const DrawCall& draw ) const;
     // Its material's pipeline for its kind of mesh.
     static WGPURenderPipeline PipelineOf( const DrawCall& draw );
     // Grows a storage buffer to hold `bytes`, and says whether it did - its
@@ -473,6 +477,8 @@ private:
 
     // This frame's, kept for their room.
     vector<Item> mItems;
+    // What the scatters' items are of: one for each of their models.
+    vector<RenderItem> mScattered;
     vector<ObjectData> mObjectData;
     vector<mat4> mSkinData;
     vector<LightData> mLightData;

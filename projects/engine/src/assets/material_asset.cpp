@@ -104,6 +104,15 @@ expected<MaterialAsset, string> TryReadMaterialAsset( string_view text )
                 return unexpected( std::move( flagMaybe.error() ) );
             ( key == "double_sided" ? material.mDoubleSided : material.mTransparent ) = *flagMaybe;
         }
+        else if ( key == "cutout" or key == "sway" or key == "flutter" )
+        {
+            const auto numberMaybe = value.TryAs<f64>();
+            if ( not numberMaybe or *numberMaybe < 0.0 or *numberMaybe > 1.0 )
+                return Fail( value, key, format( "a number from 0 to 1, not {}", value.Describe() ) );
+            ( key == "cutout" ? material.mCutout
+              : key == "sway" ? material.mSway
+                              : material.mFlutter ) = static_cast<f32>( *numberMaybe );
+        }
         else if ( key == "params" )
         {
             const auto paramsMaybe = value.TryAs<Json::Object>();
@@ -118,7 +127,9 @@ expected<MaterialAsset, string> TryReadMaterialAsset( string_view text )
             }
         }
         else
-            return Fail( value, key, "not a field (fields: version, shader, base, double_sided, transparent, params)" );
+            return Fail( value, key,
+                         "not a field (fields: version, shader, base, double_sided, transparent, "
+                         "cutout, sway, flutter, params)" );
     }
     if ( material.mShader and material.mBase )
         return unexpected( "shader: a material with a base takes its base's shader"s );
@@ -136,6 +147,11 @@ string WriteMaterialAsset( const MaterialAsset& material )
         file.push_back( Json::Member{ "double_sided", Json( *material.mDoubleSided ) } );
     if ( material.mTransparent )
         file.push_back( Json::Member{ "transparent", Json( *material.mTransparent ) } );
+    for ( const auto& [name, numberMaybe] : { pair<string_view, opt<f32>>{ "cutout", material.mCutout },
+                                              pair<string_view, opt<f32>>{ "sway", material.mSway },
+                                              pair<string_view, opt<f32>>{ "flutter", material.mFlutter } } )
+        if ( numberMaybe )
+            file.push_back( Json::Member{ string( name ), Json( static_cast<f64>( *numberMaybe ) ) } );
     if ( not material.mParams.empty() )
     {
         Json::Object params;

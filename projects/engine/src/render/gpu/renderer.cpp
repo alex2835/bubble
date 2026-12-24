@@ -20,9 +20,37 @@
 
 namespace bubble
 {
+namespace
+{
+// wind.wgsl's.
+struct WindData
+{
+    vec2 mWay{ 1.0f, 0.0f };
+    vec2 mTravel{ 0.0f };
+    f32 mStrength = 0;
+    f32 mGusts = 0;
+    f32 mGustSize = 1;
+    f32 mTime = 0;
+};
+static_assert( sizeof( WindData ) == 32 );
+
+WindData ToWindData( const opt<RenderWind>& windMaybe )
+{
+    if ( not windMaybe )
+        return {};
+    return WindData{ .mWay = windMaybe->mWay,
+                     .mTravel = windMaybe->mTravel,
+                     .mStrength = windMaybe->mStrength,
+                     .mGusts = windMaybe->mGusts,
+                     .mGustSize = windMaybe->mGustSize,
+                     .mTime = windMaybe->mTime };
+}
+}
+
 struct Renderer::FrameUniforms
 {
     mat4 mViewProjection{ 1.0f };
+    WindData mWind;
     vec3 mCameraPosition{ 0.0f };
     u32 mLightCount = 0;
     f32 mTime = 0;
@@ -31,10 +59,10 @@ struct Renderer::FrameUniforms
     u32 mOccluded = 0;
     FogData mFog;
 };
-static_assert( sizeof( Renderer::FrameUniforms ) == 160 );
-static_assert( offsetof( Renderer::FrameUniforms, mFog ) == 96 );
-static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 64 );
-static_assert( offsetof( Renderer::FrameUniforms, mTime ) == 80 );
+static_assert( sizeof( Renderer::FrameUniforms ) == 192 );
+static_assert( offsetof( Renderer::FrameUniforms, mFog ) == 128 );
+static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 96 );
+static_assert( offsetof( Renderer::FrameUniforms, mTime ) == 112 );
 
 struct Renderer::LightData
 {
@@ -63,7 +91,8 @@ struct Renderer::ObjectData
     u32 mSkin = 0;
     // The decal it is drawn once more for.
     u32 mDecal = 0;
-    u32 mPadding = 0;
+    // Its material's cut and how the wind moves it (GpuMaterial::mBends).
+    u32 mBends = 0;
 };
 static_assert( sizeof( Renderer::ObjectData ) == 160 );
 static_assert( offsetof( Renderer::ObjectData, mEntity ) == 144 );
@@ -136,6 +165,8 @@ struct Renderer::Item
     f32 mRadius = 0;
     // How much its world matrix grows its model, at most.
     f32 mScale = 1;
+    // One of many of an entity's: none has a level of its own remembered.
+    bool mScattered = false;
 };
 
 namespace
@@ -245,9 +276,12 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
       mAssets( gpu, assets ),
       mOptions( options )
 {
-    mShadow = CreateShader( gpu, EngineShader( "shadow.wgsl" ), "shadow.wgsl" );
+    const auto withWind = []( string_view name ) {
+        return format( "{}\n{}", EngineShader( name ), EngineShader( "wind.wgsl" ) );
+    };
+    mShadow = CreateShader( gpu, withWind( "shadow.wgsl" ), "shadow.wgsl" );
     mLines = CreateShader( gpu, EngineShader( "debug_lines.wgsl" ), "debug_lines.wgsl" );
-    mPick = CreateShader( gpu, EngineShader( "pick.wgsl" ), "pick.wgsl" );
+    mPick = CreateShader( gpu, withWind( "pick.wgsl" ), "pick.wgsl" );
     mUi = CreateShader( gpu, EngineShader( "ui.wgsl" ), "ui.wgsl" );
 
     const WGPUShaderStage both = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
@@ -281,12 +315,10 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                           BufferEntry( 0, both, WGPUBufferBindingType_ReadOnlyStorage ),
                           BufferEntry( 1, WGPUShaderStage_Vertex, WGPUBufferBindingType_ReadOnlyStorage ) } );
     // One of the views at a time.
-    WGPUBindGroupLayoutEntry shadowView = BufferEntry( 0, WGPUShaderStage_Vertex, WGPUBufferBindingType_Uniform );
+    WGPUBindGroupLayoutEntry shadowView = BufferEntry( 0, both, WGPUBufferBindingType_Uniform );
     shadowView.buffer.hasDynamicOffset = true;
     mShadowFrameLayout = CreateLayout( gpu, "shadow frame", vector<WGPUBindGroupLayoutEntry>{ shadowView } );
 
-    // Depth is reversed: pushing a caster away from the light is a bias
-    // down.
     for ( const bool skinned : { false, true } )
         mShadowPipelines[skinned ? 1 : 0] = CreateRenderPipeline(
             gpu, GpuPipelineOptions{ .mLabel = "shadow",
@@ -296,11 +328,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                      .mBindGroupLayouts = { mShadowFrameLayout.Get(), mObjectsLayout.Get() },
                                      .mVertexBuffers = VertexLayouts( skinned ),
                                      .mColorFormat = WGPUTextureFormat_Undefined,
-                                     .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat,
-                                                                .mCompare = WGPUCompareFunction_Greater,
-                                                                .mWrite = true,
-                                                                .mBias = -2,
-                                                                .mBiasSlopeScale = -2.0f },
+                                     .mDepth = cShadowDepth,
                                      .mTopology = WGPUPrimitiveTopology_TriangleList,
                                      // Both sides cast: a two-sided leaf as much
                                      // as a closed box, whose far side the
@@ -429,7 +457,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
         CreateScope<GpuGrass>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(), mOptions.mSamples );
     mOutline = CreateScope<GpuOutline>( gpu, mPick.Get(), mFrameLayout.Get(), mObjectsLayout.Get(), mOptions.mSamples );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
-                                            mSky->LightLayout(), mOptions.mSamples );
+                                            mSky->LightLayout(), mShadowFrameLayout.Get(), mOptions.mSamples );
 }
 
 Renderer::~Renderer() = default;
@@ -596,7 +624,7 @@ void Renderer::MakeBindGroups()
     frame.back() = TextureBinding( 9, mFogVolume->None() );
     mFogFrameGroup = CreateGroup( mGpu, "frame of the fog", mFrameLayout.Get(), frame );
     WGPUBindGroupEntry shadowView = BufferBinding( 0, mShadowFrame );
-    shadowView.size = sizeof( mat4 );
+    shadowView.size = sizeof( FrameUniforms );
     mShadowFrameGroup =
         CreateGroup( mGpu, "shadow frame", mShadowFrameLayout.Get(), vector<WGPUBindGroupEntry>{ shadowView } );
     mObjectsGroup =
@@ -828,7 +856,7 @@ void Renderer::DrawUi( WGPURenderPassEncoder pass, bool world, WGPURenderPipelin
     }
 }
 
-void Renderer::Collect( const RenderScene& scene )
+void Renderer::Collect( const RenderScene& scene, vec3 eye )
 {
     mItems.clear();
     mSkinData.clear();
@@ -848,7 +876,7 @@ void Renderer::Collect( const RenderScene& scene )
                                           .mEntity = static_cast<u32>( source.mEntity ),
                                           .mSkin = 0,
                                           .mDecal = 0,
-                                          .mPadding = 0 },
+                                          .mBends = 0 },
                    .mMin = vec3( numeric_limits<f32>::max() ),
                    .mMax = vec3( -numeric_limits<f32>::max() ),
                    .mCentre = vec3( 0.0f ),
@@ -871,6 +899,74 @@ void Renderer::Collect( const RenderScene& scene )
         mBoundsMin = glm::min( mBoundsMin, item.mMin );
         mBoundsMax = glm::max( mBoundsMax, item.mMax );
         mItems.push_back( std::move( item ) );
+    }
+    CollectScatters( scene, eye );
+}
+
+void Renderer::CollectScatters( const RenderScene& scene, vec3 eye )
+{
+    BUBBLE_PROFILE_ZONE_NAMED( "Scatters" );
+    mScattered.clear();
+    size_t kinds = 0;
+    for ( const RenderScatter& scatter : scene.mScatters )
+        kinds += scatter.mLayout->mModels.size();
+    // The items keep links into it.
+    mScattered.reserve( kinds );
+    vector<OptRef<const GpuModel>> models;
+    for ( const RenderScatter& scatter : scene.mScatters )
+    {
+        const ScatterLayout& layout = *scatter.mLayout;
+        const size_t first = mScattered.size();
+        models.clear();
+        for ( size_t kind = 0; kind < layout.mModels.size(); ++kind )
+        {
+            models.push_back( mAssets.TryModel( layout.mModels[kind] ) );
+            mScattered.push_back( RenderItem{ .mEntity = scatter.mEntity,
+                                              .mModel = layout.mModels[kind],
+                                              .mMaterials = layout.mMaterials[kind],
+                                              .mCastsShadows = scatter.mCastsShadows,
+                                              .mTakesDecals = false } );
+        }
+        for ( const ScatterCell& cell : layout.mCells )
+        {
+            if ( glm::distance( eye, glm::clamp( eye, cell.mMin, cell.mMax ) ) >= scatter.mDistance )
+                continue;
+            for ( const ScatterPlace& place : span( layout.mPlaces ).subspan( cell.mFirst, cell.mCount ) )
+            {
+                const f32 away = glm::distance( eye, vec3( place.mWorld[3] ) );
+                const auto& modelMaybe = models[place.mModel];
+                if ( away >= scatter.mDistance or not modelMaybe )
+                    continue;
+                // The last of the way it grows out of the ground, rather than
+                // is there at once.
+                const f32 grown = 1.0f - glm::smoothstep( 0.88f, 1.0f, away / scatter.mDistance );
+                if ( grown <= 0.01f )
+                    continue;
+                const mat4 world = glm::scale( place.mWorld, vec3( grown ) );
+                Item item{ .mSource = mScattered[first + place.mModel],
+                           .mModel = *modelMaybe,
+                           .mObject = ObjectData{ .mModel = world,
+                                                  // Turned and scaled evenly: as good for normals.
+                                                  .mNormal = world,
+                                                  .mTint = vec4( 1.0f ),
+                                                  .mEntity = static_cast<u32>( scatter.mEntity ),
+                                                  .mSkin = 0,
+                                                  .mDecal = 0,
+                                                  .mBends = 0 },
+                           .mMin = vec3( numeric_limits<f32>::max() ),
+                           .mMax = vec3( -numeric_limits<f32>::max() ),
+                           .mCentre = vec3( 0.0f ),
+                           .mRadius = 0,
+                           .mScale = place.mScale * grown,
+                           .mScattered = true };
+                Grow( item.mMin, item.mMax, world, modelMaybe->Min(), modelMaybe->Max() );
+                item.mCentre = ( item.mMin + item.mMax ) * 0.5f;
+                item.mRadius = glm::length( item.mMax - item.mMin ) * 0.5f;
+                mBoundsMin = glm::min( mBoundsMin, item.mMin );
+                mBoundsMax = glm::max( mBoundsMax, item.mMax );
+                mItems.push_back( std::move( item ) );
+            }
+        }
     }
 }
 
@@ -962,15 +1058,16 @@ void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const 
         {
             const DrawCall& draw = mDraws[at];
             const Item& item = mItems[draw.mItem];
-            if ( draw.mMaterial.mTransparent or draw.mSkinned or not item.mSource.mTakesDecals or
-                 glm::any( glm::greaterThan( item.mMin, high ) ) or glm::any( glm::lessThan( item.mMax, low ) ) )
+            if ( draw.mMaterial.mTransparent or draw.mMaterial.mCutout or draw.mSkinned or
+                 not item.mSource.mTakesDecals or glm::any( glm::greaterThan( item.mMin, high ) ) or
+                 glm::any( glm::lessThan( item.mMax, low ) ) )
                 continue;
             mDecalDraws.push_back( DecalDraw{ .mMaterial = *materialMaybe,
                                               .mDraw = at,
                                               .mObject = static_cast<u32>( mObjectData.size() ),
                                               .mMin = ivec2( glm::floor( from ) ),
                                               .mMax = ivec2( glm::ceil( to ) ) } );
-            mObjectData.push_back( item.mObject );
+            mObjectData.push_back( ObjectOf( draw ) );
             mObjectData.back().mDecal = static_cast<u32>( mDecalData.size() );
         }
         if ( mDecalDraws.size() > before )
@@ -1003,7 +1100,9 @@ void Renderer::DrawDecals( WGPURenderPassEncoder pass, ivec2 size ) const
 u32 Renderer::LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32 pixelsAtOne )
 {
     const vector<GpuLod>& lods = item.mModel.Meshes()[mesh].mLods;
-    RenderView::LodChoice& choice = view.mLods[( u64{ static_cast<u32>( item.mSource.mEntity ) } << 16 ) | mesh];
+    RenderView::LodChoice alone;
+    RenderView::LodChoice& choice =
+        item.mScattered ? alone : view.mLods[( u64{ static_cast<u32>( item.mSource.mEntity ) } << 16 ) | mesh];
     if ( choice.mFrame == view.mFrames )
         return choice.mLod;
     const u32 previous = choice.mFrame + 1 == view.mFrames ? choice.mLod : 0;
@@ -1024,6 +1123,13 @@ u32 Renderer::LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32
     return lod;
 }
 
+Renderer::ObjectData Renderer::ObjectOf( const DrawCall& draw ) const
+{
+    ObjectData object = mItems[draw.mItem].mObject;
+    object.mBends = draw.mMaterial.mBends;
+    return object;
+}
+
 WGPURenderPipeline Renderer::PipelineOf( const DrawCall& draw )
 {
     return draw.mSkinned ? draw.mMaterial.mSkinnedPipeline : draw.mMaterial.mPipeline;
@@ -1037,11 +1143,11 @@ void Renderer::Order( const vector<DrawCall>& draws, vector<u32>& order, vector<
     const auto opaqueEnd = stable_partition( order.begin(), order.end(),
                                              [&]( u32 draw ) { return not draws[draw].mMaterial.mTransparent; } );
     // The shadow's pipeline is one a kind of mesh, which the mesh says; the
-    // materials do not matter there.
+    // materials do not matter there, but for one cut out.
     const auto key = [&]( const DrawCall& draw ) {
+        const bool any = shadow and not draw.mMaterial.mCutout;
         return tuple<WGPURenderPipeline, const GpuMaterial*, const GpuModel*, u32, u32>(
-            shadow ? nullptr : PipelineOf( draw ), shadow ? nullptr : &draw.mMaterial, &draw.mModel, draw.mMesh,
-            draw.mLod );
+            any ? nullptr : PipelineOf( draw ), any ? nullptr : &draw.mMaterial, &draw.mModel, draw.mMesh, draw.mLod );
     };
     sort( order.begin(), opaqueEnd, [&]( u32 a, u32 b ) { return key( draws[a] ) < key( draws[b] ); } );
     sort( opaqueEnd, order.end(), [&]( u32 a, u32 b ) { return draws[a].mDistance > draws[b].mDistance; } );
@@ -1058,7 +1164,7 @@ void Renderer::Order( const vector<DrawCall>& draws, vector<u32>& order, vector<
         else
             batches.push_back(
                 Batch{ .mDraw = at, .mFirstInstance = static_cast<u32>( mObjectData.size() ), .mInstances = 1 } );
-        mObjectData.push_back( mItems[draw.mItem].mObject );
+        mObjectData.push_back( ObjectOf( draw ) );
     }
 }
 
@@ -1079,10 +1185,10 @@ void Renderer::Draw( RenderView& view,
     Resize( view, drawn );
     ++view.mFrames;
     mMaterials->BeginFrame();
-    Collect( scene );
+    const vec3 eye( camera.mWorld[3] );
+    Collect( scene, eye );
     CollectSkyZones( scene );
 
-    const vec3 eye( camera.mWorld[3] );
     const RenderSky sky = scene.mSkyMaybe.value_or( ToRenderSky( mOptions.mSky ) );
     const PostProcess effects = scene.mPostMaybe.value_or( cNoEffects );
     const bool occluded = mOptions.mAmbientOcclusion and effects.mAmbientOcclusion > 0.0f;
@@ -1094,6 +1200,7 @@ void Renderer::Draw( RenderView& view,
     const OptRef<const RenderLight> sunMaybe =
         shown == scene.mLights.end() ? OptRef<const RenderLight>() : OptRef<const RenderLight>( *shown );
     FrameUniforms frame{ .mViewProjection = ViewProjection( camera, target.mSize ),
+                         .mWind = ToWindData( scene.mWindMaybe ),
                          .mCameraPosition = eye,
                          .mLightCount = static_cast<u32>( scene.mLights.size() ),
                          .mTime = scene.mTime,
@@ -1128,6 +1235,10 @@ void Renderer::Draw( RenderView& view,
     view.mStats.mItems = static_cast<u32>( mItems.size() );
     view.mStats.mLoading = static_cast<u32>( ranges::count_if(
         scene.mItems, []( const RenderItem& item ) { return item.mModel.State() == AssetState::Loading; } ) );
+    if ( view.mPreload )
+        for ( const RenderItem& kind : mScattered )
+            for ( const AssetRef<MaterialAsset>& materialRef : kind.mMaterials )
+                view.mStats.mLoading += mMaterials->TryFor( materialRef ) ? 0 : 1;
     view.mStats.mShadowViews = static_cast<u32>( shadowPasses.size() );
     view.mStats.mLightShafts = shafts;
     for ( u32 at = 0; at < mItems.size(); ++at )
@@ -1224,7 +1335,7 @@ void Renderer::Draw( RenderView& view,
             if ( ranges::contains( view.mOutline.mEntities, mItems[mDraws[at].mItem].mSource.mEntity ) )
             {
                 mOutlined.emplace_back( at, static_cast<u32>( mObjectData.size() ) );
-                mObjectData.push_back( mItems[mDraws[at].mItem].mObject );
+                mObjectData.push_back( ObjectOf( mDraws[at] ) );
             }
 
     CollectDecals( view, scene, frame.mViewProjection, drawn );
@@ -1267,11 +1378,15 @@ void Renderer::Draw( RenderView& view,
     if ( grown )
         MakeBindGroups();
     mFrame.Write( mGpu, 0, AsBytes( frame ) );
+    FrameUniforms seenByLight = frame;
     for ( size_t shadow = 0; shadow < shadowPasses.size(); ++shadow )
-        mShadowFrame.Write( mGpu, shadow * cUniformStride, AsBytes( shadowPasses[shadow].mViewProjection ) );
+    {
+        seenByLight.mViewProjection = shadowPasses[shadow].mViewProjection;
+        mShadowFrame.Write( mGpu, shadow * cUniformStride, AsBytes( seenByLight ) );
+    }
     const u64 cameraSlot = mShadowPasses.size() * cUniformStride;
     if ( occluded )
-        mShadowFrame.Write( mGpu, cameraSlot, AsBytes( frame.mViewProjection ) );
+        mShadowFrame.Write( mGpu, cameraSlot, AsBytes( frame ) );
     if ( not mShadowViewData.empty() )
         mShadowViews.Write( mGpu, 0, AsBytes( mShadowViewData ) );
     if ( not mLightData.empty() )
@@ -1322,7 +1437,8 @@ void Renderer::Draw( RenderView& view,
                 wgpuRenderPassEncoderSetPipeline( pass, pipeline );
                 boundPipeline = pipeline;
             }
-            if ( not plain and boundMaterial != OptRef<const GpuMaterial>( draw.mMaterial ) )
+            if ( ( not plain or draw.mMaterial.mCutout ) and
+                 boundMaterial != OptRef<const GpuMaterial>( draw.mMaterial ) )
             {
                 wgpuRenderPassEncoderSetBindGroup( pass, 2, draw.mMaterial.mGroup.Get(), 0, nullptr );
                 boundMaterial = draw.mMaterial;
@@ -1351,8 +1467,10 @@ void Renderer::Draw( RenderView& view,
         const u32 offset = static_cast<u32>( shadow * cUniformStride );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
-        drawBatches( pass.Get(), drawn.mDraws, drawn.mOrder, drawn.mBatches,
-                     [&]( const DrawCall& draw ) { return mShadowPipelines[draw.mSkinned ? 1 : 0].Get(); } );
+        drawBatches( pass.Get(), drawn.mDraws, drawn.mOrder, drawn.mBatches, [&]( const DrawCall& draw ) {
+            const size_t kind = draw.mSkinned ? 1 : 0;
+            return draw.mMaterial.mCutout ? draw.mMaterial.mShadowPipelines[kind] : mShadowPipelines[kind].Get();
+        } );
         wgpuRenderPassEncoderEnd( pass.Get() );
     }
 
@@ -1367,6 +1485,8 @@ void Renderer::Draw( RenderView& view,
             wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
             wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
             drawBatches( pass.Get(), mDraws, mOrder, mBatches, [&]( const DrawCall& draw ) {
+                if ( draw.mMaterial.mCutout )
+                    return draw.mMaterial.mDepthPipelines[draw.mSkinned ? 1 : 0];
                 return mDepthPipelines[( draw.mSkinned ? 2 : 0 ) + ( draw.mMaterial.mDoubleSided ? 1 : 0 )].Get();
             } );
             wgpuRenderPassEncoderEnd( pass.Get() );

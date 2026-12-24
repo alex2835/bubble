@@ -39,8 +39,8 @@ GpuFogVolume::GpuFogVolume( Gpu& gpu, WGPUBindGroupLayout frame, WGPUBindGroupLa
 {
     static_assert( sizeof( Uniforms ) == 80 );
     mShader = CreateShader( gpu,
-                            format( "{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
-                                    EngineShader( "fog_volume.wgsl" ) ),
+                            format( "{}\n{}\n{}\n{}", EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ),
+                                    EngineShader( "wind.wgsl" ), EngineShader( "fog_volume.wgsl" ) ),
                             "fog_volume.wgsl" );
     WGPUBindGroupLayoutEntry air = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
     air.binding = 1;

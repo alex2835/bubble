@@ -196,6 +196,44 @@ TEST_CASE( "A texture parameter is sampled, and a model's tint colors what it dr
     CHECK( Mostly( Top( drawing.Draw( tinted ) ), cGreen ) );
 }
 
+TEST_CASE( "A material's own WGSL has the common names to itself, and is cut out as the standard one is" )
+{
+    Drawing drawing;
+    const AssetId shader = drawing.Import( "shaders/holes.wgsl", R"wgsl(struct Material
+{
+    alpha: f32, // @default( 1 )
+}
+@group( 2 ) @binding( 0 ) var<uniform> material: Material;
+
+fn hash( p: vec3f ) -> f32 { return fract( p.x ); }
+fn random( p: vec3f ) -> f32 { return hash( p ); }
+fn noise( p: vec3f ) -> f32 { return random( p ); }
+
+fn surface( in: SurfaceInput ) -> SurfaceOutput
+{
+    var out = surface_defaults( in );
+    out.albedo = vec3f( 0.0 );
+    out.emissive = vec3f( 0.0, 1.0, noise( in.position ) * 0.01 );
+    out.alpha = material.alpha;
+    return out;
+}
+)wgsl",
+                                           cShaderKind );
+    const auto holes = [&]( f32 alpha ) {
+        return drawing.Material(
+            "materials/holes.mat",
+            format( R"({{ "shader": {{ "asset": "{}" }}, "cutout": 0.5, "params": {{ "alpha": {} }} }})",
+                    shader.ToString(), alpha ) );
+    };
+    const AssetId red = drawing.Material( "materials/red.mat", R"({ "params": { "base_color": [ 1, 0, 0, 1 ] } })" );
+    World world( drawing.mApp, drawing.Level( { holes( 0.9f ) }, {}, { red } ) );
+    CHECK( Mostly( Top( drawing.Draw( world ) ), cGreen ) );
+    // Under its cut there is only the ground.
+    holes( 0.4f );
+    Required( drawing.mAssets.TryReload( *AssetPath::TryFrom( "materials/holes.mat" ) ) );
+    CHECK( Mostly( Top( drawing.Draw( world ) ), cRed ) );
+}
+
 TEST_CASE( "A transparent material shows what is behind it" )
 {
     Drawing drawing;

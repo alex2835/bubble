@@ -430,6 +430,26 @@ A value set by dragging: on_change( self, value ).
 
 ## Rendering
 
+### scatter
+
+Models strewn over the ground - a wood, stones, flowers -, thousands of them without an entity each. The ground is the entity's own model or, with none, the nearest parent's: give a field a child for each kind.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `models` | list, each a model asset |  | Each place takes one of these |
+| `density` | number | 2 | How many on a hundred square meters: 1 - 3 is a wood, 50 flowers |
+| `min_scale` | number | 0.8 | The smallest's size, 1 as its model |
+| `max_scale` | number | 1.2 | The largest's size, 1 as its model |
+| `patches` | number | 0 | 0 evenly all over, 1 in groves with nothing between |
+| `patch_size` | number | 20 | Meters across a grove, about |
+| `max_slope` | angle | 35° | None stand on steeper ground |
+| `lean` | number | 0 | 0 upright, as trees grow; 1 square to the ground, as stones lie |
+| `sink` | number | 0 | Meters into the ground: no gap under a tree on a slope |
+| `seed` | whole number | 1 | Another number places them otherwise |
+| `distance` | number | 200 | Meters from the camera they are seen to |
+| `casts_shadows` | on or off | on | Off for the small and many: grass, flowers |
+| `trunk` | number | 0 | The radius in meters of what nobody walks through, as high as the model; 0 lets them |
+
 ### camera
 
 What the game is seen through: the first one in the level. It looks down -Z.

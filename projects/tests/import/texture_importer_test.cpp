@@ -81,9 +81,10 @@ TEST_CASE( "An image is imported as RGBA8 with its mip levels down to 1x1, avera
     CHECK( full.mWidth == 2 );
     CHECK( full.mHeight == 2 );
     CHECK( full.mPixels == vector<u8>{ 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128 } );
-    // Half the light of full red is not half its stored value: 188, not 128.
-    // Alpha is no light: averaged as stored.
-    CHECK( textureMaybe->mMips[1].mPixels == vector<u8>{ 188, 188, 188, 223 } );
+    // Half the light of full red is not half its stored value: 188, not 128 -
+    // a little less, since the white, half there, counts half. Alpha is no
+    // light: averaged as stored.
+    CHECK( textureMaybe->mMips[1].mPixels == vector<u8>{ 175, 175, 175, 223 } );
 
     // Data, averaged as stored; and no levels below the full size.
     const auto dataMaybe = TryImport( cPngBytes, R"({ "srgb": false })" );

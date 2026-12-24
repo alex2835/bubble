@@ -4,6 +4,7 @@
 #include "bubble/core/profile.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/scatter.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -29,6 +30,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -265,11 +267,18 @@ mat4 ParentMatrix( const Scene& scene, Entity entity )
     return parent == Entity::Null ? mat4( 1.0f ) : ComputeWorldMatrix( scene, parent );
 }
 
+// Whether a scatter has what nobody walks through.
+bool HasTrunks( const Scene& scene, Entity entity )
+{
+    const auto scatterMaybe = scene.TryGet<ScatterRuntime>( entity );
+    return scatterMaybe and not scatterMaybe->mLayout->mTrunks.empty();
+}
+
 bool HasCollider( const Scene& scene, Entity entity )
 {
     return scene.Has<BoxCollider>( entity ) or scene.Has<SphereCollider>( entity ) or
            scene.Has<CapsuleCollider>( entity ) or scene.Has<ConvexCollider>( entity ) or
-           scene.Has<MeshCollider>( entity );
+           scene.Has<MeshCollider>( entity ) or HasTrunks( scene, entity );
 }
 
 // The entity whose body a collider belongs to: the nearest with a
@@ -939,6 +948,8 @@ private:
         // them as they are.
         if ( mBuilding )
             return;
+        for ( const Entity entity : mScatters.Changed( mWorld.GetScene() ) )
+            MarkDirty( entity );
         if ( mDirty.empty() and mDirtyConstraints.empty() )
             return;
         // A script asking in the middle of a frame finds transforms shown on
@@ -1736,6 +1747,13 @@ private:
                 made = std::move( **meshShapeMaybe );
             }
         }
+        if ( HasTrunks( scene, entity ) )
+        {
+            colliders.push_back( "scatter" );
+            if ( not made )
+                made = Trunks( *scene.Get<ScatterRuntime>( entity ).mLayout,
+                               PoseOf( ComputeWorldMatrix( scene, entity ) ) );
+        }
         if ( colliders.size() > 1 )
         {
             string names;
@@ -1749,6 +1767,23 @@ private:
         if ( made->HasError() )
             return unexpected( string( made->GetError().c_str() ) );
         return opt<JPH::RefConst<JPH::Shape>>( made->Get() );
+    }
+
+    // A scatter's trunks, which are where they are in the world, for a body
+    // posed so.
+    static JPH::ShapeSettings::ShapeResult Trunks( const ScatterLayout& layout, const Pose& pose )
+    {
+        const quat back = glm::conjugate( pose.mRotation );
+        JPH::StaticCompoundShapeSettings trunks;
+        for ( const auto& [foot, height] : layout.mTrunks )
+        {
+            const f32 half = height * 0.5f;
+            const vec3 middle = vec3( foot ) + vec3( 0.0f, half, 0.0f );
+            const f32 edge = min( { JPH::cDefaultConvexRadius, foot.w * 0.5f, half * 0.5f } );
+            trunks.AddShape( ToJolt( back * ( middle - pose.mPosition ) ), ToJolt( back ),
+                             new JPH::CylinderShapeSettings( half, foot.w, edge ) );
+        }
+        return trunks.Create();
     }
 
     // Upright, `height` from end to end, its centre `lift` above the origin;
@@ -2276,6 +2311,7 @@ private:
     hmap<Entity, vector<Entity>> mInside;
     // Colliders whose models load.
     hmap<Entity, AssetRef<ModelAsset>> mWaiting;
+    ScatterWatch mScatters;
     // The colliders that are parts of a body, and whose: a part's change or
     // end makes its body again.
     hmap<Entity, Entity> mPartOf;

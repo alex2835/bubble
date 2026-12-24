@@ -8,6 +8,8 @@
 struct Frame
 {
     view_projection: mat4x4f,
+    // wind.wgsl's.
+    wind: Wind,
     camera_position: vec3f,
     light_count: u32,
     // The world's time in seconds.
@@ -80,6 +82,9 @@ struct Object
     skin: u32,
     // Drawn once more for a decal: which of decals.
     decal: u32,
+    // Its material's, a byte each: the alpha under which there is no surface,
+    // how far the wind leans it, how its leaves tremble (wind.wgsl).
+    bends: u32,
 }
 
 // A material laid over the surfaces in a box, along its Z.
@@ -151,6 +156,8 @@ struct SurfaceOutput
     emissive: vec3f,
     // How much of the light from all around reaches it.
     occlusion: f32,
+    // How much of the light on its far side comes through: a leaf's.
+    translucency: f32,
 }
 
 // A white, rough dielectric with the geometry's own normal: what a
@@ -165,6 +172,7 @@ fn surface_defaults( in: SurfaceInput ) -> SurfaceOutput
     out.roughness = 0.5;
     out.emissive = vec3f( 0.0 );
     out.occlusion = 1.0;
+    out.translucency = 0.0;
     return out;
 }
 
@@ -217,10 +225,11 @@ struct Varyings
 fn vs_main( vertex: Vertex ) -> Varyings
 {
     let object = objects[vertex.object];
-    let world = object.model * vec4f( vertex.position, 1.0 );
+    let still = object.model * vec4f( vertex.position, 1.0 );
+    let world = swayed( frame.wind, still.xyz, object.model[3].xyz, object.bends );
     var out: Varyings;
-    out.clip = frame.view_projection * world;
-    out.world = world.xyz;
+    out.clip = frame.view_projection * vec4f( world, 1.0 );
+    out.world = world;
     out.normal = ( object.normal * vec4f( vertex.normal, 0.0 ) ).xyz;
     out.uv = vertex.uv;
     out.object = vertex.object;
@@ -553,11 +562,21 @@ fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) ->
         let n_dot_l = dot( n, l );
         // Turned away, or out of its range or its cone: no need to look for a
         // shadow.
-        if ( n_dot_l <= 0.0 || all( radiance <= vec3f( 0.0 ) ) )
+        if ( ( n_dot_l <= 0.0 && shaded.translucency <= 0.0 ) || all( radiance <= vec3f( 0.0 ) ) )
         {
             continue;
         }
         radiance *= light_through( light, input.position, input.normal );
+        if ( shaded.translucency > 0.0 )
+        {
+            // From behind, and more of it to who looks at the light.
+            let through = saturate( -n_dot_l ) * 0.7 + pow( saturate( dot( -v, l ) ), 4.0 ) * 0.5;
+            color += diffuse_color / pi * radiance * through * shaded.translucency;
+        }
+        if ( n_dot_l <= 0.0 )
+        {
+            continue;
+        }
         let h = normalize( l + v );
         let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );
         let specular = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
@@ -580,6 +599,39 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     shaded.albedo *= tint.rgb;
     shaded.alpha *= tint.a;
     return vec4f( light_surface( shaded, input, sky_light_reaching( in.clip.xy, near, slopes ) ), shaded.alpha );
+}
+
+// A cut-out material's: nothing where its alpha is under the object's, and
+// the edge there smooth - the alpha says how many of a pixel's samples it
+// covers.
+@fragment
+fn fs_cutout( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    let near = sky_nearness( in.world );
+    let slopes = vec2f( dpdx( near ), dpdy( near ) );
+    let input = input_at( in, front, in.uv );
+    var shaded = surface( input );
+    let object = in.object;
+    let tint = objects[object].tint;
+    let alpha = shaded.alpha * tint.a;
+    let there = ( alpha - unpack4x8unorm( objects[object].bends ).x ) / max( fwidth( alpha ), 1e-4 ) + 0.5;
+    if ( there <= 0.0 )
+    {
+        discard;
+    }
+    shaded.albedo *= tint.rgb;
+    return vec4f( light_surface( shaded, input, sky_light_reaching( in.clip.xy, near, slopes ) ), saturate( there ) );
+}
+
+// Its shadow's, and its depth's alone.
+@fragment
+fn fs_cutout_depth( in: Varyings, @builtin( front_facing ) front: bool )
+{
+    let alpha = surface( input_at( in, front, in.uv ) ).alpha * objects[in.object].tint.a;
+    if ( alpha < unpack4x8unorm( objects[in.object].bends ).x )
+    {
+        discard;
+    }
 }
 
 // The material as a decal's: over a mesh drawn once more, where the decal's

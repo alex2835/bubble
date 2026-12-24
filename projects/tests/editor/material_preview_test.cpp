@@ -7,6 +7,7 @@
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/inspector.hpp"
 #include "bubble/editor/material_preview.hpp"
+#include "bubble/types/thread.hpp"
 #include "render/gpu_helpers.hpp"
 #include <doctest.h>
 #include <imgui.h>
@@ -93,11 +94,13 @@ struct Materials
     // Refreshed until its bases and its shader have come, or failed.
     MaterialPreview& Loaded()
     {
-        for ( int frame = 0; frame < 100; ++frame )
+        // Read in the background: given its time, on a busy machine too.
+        for ( int frame = 0; frame < 5000; ++frame )
         {
             mProject->GetApp().GetJobs().RunMainQueue();
             if ( MaterialPreview& preview = Preview(); preview.TryLayout() or not preview.Error().empty() )
                 return preview;
+            this_thread::sleep_for( chrono::milliseconds( 1 ) );
         }
         FAIL( "the material's shader never came" );
         return Preview();
@@ -242,6 +245,13 @@ TEST_CASE( "The inspector edits a material's parameters and flags: a drag is one
     ui.Frame();
     CHECK( ui.At( "double_sided" ) == "true" );
     CHECK( ui.Data().IsDirty() );
+    // How much of it is cut out, on its slider.
+    ui.MoveTo( ui.Where( "cutout" ) );
+    ui.Button( true );
+    ui.Button( false );
+    ui.Frame();
+    CHECK( ui.At( "cutout" ) != "-" );
+    CHECK( ui.At( "cutout" ) != "0" );
     // Never written until it is saved.
     CHECK( ui.mFiles.at( "stone.mat" ) == cStone );
 }

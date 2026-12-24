@@ -50,6 +50,8 @@ string_view IconOf( const Scene& scene, Entity entity )
         return Icon::cRect;
     if ( scene.Has<Animator>( entity ) )
         return Icon::cAnimator;
+    if ( scene.Has<Scatter>( entity ) )
+        return Icon::cTrees;
     if ( scene.Has<Grass>( entity ) )
         return Icon::cSprout;
     if ( scene.Has<Model>( entity ) )

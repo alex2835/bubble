@@ -20,6 +20,7 @@ inline constexpr const char* cFlashlight = "\xEE\x83\x93"; // flashlight
 inline constexpr const char* cSticker = "\xEE\x8C\x82";    // sticker
 inline constexpr const char* cWind = "\xEE\x86\xB0";       // wind
 inline constexpr const char* cSprout = "\xEE\x87\xAB";     // sprout
+inline constexpr const char* cTrees = "\xEE\x8B\xB5";      // trees
 inline constexpr const char* cVideo = "\xEE\x86\xA5";      // video
 inline constexpr const char* cVolume = "\xEE\x86\xAB";     // volume-2
 inline constexpr const char* cEar = "\xEE\x8E\x82";        // ear

@@ -7,6 +7,7 @@
 #include "bubble/editor/editor_project.hpp"
 #include "bubble/editor/thumbnail_service.hpp"
 #include "bubble/render/gpu/gpu.hpp"
+#include "bubble/types/thread.hpp"
 #include "render/gpu_helpers.hpp"
 #include <doctest.h>
 
@@ -89,11 +90,13 @@ struct Pictures
     // Pumped until it has nothing waiting, or a hundred times.
     void Settle( ThumbnailService& service )
     {
-        for ( int frame = 0; frame < 100 and service.Waiting() > 0; ++frame )
+        // Read in the background: given its time, on a busy machine too.
+        for ( int frame = 0; frame < 5000 and service.Waiting() > 0; ++frame )
         {
             mProject->GetApp().GetJobs().RunMainQueue();
             mGpu->Poll();
             service.Pump();
+            this_thread::sleep_for( chrono::milliseconds( 1 ) );
         }
     }
 
