@@ -42,6 +42,7 @@ void StepBlend::Before( const Scene& scene )
 {
     BUBBLE_PROFILE_ZONE();
     mWas.clear();
+    mPut.clear();
     mOffsetsWere.clear();
     scene.ForEach<Transform>( [&]( Entity entity, const Transform& transform ) {
         mWas.push_back( Was{ entity, ParentOf( scene, entity ), transform } );
@@ -60,7 +61,8 @@ void StepBlend::After( const Scene& scene )
         // Under another parent its place is told from elsewhere: nothing
         // lies between the two.
         if ( not nowMaybe or Same( was.mTransform, *nowMaybe ) or ParentOf( scene, was.mEntity ) != was.mParent or
-             glm::distance( was.mTransform.mPosition, nowMaybe->mPosition ) > cJump )
+             glm::distance( was.mTransform.mPosition, nowMaybe->mPosition ) > cJump or
+             ranges::contains( mPut, was.mEntity ) )
             continue;
         mMoves.mTransforms.push_back( { was.mEntity, was.mTransform, *nowMaybe } );
     }
@@ -68,6 +70,12 @@ void StepBlend::After( const Scene& scene )
         if ( const auto nowMaybe = scene.Alive( entity ) ? scene.TryGet<ParentOffset>( entity ) : nullopt;
              nowMaybe and nowMaybe->mMatrix != matrix )
             mMoves.mOffsets.push_back( { entity, matrix, nowMaybe->mMatrix } );
+}
+
+void StepBlend::Put( Entity entity )
+{
+    mPut.push_back( entity );
+    erase_if( mMoves.mTransforms, [&]( const StepMoves::MovedTransform& moved ) { return moved.mEntity == entity; } );
 }
 
 void StepBlend::Clear()

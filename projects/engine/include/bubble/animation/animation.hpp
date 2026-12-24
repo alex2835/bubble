@@ -93,6 +93,41 @@ struct Lean
     f32 mTime = 0.15f;
 };
 
+// Beside an animator: the body gives where it is struck - flinch:hit - and
+// comes back: the joints under the blow up to the back turn by its lever, and
+// with a foot_ik the pelvis goes a little too, the feet staying.
+struct Flinch
+{
+    // 1 as a man of 70 kg gives.
+    f32 mAmount = 1;
+    // Seconds till it is over, about.
+    f32 mTime = 0.4f;
+    // The most a joint turns.
+    f32 mLimit = 0.6f;
+};
+
+// On a skinned model, with an animator or without: bones that hang and swing
+// after the rest - a cloak, a tail, hair, a strap. From each bone named, all
+// under it: pulled back to where the clip, or the model at rest, has them,
+// by gravity and by the level's wind, and kept out of the body they hang on
+// and of the ground under it.
+struct SpringBones
+{
+    // The first bone of each chain.
+    vector<string> mBones;
+    // 0 hangs loose, 1 keeps its shape.
+    f32 mStiffness = 0.15f;
+    // The share of its swing the air takes: 0 swings on and on, 1 none.
+    f32 mDamping = 0.25f;
+    f32 mGravity = 1;
+    f32 mWind = 1;
+    // How far a bone bends from the one it hangs from.
+    f32 mLimit = 1.2f;
+    // Meters its bones keep from the body: half the cloth's thickness.
+    f32 mRadius = 0.03f;
+    bool mCollides = true;
+};
+
 // How fast the state an animator plays moves its entity, as its clips' root
 // went in the last step: in the world, metres a second, and turning about
 // the up axis, radians a second. Nothing for a state without root motion.
@@ -126,10 +161,15 @@ public:
     // Where a joint is this frame, in the space of the model; nothing before
     // the animator plays, or for a joint its skeleton lacks.
     virtual opt<mat4> TryJoint( Entity entity, string_view joint ) const = 0;
+    // A blow at a point in the world, for its flinch: an impulse in N s, a
+    // fist's about 40. False with no flinch, or before the animator plays.
+    virtual bool TryFlinch( Entity entity, vec3 point, vec3 impulse ) = 0;
 };
 
-// "animator", "bone_attachment", "foot_ik", "look_at", "lean" and
-// "limb_ik"; AnimationWorld. The graph's logic -
+// "animator", "bone_attachment", "foot_ik", "look_at", "lean", "flinch",
+// "limb_ik" and "spring_bones"; AnimationWorld. While a ragdoll has a model,
+// its bones are the pose, and what is attached hangs on them; let go, the
+// animator eases out of how it lay. The graph's logic -
 // clips' time, transitions, events - goes on each fixed step, in
 // Phase::Physics; poses are sampled each frame between the last two steps,
 // in Phase::Animation, the models' skin poses (SkinPose) and attached

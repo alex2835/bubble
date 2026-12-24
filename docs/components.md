@@ -224,6 +224,9 @@ In scripts besides:
 
 ```
 function push(self, impulse: vector): ()
+position: vector
+velocity: vector
+facing_up: boolean
 ```
 
 ### vehicle
@@ -359,6 +362,22 @@ Beside an animator: leans the body into a start, a stop, a turn.
 | `limit` | angle | 11.46° | The most it leans |
 | `time` | number | 0.15 | Seconds over which a change of speed is felt |
 
+### flinch
+
+Beside an animator: the body gives where a script's flinch:hit strikes it.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `amount` | number | 1 | 1 as a man of 70 kg gives, 0 not at all |
+| `time` | number | 0.4 | Seconds till it is over, about |
+| `limit` | angle | 34.38° | The most a joint turns |
+
+In scripts besides:
+
+```
+function hit(self, point: vector, impulse: vector): ()
+```
+
 ### limb_ik
 
 On an entity under an animated one: pulls a hand or a foot of it here.
@@ -368,6 +387,21 @@ On an entity under an animated one: pulls a hand or a foot of it here.
 | `bone` | text |  | The end of the limb, a bone of the model: LeftHand |
 | `weight` | number | 1 | 0 leaves the limb as the clips have it |
 | `turn` | on or off | off | The hand turned as this entity is, too, from how it is in the model at rest |
+
+### spring_bones
+
+On a skinned model: bones that swing after the rest - a cloak, a tail, hair.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `bones` | list, each a text |  | The first bone of each chain: all under it swings |
+| `stiffness` | number | 0.15 | 0 hangs loose, 1 keeps its shape |
+| `damping` | number | 0.25 | 0 swings on and on, 1 stops at once |
+| `gravity` | number | 1 | The share of the world's; 0 for none |
+| `wind` | number | 1 | How much the level's wind takes it |
+| `limit` | angle | 68.75° | How far a bone bends from the one it hangs from |
+| `radius` | number | 0.03 | Meters it keeps from the body: half the cloth's thickness |
+| `collides` | on or off | on | Kept out of the body it hangs on, and of the ground under it |
 
 ### bone_attachment
 

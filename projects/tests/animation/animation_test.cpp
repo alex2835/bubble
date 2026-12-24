@@ -15,6 +15,7 @@
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_declarations.hpp"
 #include "bubble/scripts/script_module.hpp"
+#include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
 #include "bubble/world/world.hpp"
 #include "log_watch.hpp"
@@ -40,7 +41,8 @@ struct AnimationFixture
                            mApp.GetJobs() };
     vector<string> mRecorded;
 
-    AnimationFixture()
+    // With the physics it comes before the animation, as the engine has them.
+    explicit AnimationFixture( bool physics = false )
     {
         RegisterScriptLoader( mAssets );
         RegisterModelLoader( mAssets );
@@ -59,6 +61,8 @@ struct AnimationFixture
                                                         .mProgress = {},
                                                         .mSaves = {},
                                                         .mGameVersion = {} } ) );
+        if ( physics )
+            mApp.AddModule( PhysicsModule( mAssets ) );
         mApp.AddModule( AnimationModule( mAssets ) );
     }
 
@@ -538,9 +542,8 @@ struct BodyFixture : AnimationFixture
     AssetId mModel;
     AssetId mGraph;
 
-    BodyFixture()
+    BodyFixture() : AnimationFixture( true )
     {
-        mApp.AddModule( PhysicsModule( mAssets ) );
         mModel = ImportModel( "models/body.glb", RigGlb( { { "Hips", -1, vec3( 0, 0.9f, 0 ) },
                                                            { "Spine", 0, vec3( 0, 0.2f, 0 ) },
                                                            { "Head", 1, vec3( 0, 0.4f, 0 ) },
@@ -553,6 +556,19 @@ struct BodyFixture : AnimationFixture
                                                            { "RightFoot", 8, vec3( 0, -0.4f, -0.02f ) },
                                                            { "RightToeBase", 9, vec3( 0, -0.05f, 0.15f ) } } ) );
         mGraph = Graph( "anims/stand.anim", R"({ "states": { "stand": { "clip": "stand" } } })" );
+    }
+
+    // Where a joint is drawn, in the world, with no animator to ask.
+    vec3 SkinnedAt( World& world, Entity entity, AssetId modelId, string_view name )
+    {
+        const auto model = mAssets.LoadNow<ModelAsset>( modelId );
+        const vector<ModelJoint>& joints = model.TryGet()->mJoints;
+        const auto found = ranges::find( joints, name, &ModelJoint::mName );
+        REQUIRE( found != joints.end() );
+        const mat4 pose =
+            world.GetScene().Get<SkinPose>( entity ).mMatrices[static_cast<size_t>( found - joints.begin() )] *
+            glm::inverse( found->mInverseBind );
+        return vec3( ComputeWorldMatrix( world.GetScene(), entity ) * pose[3] );
     }
 
     static void Ground( Scene& scene, string_view name, vec3 top, vec3 size, vec3 rotation = vec3( 0.0f ) )
@@ -720,6 +736,249 @@ TEST_CASE( "limb_ik brings a foot to its entity, as much as its weight, and says
     world.GetScene().Get<LimbIk>( pedal ).mBone = "LeftFin";
     f.Frames( world, 3 );
     CHECK( log.Saw( LogLevel::Error, { "limb_ik", "has no joint LeftFin (joints: " } ) );
+}
+
+TEST_CASE(
+    "A ragdoll's bones are the animator's pose: what is attached hangs on them, and let go it rises out of them" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph, vec3( 0, 0, 0 ) );
+    scene.Add<Ragdoll>( body );
+    BodyFixture::Ground( scene, "ground", vec3( 0 ), vec3( 20, 1, 20 ) );
+    const Entity hat = AnimationFixture::Place( scene, "hat", Transform{}, body );
+    scene.Add<BoneAttachment>( hat, BoneAttachment{ .mBone = "Head" } );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 3 );
+    const auto hatAt = [&] { return vec3( ComputeWorldMatrix( world.GetScene(), hat )[3] ); };
+    const auto activate = [&]( bool active ) {
+        const ComponentTypes& types = f.mApp.GetComponentTypes();
+        REQUIRE( types.TrySetField( world.GetScene(), body, *types.TryFind( "ragdoll"_n ),
+                                    *FieldPath::TryParse( "active" ), MetaAny( active ) ) );
+    };
+    CHECK( hatAt().y == doctest::Approx( 1.5f ).epsilon( 0.01 ) );
+    CHECK_FALSE( world.Get<PhysicsWorld>().TryRagdollLies( body ) );
+
+    activate( true );
+    f.Frames( world, 1 );
+    REQUIRE( world.Get<PhysicsWorld>().TryPushRagdoll( body, vec3( 0, 0, -150 ) ) );
+    f.Frames( world, 180 );
+    const vec3 fallen = hatAt();
+    CHECK( fallen.y < 0.6f );
+    CHECK( glm::distance( fallen, BodyFixture::At( world, body, "Head" ) ) < 1e-3f );
+    const auto liesMaybe = world.Get<PhysicsWorld>().TryRagdollLies( body );
+    REQUIRE( liesMaybe );
+    CHECK( glm::distance( liesMaybe->mPosition, BodyFixture::At( world, body, "Hips" ) ) < 0.02f );
+
+    // Let go: the first frame where it lay, though its entity has gone there
+    // and the clip stands; then up to the clip, with no jump on the way.
+    activate( false );
+    f.Frames( world, 1 );
+    CHECK( glm::distance( hatAt(), fallen ) < 0.1f );
+    vec3 last = hatAt();
+    f32 most = 0;
+    for ( u32 frame = 0; frame < 40; ++frame )
+    {
+        f.Frames( world, 1 );
+        most = glm::max( most, glm::distance( hatAt(), last ) );
+        last = hatAt();
+    }
+    CHECK( most < 0.25f );
+    CHECK( last.y - BodyFixture::At( world, body, "Hips" ).y == doctest::Approx( 0.6f ).epsilon( 0.01 ) );
+    CHECK_FALSE( world.GetScene().Has<RagdollPose>( body ) );
+}
+
+TEST_CASE( "flinch gives the way it is struck, from the blow's height, and comes back" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph, vec3( 3, 0, 0 ) );
+    scene.Add<Flinch>( body );
+    scene.Add<FootIk>( body );
+    BodyFixture::Ground( scene, "ground", vec3( 0 ), vec3( 20, 1, 20 ) );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 30 );
+    const vec3 head = BodyFixture::At( world, body, "Head" );
+    const vec3 foot = BodyFixture::At( world, body, "LeftFoot" );
+    const vec3 hips = BodyFixture::At( world, body, "Hips" );
+    REQUIRE( world.Get<AnimationWorld>().TryFlinch( body, vec3( 3, 1.4f, 0.1f ), vec3( 0, 0, -60 ) ) );
+    f32 back = 0;
+    f32 pelvis = 0;
+    for ( u32 frame = 0; frame < 20; ++frame )
+    {
+        f.Frames( world, 1 );
+        back = glm::min( back, BodyFixture::At( world, body, "Head" ).z - head.z );
+        pelvis = glm::min( pelvis, BodyFixture::At( world, body, "Hips" ).z - hips.z );
+        CHECK( glm::distance( BodyFixture::At( world, body, "LeftFoot" ), foot ) < 0.01f );
+    }
+    CHECK( back < -0.05f );
+    CHECK( back > -0.4f );
+    CHECK( pelvis < -0.01f );
+    f.Frames( world, 60 );
+    CHECK( glm::distance( BodyFixture::At( world, body, "Head" ), head ) < 0.005f );
+
+    world.GetScene().Remove<Flinch>( body );
+    CHECK_FALSE( world.Get<AnimationWorld>().TryFlinch( body, vec3( 3, 1.4f, 0 ), vec3( 0, 0, -60 ) ) );
+}
+
+TEST_CASE( "spring_bones hang and swing with no animator, keep their length, and stay out of the body" )
+{
+    BodyFixture f;
+    LogWatch log;
+    // A tail straight back at rest, 30 cm a bone.
+    const AssetId tail = f.ImportModel( "models/tail.glb", RigGlb( { { "Root", -1, vec3( 0, 0, 0 ) },
+                                                                     { "TailA", 0, vec3( 0, 0, -0.1f ) },
+                                                                     { "TailB", 1, vec3( 0, 0, -0.3f ) },
+                                                                     { "TailC", 2, vec3( 0, 0, -0.3f ) } } ) );
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph, vec3( 0, 0, 0 ) );
+    const Entity cloak =
+        AnimationFixture::Place( scene, "tail", Transform{ .mPosition = vec3( 0, 1.2f, -0.05f ) }, body );
+    scene.Add<Model>( cloak, Model{ .mAsset = tail, .mMaterials = {}, .mTint = {} } );
+    scene.Add<SpringBones>( cloak,
+                            SpringBones{ .mBones = { "TailA" }, .mStiffness = 0, .mLimit = 3, .mCollides = false } );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 1 );
+    const auto at = [&]( string_view joint ) { return f.SkinnedAt( world, cloak, tail, joint ); };
+    // Out where the model has it, falling.
+    CHECK( at( "TailC" ).z == doctest::Approx( -0.75f ).epsilon( 0.02 ) );
+    f.Frames( world, 240 );
+    CHECK( at( "TailC" ).y == doctest::Approx( 0.6f ).epsilon( 0.03 ) );
+    CHECK( glm::distance( at( "TailB" ), at( "TailC" ) ) == doctest::Approx( 0.3f ).epsilon( 0.001 ) );
+    // Its entity hurried forward leaves it behind.
+    world.GetScene().Get<Transform>( body ).mPosition.z = 0.5f;
+    f.Frames( world, 2 );
+    CHECK( at( "TailC" ).z < 0.2f );
+    f.Frames( world, 240 );
+    CHECK( at( "TailC" ).z == doctest::Approx( 0.35f ).epsilon( 0.1 ) );
+    // Nothing of it moves while the game stands, though its frames go on.
+    world.GetScene().Get<Transform>( body ).mPosition.z = 0;
+    f.Frames( world, 3 );
+    world.SetPaused( true );
+    const vec3 stood = at( "TailC" );
+    f.Frames( world, 30 );
+    CHECK( glm::distance( at( "TailC" ), stood ) < 1e-4f );
+    world.SetPaused( false );
+    f.Frames( world, 240 );
+    // Stiff, it stands out again.
+    world.GetScene().Get<SpringBones>( cloak ).mStiffness = 1;
+    f.Frames( world, 120 );
+    CHECK( at( "TailC" ).z < -0.2f );
+
+    world.GetScene().Get<SpringBones>( cloak ).mBones = { "TailZ" };
+    f.Frames( world, 3 );
+    CHECK( log.Saw( LogLevel::Error, { "spring_bones", "has no joint TailZ (joints: " } ) );
+}
+
+TEST_CASE( "Swinging bones lie on the ground when what they hang from is by it" )
+{
+    BodyFixture f;
+    const AssetId strap = f.ImportModel( "models/strap.glb", RigGlb( { { "Root", -1, vec3( 0 ) },
+                                                                       { "A", 0, vec3( 0, -0.05f, 0 ) },
+                                                                       { "B", 1, vec3( 0, -0.3f, 0 ) },
+                                                                       { "C", 2, vec3( 0, -0.3f, 0 ) } } ) );
+    Scene scene;
+    // In a character's way: his own capsule is not the ground.
+    const Entity wearer = AnimationFixture::Place( scene, "wearer", Transform{} );
+    scene.Add<CharacterController>( wearer );
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph );
+    REQUIRE( TrySetParent( scene, body, wearer ) );
+    const Entity entity =
+        AnimationFixture::Place( scene, "strap", Transform{ .mPosition = vec3( 0.02f, 0.4f, 0 ) }, body );
+    scene.Add<Model>( entity, Model{ .mAsset = strap, .mMaterials = {}, .mTint = {} } );
+    scene.Add<SpringBones>( entity, SpringBones{ .mBones = { "A" }, .mStiffness = 0, .mLimit = 3, .mRadius = 0.02f } );
+    BodyFixture::Ground( scene, "ground", vec3( 0 ), vec3( 20, 1, 20 ) );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 120 );
+    CHECK( f.SkinnedAt( world, entity, strap, "C" ).y > 0.0f );
+    CHECK( f.SkinnedAt( world, entity, strap, "C" ).y < 0.1f );
+
+    // Fallen, his own bones are not it either: it lies where he does.
+    scene = Scene{};
+    const Entity fallen = AnimationFixture::Animated( scene, f.mModel, f.mGraph );
+    scene.Add<Ragdoll>( fallen, Ragdoll{ .mActive = true } );
+    const Entity worn = AnimationFixture::Place( scene, "strap", Transform{}, fallen );
+    scene.Add<BoneAttachment>( worn, BoneAttachment{ .mBone = "Head" } );
+    scene.Add<Model>( worn, Model{ .mAsset = strap, .mMaterials = {}, .mTint = {} } );
+    scene.Add<SpringBones>( worn, SpringBones{ .mBones = { "A" }, .mStiffness = 0, .mLimit = 3, .mRadius = 0.02f } );
+    BodyFixture::Ground( scene, "ground", vec3( 0 ), vec3( 20, 1, 20 ) );
+    World lying( f.mApp, std::move( scene ) );
+    f.Settle( lying );
+    f.Frames( lying, 240 );
+    CHECK( BodyFixture::At( lying, fallen, "Head" ).y < 0.5f );
+    CHECK( f.SkinnedAt( lying, worn, strap, "C" ).y > 0.0f );
+}
+
+TEST_CASE( "A shake dies out along a chain of springs, at any frame rate alike" )
+{
+    BodyFixture f;
+    vector<RigJoint> rope{ { "Root", -1, vec3( 0 ) }, { "R0", 0, vec3( 0, -0.05f, 0 ) } };
+    i32 link = 1;
+    for ( const string_view name : { "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8" } )
+        rope.push_back( { name, link++, vec3( 0, -0.15f, 0 ) } );
+    const AssetId model = f.ImportModel( "models/rope.glb", RigGlb( rope ) );
+    const auto swung = [&]( u32 framesPerSecond ) {
+        Scene scene;
+        const Entity holder = AnimationFixture::Place( scene, "holder", Transform{} );
+        const Entity entity =
+            AnimationFixture::Place( scene, "rope", Transform{ .mPosition = vec3( 0, 3, 0 ) }, holder );
+        scene.Add<Model>( entity, Model{ .mAsset = model, .mMaterials = {}, .mTint = {} } );
+        scene.Add<SpringBones>( entity,
+                                SpringBones{ .mBones = { "R0" }, .mStiffness = 0, .mDamping = 0.15f, .mLimit = 3 } );
+        World world( f.mApp, std::move( scene ) );
+        f.Settle( world );
+        // Shaken two centimeters, as fast as a link of it swings.
+        f32 most = 0;
+        for ( u32 frame = 0; frame < framesPerSecond * 4; ++frame )
+        {
+            const f32 time = static_cast<f32>( frame ) / static_cast<f32>( framesPerSecond );
+            world.GetScene().Get<Transform>( holder ).mPosition.x = 0.02f * sin( 8.0f * time );
+            f.mApp.GetJobs().RunMainQueue();
+            world.Frame( 1.0 / framesPerSecond );
+            most = glm::max( most, abs( f.SkinnedAt( world, entity, model, "R8" ).x ) );
+        }
+        return most;
+    };
+    const f32 at60 = swung( 60 );
+    CHECK( at60 < 0.12f );
+    CHECK( swung( 30 ) < 0.12f );
+    CHECK( swung( 144 ) == doctest::Approx( at60 ).epsilon( 0.35 ) );
+}
+
+TEST_CASE( "A swinging bone lies on the body it hangs on rather than go into it" )
+{
+    BodyFixture f;
+    // Its bone level and its skin a corner off it: as thick as that.
+    const AssetId log = f.ImportModel(
+        "models/log.glb", RigGlb( { { "Log", -1, vec3( 0, 0, 0 ) }, { "LogEnd", 0, vec3( 0, 0, -1 ) } } ) );
+    const AssetId tail = f.ImportModel( "models/strap.glb", RigGlb( { { "Root", -1, vec3( 0, 0, 0 ) },
+                                                                      { "StrapA", 0, vec3( 0.1f, 0, 0 ) },
+                                                                      { "StrapB", 1, vec3( 0.3f, 0, 0 ) } } ) );
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, log, f.mGraph );
+    // Over it and across, its free end swinging down through where it is.
+    const Entity strap =
+        AnimationFixture::Place( scene, "strap", Transform{ .mPosition = vec3( -0.35f, 0.15f, -0.5f ) }, body );
+    scene.Add<Model>( strap, Model{ .mAsset = tail, .mMaterials = {}, .mTint = {} } );
+    scene.Add<SpringBones>( strap,
+                            SpringBones{ .mBones = { "StrapA" }, .mStiffness = 0, .mLimit = 3, .mRadius = 0.1f } );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    const auto end = [&] { return f.SkinnedAt( world, strap, tail, "StrapB" ); };
+    f32 nearest = 1;
+    for ( u32 frame = 0; frame < 120; ++frame )
+    {
+        f.Frames( world, 1 );
+        nearest = glm::min( nearest, glm::length( vec2( end().x, end().y ) ) );
+    }
+    CHECK( nearest > 0.09f );
+    world.GetScene().Get<SpringBones>( strap ).mCollides = false;
+    f.Frames( world, 120 );
+    CHECK( end().y == doctest::Approx( -0.15f ).epsilon( 0.05 ) );
 }
 
 TEST_CASE( "lean tips the body into a start and has it upright again at an even pace" )

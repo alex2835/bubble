@@ -184,7 +184,9 @@ struct VehicleWheel
 
 // A skinned model's bones as bodies. Off, its animator poses it; on, they
 // fall and tumble from the pose they had - a fall, a death -, and the model
-// is drawn as they lie, the entity itself staying where it is. A bone is a
+// is drawn as they lie, the entity itself staying where it is. Under a
+// character_controller they begin as fast as it goes, and it does not meet
+// them. A bone is a
 // capsule from its joint to the child joint that goes on its way; a bone
 // shorter than `min_bone` - a finger, a toe - rides on the one above. A bone
 // named as Mixamo names them - spine, neck, head, shoulder, arm, forearm,
@@ -203,6 +205,15 @@ struct Ragdoll
     f32 mMinBone = 0.06f;
     f32 mSwing = 0.7f;
     f32 mTwist = 0.4f;
+};
+
+// How an active ragdoll lies: where its pelvis is, how fast all of it goes,
+// and whether it is on its back.
+struct RagdollLies
+{
+    vec3 mPosition{ 0.0f };
+    vec3 mVelocity{ 0.0f };
+    bool mFacingUp = true;
 };
 
 // What a vehicle's gauges show.
@@ -296,6 +307,8 @@ public:
     // switched on just now is pushed as its bones are made: false when it is
     // not on.
     virtual bool TryPushRagdoll( Entity entity, vec3 impulse ) = 0;
+    // None while its ragdoll is not on, or its bones are not made yet.
+    virtual opt<RagdollLies> TryRagdollLies( Entity entity ) = 0;
 };
 
 // The colliders, collision, rigid_body, character_controller and joint on Jolt, stepped in

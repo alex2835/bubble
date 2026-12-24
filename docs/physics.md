@@ -258,7 +258,65 @@ end
 ```
 
 Когда рэгдолл выключают, сущность встаёт там, где лежит таз, и анимация
-продолжается оттуда.
+продолжается оттуда: поза плавно переходит из той, в которой он лежал. Меч,
+плащ и всё, что висит на костях по `bone_attachment`, падает вместе с ним.
+
+### Рецепт: упал и встал
+
+Нужны два клипа, со спины и с живота, и два состояния в графе, в которые ведут
+переходы от `*` по триггерам:
+
+```json anim
+{
+  "parameters": { "rise_back": "trigger", "rise_front": "trigger" },
+  "entry": "idle",
+  "states": {
+    "idle": { "clip": "idle_loop" },
+    "rise_back": { "clip": "lay_to_idle", "loop": false },
+    "rise_front": { "clip": "lay_front_to_idle", "loop": false }
+  },
+  "transitions": [
+    { "from": "*", "to": "rise_back", "when": "rise_back", "duration": 0.45, "interrupt": true },
+    { "from": "*", "to": "rise_front", "when": "rise_front", "duration": 0.45, "interrupt": true },
+    { "from": "rise_back", "to": "idle", "exit_time": 0.95, "duration": 0.25 },
+    { "from": "rise_front", "to": "idle", "exit_time": 0.95, "duration": 0.25 }
+  ]
+}
+```
+
+Скрипт ждёт, пока тело затихнет, и смотрит, как оно лежит:
+
+```luau
+local L = locals { l_still = 0 }
+type Self = typeof( L ) & { entity: entity }
+
+function on_fixed_update( self: Self, dt: number )
+    local ragdoll = self.entity.ragdoll
+    if not ragdoll.active then
+        return
+    end
+    local still = vector.magnitude( ragdoll.velocity ) < 0.4
+    self.l_still = if still then self.l_still + dt else 0
+    if self.l_still > 0.7 then
+        self.l_still = 0
+        local up = ragdoll.facing_up
+        ragdoll.active = false
+        self.entity.animator:trigger( if up then "rise_back" else "rise_front" )
+    end
+end
+```
+
+`ragdoll.facing_up` спрашивайте до выключения: после него лежать уже некому.
+Клип со спины начинается ногами вперёд, с живота - головой вперёд: туда
+сущность и повёрнута, когда встаёт.
+
+Если тело - ребёнок сущности с `character_controller`, пока оно лежит, держите
+контроллер у `ragdoll.position`, тогда и камера поедет за ним. Свои кости
+контроллеру не мешают. Готовый пример - `man_walk.luau` и `man_body.luau` в
+проекте `features`.
+
+Слабый удар ронять не должен: для него есть
+[flinch](animation.md#рецепт-тело-поддаётся-удару).
 
 Колени, локти и шея сгибаются как у человека, если кости названы как в Mixamo.
 Для других скелетов пределы одни на все кости: `ragdoll.swing` и

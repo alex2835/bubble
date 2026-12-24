@@ -36,6 +36,8 @@ public:
     // The step the frame is shown by begins, and is done.
     void Before( const Scene& scene );
     void After( const Scene& scene );
+    // The step put it where it is.
+    void Put( Entity entity );
     // Nothing moved: what is there is shown as it is.
     void Clear();
 
@@ -71,6 +73,7 @@ private:
     bool mShowing = false;
     // Kept between frames for their room.
     vector<Was> mWas;
+    vector<Entity> mPut;
     vector<pair<Entity, mat4>> mOffsetsWere;
     vector<ShownTransform> mShownTransforms;
     vector<ShownOffset> mShownOffsets;

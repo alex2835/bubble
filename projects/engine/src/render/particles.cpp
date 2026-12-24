@@ -35,15 +35,6 @@ vec3 Whirls( vec3 place, f32 time )
     return flow( big ) * 0.55f + flow( small ) * 0.3f;
 }
 
-// The wind's speed at a place: its gusts as wind.wgsl's, but straight.
-vec3 WindAt( const RenderWind& wind, vec3 place )
-{
-    const f32 along = glm::dot( vec2( place.x, place.z ) - wind.mTravel, wind.mWay );
-    const f32 wave = 0.5f + 0.5f * sin( cTurn * along / wind.mGustSize );
-    const f32 push = wind.mStrength * ( 1.0f - wind.mGusts + wind.mGusts * wave * wave * 2.2f );
-    return vec3( wind.mWay.x, 0.0f, wind.mWay.y ) * push * cWind;
-}
-
 // Evenly over the part of a sphere within `spread` of +Y.
 vec3 WayUp( Random& random, f32 spread )
 {
@@ -358,5 +349,13 @@ void ParticleWorld::Advance( f32 dt, RenderScene& scene )
         }
         Show( system, particles, world, entity, scene );
     } );
+}
+
+vec3 WindAt( const RenderWind& wind, vec3 place )
+{
+    const f32 along = glm::dot( vec2( place.x, place.z ) - wind.mTravel, wind.mWay );
+    const f32 wave = 0.5f + 0.5f * sin( cTurn * along / wind.mGustSize );
+    const f32 push = wind.mStrength * ( 1.0f - wind.mGusts + wind.mGusts * wave * wave * 2.2f );
+    return vec3( wind.mWay.x, 0.0f, wind.mWay.y ) * push * cWind;
 }
 }

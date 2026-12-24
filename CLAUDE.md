@@ -70,7 +70,8 @@ projects/engine/include/bubble/
                               TextureAsset (mip levels in RGBA8 or BC7, its bytes "BTEX", ToRgba8, RegisterTextureLoader), ModelAsset
                               (meshes: vertices, a skin's joints and weights beside them, LOD levels sharing them,
                               the material each has of its own - mMaterialId, from the .import -, the box; the joints - name, rest, inverse bind -; "BMDL", RegisterModelLoader;
-                              SkinPose: a skinned model's matrices this frame, runtime); FontAsset (an MSDF atlas -
+                              SkinPose: a skinned model's matrices this frame, runtime; RagdollPose: its joints as its
+                              ragdoll lies, for the animator); FontAsset (an MSDF atlas -
                               a TextureAsset of data -, metrics, glyphs, kerning; "BFNT", RegisterFontLoader);
                               MakeBox/MakePlane/MakeSphere (models made in code); ShaderAsset (a material's WGSL),
                               MaterialAsset (.mat JSON: shader or base, double_sided, transparent, cutout - an alpha under which
@@ -93,7 +94,11 @@ projects/engine/include/bubble/
                               "layers": machines of their own over the body's, by a mask of joints or additive -
                               src/animation/pose_layers -; a blend along one parameter or two - param_y, gradient
                               bands -; limb_ik: a hand or a foot brought to its entity, a descendant of the animated
-                              one, after bone_attachments are placed; foot_ik, look_at, lean: the pose corrected each frame on the
+                              one, after bone_attachments are placed; flinch: the body gives under a blow - flinch:hit -;
+                              spring_bones (src/animation/spring_bones): cloaks and tails, chains whose bones pull at each
+                              other both ways, out of the wearer's capsules and off the ground, last of all, with no
+                              animator too; a ragdoll's animator takes RagdollPose for its pose, and rises out of it;
+                              foot_ik, look_at, lean: the pose corrected each frame on the
                               main thread, for the eye alone - src/animation/body_pose, the ground asked of PhysicsWorld -
     input/                    controls (Key by USB HID usage - SDL's scancodes -, mouse and gamepad buttons, axes; their
                               snake_case names), InputEvent (the engine's own: keys, mouse, touches as shares of the
@@ -128,7 +133,8 @@ projects/engine/include/bubble/
                               raycast, sphere_cast and overlap_sphere take layers to miss); ragdoll (physics_ragdoll: a skinned
                               model's bones as capsules - ModelJoint::mParent - held by a human's limits by Mixamo's bone names -
                               knees and elbows one-way hinges, facing from the toe - or swing/twist; on from the
-                              pose it had, SkinPose written in Phase::Transforms after the animator's, push; let go, its entity
+                              pose it had, RagdollPose and SkinPose written in Phase::Animation before the animator, push; position, velocity,
+                              facing_up to know when to get up; a character passes through the bones under it; let go, its entity
                               stands where the pelvis lies - on the ground under it, turned about the up: StandingPose -);
                               stepped in Phase::Physics on one thread, what moved written into transforms, contacts as
                               ScriptCalls to on_collision; PhysicsWorld (a service: raycast, sphere_cast, overlap_sphere,
@@ -228,7 +234,7 @@ projects/engine/include/bubble/
                               parent's - density, scales, groves, lean, sink, seed -; PlacesOf works them out from the fields and
                               the ground alone, ScatterModule - before navigation and physics, in the editor too - keeps an
                               entity's ScatterRuntime, a shared ScatterLayout, in step; the Renderer makes items of its cells near
-                              the eye; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (a
+                              the eye; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (WindAt: how it blows at a place; a
                               world's first: along its -Z over the ground, gusts in waves; RenderWind keeps how far
                               they have gone, by the frames' time, in the editor too), decal (a
                               material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take none); RenderModule gathers them each frame into RenderScene (items,
@@ -294,7 +300,7 @@ projects/engine/include/bubble/
                               modules: data events - added, changed, removed - delivered at the world's turns, before a step's physics too, the
                               frame's phases in one list, FixedClock, StepBlend - the phases find what the last step moved
                               Alpha() of the way, in Transform itself, so scripts read what is drawn; back after them, what
-                              they set staying; AtStep for a module that builds from the steps' own -, Services by type, Events queued - delivered
+                              they set staying; PutThere: an entity put somewhere, shown there at once; AtStep for a module that builds from the steps' own -, Services by type, Events queued - delivered
                               after each step's physics and before the frame's phases, a paused world's too -;
                               Snapshot/Restore - runtime built again from the data, a module's own state through
                               Module::TrySnapshot/Restoring/Restored -, WorldInput: the actions a step and a frame

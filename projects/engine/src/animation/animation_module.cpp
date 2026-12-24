@@ -7,6 +7,7 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/profile.hpp"
 #include "bubble/physics/physics.hpp"
+#include "bubble/render/render_scene.hpp"
 #include "bubble/scene/component_types.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
@@ -19,6 +20,7 @@
 #include "inertialization.hpp"
 #include "ozz_assets.hpp"
 #include "pose_layers.hpp"
+#include "spring_bones.hpp"
 #include <cstring>
 #include <ozz/animation/runtime/blending_job.h>
 #include <ozz/animation/runtime/local_to_model_job.h>
@@ -178,6 +180,9 @@ struct PoseBuffers
     u32 mHistory = 0;
     f32 mLastDt = 0;
     Inertializer mInertializer;
+    // Out of a ragdoll: eased from how it lay, unless a state just entered
+    // eases it.
+    bool mLay = false;
     // The graph state's mEntered the pose last saw.
     u32 mSeenEntered = 0;
     bool mSampledOnce = false;
@@ -231,6 +236,24 @@ struct AnimatorRuntime
     opt<BodyJoints> mBodyJointsMaybe;
     BodyState mBody;
     string mBodyLogged;
+};
+
+// Spring bones' runtime: the chains of its model, and where they swing.
+struct SpringRuntime
+{
+    AssetRef<ModelAsset> mModel;
+    u32 mVersion = 0;
+    vector<string> mBones;
+    vector<SpringJoint> mChain;
+    // Its own model's, that its chains keep out of.
+    vector<BodyCapsule> mOwn;
+    // The animated body's it hangs on.
+    AssetId mBodyId;
+    u32 mBodyVersion = 0;
+    vector<BodyCapsule> mBody;
+    SpringState mState;
+    // Its joints this frame, with no animator to have them.
+    vector<mat4> mPoses;
 };
 
 // One animator as a snapshot keeps it.
@@ -314,6 +337,13 @@ public:
         world.OnRemoved<BoneAttachment>( [this]( Entity entity ) {
             mWorld.GetScene().Remove<ParentOffset>( entity );
             mAttachmentLogged.erase( entity );
+        } );
+        world.OnRemoved<SpringBones>( [this]( Entity entity ) {
+            Scene& scene = mWorld.GetScene();
+            scene.Remove<SpringRuntime>( entity );
+            mAttachmentLogged.erase( entity );
+            if ( not scene.Has<AnimatorRuntime>( entity ) )
+                scene.Remove<SkinPose>( entity );
         } );
         world.OnRemoved<LimbIk>( [this]( Entity entity ) { mAttachmentLogged.erase( entity ); } );
         world.AddStep( Phase::Physics, [this]( f32 dt ) { Step( dt ); } );
@@ -448,6 +478,23 @@ public:
         if ( not jointMaybe )
             return nullopt;
         return runtimeMaybe->mPose->mModels[*jointMaybe];
+    }
+
+    bool TryFlinch( Entity entity, vec3 point, vec3 impulse ) override
+    {
+        Scene& scene = mWorld.GetScene();
+        const auto flinchMaybe = scene.TryGet<Flinch>( entity );
+        const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( entity );
+        if ( not flinchMaybe or not runtimeMaybe or not runtimeMaybe->mReady or not runtimeMaybe->mPose or
+             not runtimeMaybe->mPose->mSampledOnce )
+            return false;
+        Strike( *flinchMaybe, point, impulse,
+                BodyFrame{ .mJoints = runtimeMaybe->mModel.TryGet()->mJoints,
+                           .mPoses = runtimeMaybe->mPose->mModels,
+                           .mWorld = ComputeWorldMatrix( scene, entity ),
+                           .mDt = 0 },
+                runtimeMaybe->mBody );
+        return true;
     }
 
 private:
@@ -805,17 +852,39 @@ private:
     // hangs on joints.
     void Pose( f32 dt )
     {
+        // Nothing swings on or eases while the game stands.
+        if ( mWorld.Paused() )
+            dt = 0;
         BUBBLE_PROFILE_ZONE_NAMED( "Animation: pose" );
         Scene& scene = mWorld.GetScene();
         mPosing.clear();
+        mFallen.clear();
         for ( const Entity entity : scene.EntitiesWith<Animator>() )
         {
             const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( entity );
             if ( not runtimeMaybe )
                 continue;
+            const auto fallenMaybe = scene.TryGet<RagdollPose>( entity );
+            const bool fallen = fallenMaybe and fallenMaybe->mActive;
             if ( Prepare( entity, *runtimeMaybe ) )
+            {
+                PoseBuffers& pose = *runtimeMaybe->mPose;
+                if ( fallen and fallenMaybe->mPoses.size() == pose.mModels.size() )
+                {
+                    pose.mModels = fallenMaybe->mPoses;
+                    pose.mSampledOnce = true;
+                    mFallen.push_back( entity );
+                    continue;
+                }
+                if ( fallenMaybe )
+                {
+                    if ( fallenMaybe->mPoses.size() == pose.mModels.size() )
+                        RiseFrom( *fallenMaybe, entity, *runtimeMaybe );
+                    scene.Remove<RagdollPose>( entity );
+                }
                 mPosing.push_back( entity );
-            else
+            }
+            else if ( not fallen )
                 scene.Remove<SkinPose>( entity );
         }
         // The scene only read on the pool: each animator writes its own
@@ -836,6 +905,10 @@ private:
         Attach();
         if ( ReachForTargets() )
             Attach();
+        if ( Swing( dt ) )
+            Attach();
+        // One that fell too: what hangs on it swings.
+        mPosing.insert( mPosing.end(), mFallen.begin(), mFallen.end() );
         for ( const Entity entity : mPosing )
         {
             const AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );
@@ -846,6 +919,213 @@ private:
             for ( size_t j = 0; j < model.mJoints.size(); ++j )
                 skin.mMatrices[j] = runtime.mPose->mModels[j] * model.mJoints[j].mInverseBind;
         }
+    }
+
+    // An animator's pose begins again from how its ragdoll lay, where its
+    // entity stands now.
+    void RiseFrom( const RagdollPose& lay, Entity entity, AnimatorRuntime& runtime )
+    {
+        runtime.mBody = BodyState{};
+        const mat4 world = ComputeWorldMatrix( mWorld.GetScene(), entity );
+        if ( abs( glm::determinant( mat3( world ) ) ) < 1e-12f )
+            return;
+        const mat4 moved = glm::inverse( world ) * lay.mPlace;
+        const vector<ModelJoint>& joints = runtime.mModel.TryGet()->mJoints;
+        PoseBuffers& pose = *runtime.mPose;
+        for ( size_t j = 0; j < joints.size(); ++j )
+        {
+            const i32 parent = joints[j].mParent;
+            mat4 local =
+                parent < 0 ? lay.mPoses[j] : glm::inverse( lay.mPoses[static_cast<size_t>( parent )] ) * lay.mPoses[j];
+            if ( j == lay.mFirst )
+                local = ( parent < 0 ? mat4( 1.0f ) : glm::inverse( lay.mPoses[static_cast<size_t>( parent )] ) ) *
+                        moved * lay.mPoses[j];
+            JointPose& joint = pose.mPrevious[j];
+            joint.mTranslation = vec3( local[3] );
+            mat3 axes( local );
+            for ( i32 axis = 0; axis < 3; ++axis )
+            {
+                joint.mScale[axis] = glm::length( axes[axis] );
+                axes[axis] /= max( joint.mScale[axis], 1e-8f );
+            }
+            joint.mRotation = glm::normalize( glm::quat_cast( axes ) );
+        }
+        // Lying still, as far as the easing goes.
+        pose.mHistory = 1;
+        pose.mLay = true;
+    }
+
+    // The capsules of a model, kept until it changes.
+    static vector<WorldCapsule> InWorld( const vector<BodyCapsule>& capsules,
+                                         span<const mat4> poses,
+                                         const mat4& world )
+    {
+        vector<WorldCapsule> placed;
+        const f32 scale = glm::length( vec3( world[1] ) );
+        for ( const BodyCapsule& capsule : capsules )
+        {
+            const mat4 joint = world * poses[capsule.mJoint];
+            placed.push_back( WorldCapsule{ .mFrom = vec3( joint * vec4( capsule.mFrom, 1.0f ) ),
+                                            .mTo = vec3( joint * vec4( capsule.mTo, 1.0f ) ),
+                                            .mRadius = capsule.mRadius * scale } );
+        }
+        return placed;
+    }
+
+    // The spring bones swung on by dt, each after the body it hangs on; false
+    // when there are none.
+    bool Swing( f32 dt )
+    {
+        Scene& scene = mWorld.GetScene();
+        vector<pair<u32, Entity>> swinging;
+        for ( const Entity entity : scene.EntitiesWith<SpringBones>() )
+        {
+            u32 depth = 0;
+            for ( Entity at = ParentOf( scene, entity ); scene.Alive( at ); at = ParentOf( scene, at ) )
+                ++depth;
+            swinging.emplace_back( depth, entity );
+        }
+        ranges::stable_sort( swinging, {}, &pair<u32, Entity>::first );
+        for ( const auto& [depth, entity] : swinging )
+        {
+            SwingOne( entity, dt );
+            // One that hangs on another's joints finds them moved.
+            if ( swinging.size() > 1 )
+                Attach();
+        }
+        return not swinging.empty();
+    }
+
+    // The ground a cloak spreads on when the one who wears it lies: what is
+    // under it, but for himself.
+    opt<SpringFloor> FloorUnder( Entity entity, vec3 at, PhysicsWorld& physics ) const
+    {
+        const Scene& scene = mWorld.GetScene();
+        Entity wearer = entity;
+        while ( ParentOf( scene, wearer ) != Entity::Null and not scene.Has<AnimatorRuntime>( wearer ) )
+            wearer = ParentOf( scene, wearer );
+        if ( not scene.Has<AnimatorRuntime>( wearer ) )
+            wearer = entity;
+        // Farther down than a cloak is long; through so many bones at most.
+        constexpr f32 cFloorReach = 2.0f;
+        constexpr u32 cFloorTries = 20;
+        constexpr f32 cIntoBone = 0.04f;
+        // One who lies may have his collar a little in the ground.
+        constexpr f32 cFloorAbove = 0.3f;
+        const f32 bottom = at.y - cFloorReach;
+        at.y += cFloorAbove;
+        // His own bones and capsule are in the way, one after another.
+        for ( u32 tries = 0; tries < cFloorTries and at.y > bottom; ++tries )
+        {
+            const auto hitMaybe = physics.TryRaycast( at, vec3( at.x, bottom, at.z ) );
+            if ( not hitMaybe )
+                return nullopt;
+            const Entity hit = hitMaybe->mEntity;
+            const bool own = hit == wearer or IsAncestor( scene, wearer, hit ) or
+                             ( IsAncestor( scene, hit, wearer ) and scene.Has<CharacterController>( hit ) );
+            const bool inside = hitMaybe->mDistance < 1e-4f;
+            if ( not own )
+            {
+                if ( not inside )
+                    return SpringFloor{ .mPoint = hitMaybe->mPoint, .mNormal = hitMaybe->mNormal };
+                // Come into it out of a bone that lies on it: it is there. At
+                // once, it is a wall he leans on.
+                return tries > 0 ? opt<SpringFloor>( SpringFloor{ .mPoint = at } ) : nullopt;
+            }
+            at.y = hitMaybe->mPoint.y - cIntoBone;
+        }
+        return nullopt;
+    }
+
+    void SwingOne( Entity entity, f32 dt )
+    {
+        Scene& scene = mWorld.GetScene();
+        const SpringBones& springs = scene.Get<SpringBones>( entity );
+        const auto animatorMaybe = scene.TryGet<AnimatorRuntime>( entity );
+        if ( animatorMaybe and ( not animatorMaybe->mReady or not animatorMaybe->mPose ) )
+            return;
+        SpringRuntime& runtime = scene.Has<SpringRuntime>( entity ) ? scene.Get<SpringRuntime>( entity )
+                                                                    : scene.Add<SpringRuntime>( entity );
+        const AssetId modelId = ModelOf( entity );
+        if ( not modelId )
+            return SayOnce( entity, format( "{}: spring_bones: its entity has no model", Describe( scene, entity ) ) );
+        if ( not runtime.mModel or runtime.mModel.Entry().Id() != modelId )
+        {
+            runtime.mModel = mAssets.Load<ModelAsset>( modelId );
+            runtime.mVersion = 0;
+            runtime.mChain.clear();
+        }
+        const auto modelMaybe = runtime.mModel.TryGet();
+        if ( not modelMaybe )
+            return;
+        const ModelAsset& model = *modelMaybe;
+        if ( runtime.mVersion != runtime.mModel.Entry().Version() or runtime.mBones != springs.mBones )
+        {
+            runtime.mVersion = runtime.mModel.Entry().Version();
+            runtime.mBones = springs.mBones;
+            vector<string> missing;
+            runtime.mChain = FindSprings( model.mJoints, springs.mBones, missing );
+            runtime.mOwn = CapsulesOf( model, runtime.mChain );
+            runtime.mState = SpringState{};
+            if ( missing.empty() )
+                mAttachmentLogged.erase( entity );
+            else
+                SayOnce( entity, format( "{}: spring_bones: {} has no joint {} (joints: {})", Describe( scene, entity ),
+                                         runtime.mModel.Entry().Path().View(), missing.front(), JointNames( model ) ) );
+        }
+        if ( runtime.mChain.empty() )
+            return;
+        const mat4 world = ComputeWorldMatrix( scene, entity );
+        if ( abs( glm::determinant( mat3( world ) ) ) < 1e-12f )
+            return;
+        if ( not animatorMaybe )
+        {
+            runtime.mPoses.resize( model.mJoints.size() );
+            for ( size_t j = 0; j < model.mJoints.size(); ++j )
+                runtime.mPoses[j] = model.mJoints[j].mRest;
+        }
+        const span<mat4> poses =
+            animatorMaybe ? span<mat4>( animatorMaybe->mPose->mModels ) : span<mat4>( runtime.mPoses );
+
+        vector<WorldCapsule> capsules;
+        if ( springs.mCollides )
+        {
+            capsules = InWorld( runtime.mOwn, poses, world );
+            Entity body = ParentOf( scene, entity );
+            while ( scene.Alive( body ) and not scene.Has<AnimatorRuntime>( body ) )
+                body = ParentOf( scene, body );
+            const auto bodyMaybe = scene.TryGet<AnimatorRuntime>( body );
+            if ( bodyMaybe and bodyMaybe->mReady and bodyMaybe->mPose and bodyMaybe->mPose->mSampledOnce )
+            {
+                const u32 version = bodyMaybe->mModel.Entry().Version();
+                if ( runtime.mBodyId != bodyMaybe->mModelId or runtime.mBodyVersion != version )
+                {
+                    runtime.mBodyId = bodyMaybe->mModelId;
+                    runtime.mBodyVersion = version;
+                    runtime.mBody = CapsulesOf( *bodyMaybe->mModel.TryGet(), {} );
+                }
+                const vector<WorldCapsule> under =
+                    InWorld( runtime.mBody, bodyMaybe->mPose->mModels, ComputeWorldMatrix( scene, body ) );
+                capsules.insert( capsules.end(), under.begin(), under.end() );
+            }
+        }
+        const auto physicsMaybe = mWorld.GetServices().TryGet<PhysicsWorld>();
+        const auto renderMaybe = mWorld.GetServices().TryGet<RenderScene>();
+        SpringAir air{ .mGravity = physicsMaybe ? physicsMaybe->Gravity() : vec3( 0.0f, -9.81f, 0.0f ),
+                       .mWind = renderMaybe and renderMaybe->mWindMaybe
+                                    ? WindAt( *renderMaybe->mWindMaybe, vec3( world[3] ) )
+                                    : vec3( 0.0f ),
+                       .mFloorMaybe = nullopt };
+        if ( springs.mCollides and physicsMaybe )
+            air.mFloorMaybe = FloorUnder( entity, vec3( world[3] ), *physicsMaybe );
+        SwingBones( springs, model.mJoints, runtime.mChain, capsules, air, world, dt, poses, runtime.mState );
+
+        if ( animatorMaybe )
+            return;
+        SkinPose& skin = scene.Has<SkinPose>( entity ) ? scene.Get<SkinPose>( entity ) : scene.Add<SkinPose>( entity );
+        skin.mMatrices.resize( model.mJoints.size() );
+        for ( size_t j = 0; j < model.mJoints.size(); ++j )
+            skin.mMatrices[j] = poses[j] * model.mJoints[j].mInverseBind;
     }
 
     // Every limb_ik's joint brought to its entity; false when there is none.
@@ -862,7 +1142,9 @@ private:
             while ( scene.Alive( body ) and not scene.Has<AnimatorRuntime>( body ) )
                 body = ParentOf( scene, body );
             const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( body );
-            if ( not runtimeMaybe or not runtimeMaybe->mReady or not runtimeMaybe->mPose )
+            // A fallen one's hands hold nothing.
+            if ( not runtimeMaybe or not runtimeMaybe->mReady or not runtimeMaybe->mPose or
+                 ranges::contains( mFallen, body ) )
                 continue;
             const ModelAsset& model = *runtimeMaybe->mModel.TryGet();
             const auto found = ranges::find( model.mJoints, ik.mBone, &ModelJoint::mName );
@@ -999,6 +1281,12 @@ private:
 
         // Eased from where the pose was when a state changed: all of it for
         // the body's, what a layer takes for the layer's.
+        if ( pose.mLay and pose.mSeenEntered == state.mEntered )
+        {
+            constexpr f32 cRiseEasing = 0.4f;
+            pose.mInertializer.Begin( pose.mPrevious, {}, 0, pose.mJoints, cRiseEasing );
+        }
+        pose.mLay = false;
         const auto ease = [&]( const AnimationMachineState& entered, u32& seen, span<const f32> mask ) {
             if ( seen == entered.mEntered )
                 return;
@@ -1037,7 +1325,7 @@ private:
         pose.mSampledOnce = true;
     }
 
-    // What an animator's foot_ik, look_at and lean do to its pose. On the
+    // What an animator's foot_ik, look_at, lean and flinch do to its pose. On the
     // main thread: they ask the physics and the scene.
     void CorrectBody( Entity entity, AnimatorRuntime& runtime, f32 dt )
     {
@@ -1045,8 +1333,9 @@ private:
         const auto feetMaybe = scene.TryGet<FootIk>( entity );
         const auto lookMaybe = scene.TryGet<LookAt>( entity );
         const auto leanMaybe = scene.TryGet<Lean>( entity );
+        const auto flinchMaybe = scene.TryGet<Flinch>( entity );
         const auto physicsMaybe = mWorld.GetServices().TryGet<PhysicsWorld>();
-        if ( not feetMaybe and not lookMaybe and not leanMaybe )
+        if ( not feetMaybe and not lookMaybe and not leanMaybe and not flinchMaybe )
         {
             runtime.mBody = BodyState{};
             return;
@@ -1081,6 +1370,8 @@ private:
             mFeet = runtime.mPose->mModels;
         if ( leanMaybe )
             LeanBody( *leanMaybe, frame, runtime.mBody );
+        if ( flinchMaybe )
+            GiveWay( *flinchMaybe, feetMaybe ? OptRef<const BodyJoints>( joints ) : nullopt, frame, runtime.mBody );
         if ( feetMaybe and physicsMaybe )
         {
             BodyFooting footing;
@@ -1160,6 +1451,8 @@ private:
     vector<Held> mHeld;
     // Kept for its room: the animators posed this frame.
     vector<Entity> mPosing;
+    // Those a ragdoll has.
+    vector<Entity> mFallen;
     // The same: a pose before the body leans.
     vector<mat4> mFeet;
     hmap<Entity, string> mAttachmentLogged;
@@ -1219,6 +1512,14 @@ void ScriptsOfAnimation( ScriptApi& api )
         "    state: string?\n"
         "    root_velocity: vector\n"
         "    root_turn: number\n" );
+    api.ExtendComponent(
+        Name::Declare( "flinch" ),
+        []( LuaTypeBuilder<ScriptComponent>& type, World& world ) {
+            type.Method( "hit", [&world]( ScriptComponent& self, vec3 point, vec3 impulse ) {
+                (void)AnimationOf( world ).TryFlinch( self.mEntity, point, impulse );
+            } );
+        },
+        "    function hit(self, point: vector, impulse: vector): ()\n" );
     api.AddCallback( "on_animation_event", "on_animation_event( self, name: string )" );
 }
 }
@@ -1293,11 +1594,46 @@ ModuleType AnimationModule( AssetRegistry& assets )
                                                           .mTooltip = "0 leaves the limb as the clips have it" } )
                     .Field<&LimbIk::mTurn>( "turn", { .mTooltip = "The hand turned as this entity is, too, from how it "
                                                                   "is in the model at rest" } );
+                reflection.Type<Flinch>( "flinch" )
+                    .Note( "Beside an animator: the body gives where a script's flinch:hit strikes it" )
+                    .Field<&Flinch::mAmount>( "amount",
+                                              { .mMin = 0, .mTooltip = "1 as a man of 70 kg gives, 0 not at all" } )
+                    .Field<&Flinch::mTime>( "time", { .mMin = 0.05f, .mTooltip = "Seconds till it is over, about" } )
+                    .Field<&Flinch::mLimit>(
+                        "limit",
+                        { .mMin = 0, .mMax = 90, .mFlags = FieldInfo::Angle, .mTooltip = "The most a joint turns" } );
+                reflection.Type<SpringBones>( "spring_bones" )
+                    .Note( "On a skinned model: bones that swing after the rest - a cloak, a tail, hair" )
+                    .Field<&SpringBones::mBones>( "bones",
+                                                  { .mTooltip = "The first bone of each chain: all under it swings" } )
+                    .Field<&SpringBones::mStiffness>( "stiffness", { .mMin = 0,
+                                                                     .mMax = 1,
+                                                                     .mFlags = FieldInfo::Slider,
+                                                                     .mTooltip = "0 hangs loose, 1 keeps its shape" } )
+                    .Field<&SpringBones::mDamping>( "damping", { .mMin = 0,
+                                                                 .mMax = 1,
+                                                                 .mFlags = FieldInfo::Slider,
+                                                                 .mTooltip = "0 swings on and on, 1 stops at once" } )
+                    .Field<&SpringBones::mGravity>( "gravity", { .mTooltip = "The share of the world's; 0 for none" } )
+                    .Field<&SpringBones::mWind>( "wind",
+                                                 { .mMin = 0, .mTooltip = "How much the level's wind takes it" } )
+                    .Field<&SpringBones::mLimit>( "limit",
+                                                  { .mMin = 0,
+                                                    .mMax = 180,
+                                                    .mFlags = FieldInfo::Angle,
+                                                    .mTooltip = "How far a bone bends from the one it hangs from" } )
+                    .Field<&SpringBones::mRadius>( "radius", { .mMin = 0,
+                                                               .mTooltip = "Meters it keeps from the body: half the "
+                                                                           "cloth's thickness" } )
+                    .Field<&SpringBones::mCollides>(
+                        "collides", { .mTooltip = "Kept out of the body it hangs on, and of the ground under it" } );
                 componentTypes.Add<Animator>( "animation" );
                 componentTypes.Add<FootIk>( "animation" );
                 componentTypes.Add<LookAt>( "animation" );
                 componentTypes.Add<Lean>( "animation" );
+                componentTypes.Add<Flinch>( "animation" );
                 componentTypes.Add<LimbIk>( "animation" );
+                componentTypes.Add<SpringBones>( "animation" );
                 componentTypes.Add<BoneAttachment>( "animation" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Animation>( world, assets ); },

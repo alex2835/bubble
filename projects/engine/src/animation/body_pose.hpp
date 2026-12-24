@@ -1,11 +1,12 @@
 // What a pose made of clips cannot know - the ground under each foot, what
-// to look at, how the body is thrown about -, laid on it each frame: the
-// foot_ik, look_at and lean components. For the eye alone: nothing here
+// to look at, how the body is thrown about, what struck it -, laid on it each
+// frame: the foot_ik, look_at, lean and flinch components. For the eye alone: nothing here
 // changes the game, and a snapshot keeps none of it.
 #pragma once
 #include "bubble/animation/animation.hpp"
 #include "bubble/assets/model_asset.hpp"
 #include "bubble/types/function.hpp"
+#include "bubble/types/opt_ref.hpp"
 
 namespace bubble
 {
@@ -38,9 +39,23 @@ BodyJoints FindBodyJoints( const vector<ModelJoint>& joints,
                            string_view head,
                            vector<string>& missing );
 
+// A joint turned by blows, swinging back: about an axis, in the model's space.
+struct StruckJoint
+{
+    u32 mJoint = 0;
+    vec3 mTurn{ 0.0f };
+    vec3 mSpin{ 0.0f };
+};
+
 // What of it goes on from frame to frame.
 struct BodyState
 {
+    // In the joints' order.
+    vector<StruckJoint> mStruck;
+    // The pelvis's way from its place, meters, and its speed.
+    vec3 mShift{ 0.0f };
+    vec3 mShiftSpeed{ 0.0f };
+
     // Each foot's ground: how far over the entity's own, and how it lies.
     array<f32, 2> mGround{};
     array<vec3, 2> mNormals{ vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.0f, 1.0f, 0.0f ) };
@@ -90,6 +105,11 @@ struct BodyFooting
     f32 mRise = 0;
 };
 
+// A blow at `point`, both in the world, on the pose of `frame`.
+void Strike( const Flinch& flinch, vec3 point, vec3 impulse, const BodyFrame& frame, BodyState& state );
+// Lays on the pose what is left of the blows; the pelvis goes with them only
+// with `feetMaybe`, whose feet stay.
+void GiveWay( const Flinch& flinch, OptRef<const BodyJoints> feetMaybe, BodyFrame& frame, BodyState& state );
 // Leans the body about its feet the way it is being hurried: into a start, a
 // stop, a turn.
 void LeanBody( const Lean& lean, BodyFrame& frame, BodyState& state );

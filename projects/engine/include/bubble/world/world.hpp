@@ -178,6 +178,9 @@ public:
     // shows them on their way: for a module making its runtime from them in
     // the middle of one.
     void AtStep( const function<void()>& fn );
+    // An entity put where it is rather than gone there - one that rises where
+    // its ragdoll fell -: shown there at once, not on its way.
+    void PutThere( Entity entity );
 
     // Data events: a module hears components of T come, change and go - T
     // being described in App's reflection. They are delivered at the start

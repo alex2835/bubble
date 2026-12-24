@@ -93,6 +93,21 @@ struct SkinPose
     vector<mat4> mMatrices;
 };
 
+// Where a ragdoll's bones have an entity's model this frame: each joint in
+// the model's space, and the entity's own place in the world as they were
+// taken. Runtime: the physics writes it before the animation's phase. Whoever
+// poses the model shows it while it is on, and once it is let go eases out of
+// it and takes it off.
+struct RagdollPose
+{
+    vector<mat4> mPoses;
+    // The joint of its first bone, the pelvis: a file's nodes over it are not
+    // the ragdoll's, and stand as at rest.
+    u32 mFirst = 0;
+    mat4 mPlace{ 1.0f };
+    bool mActive = true;
+};
+
 constexpr string_view cModelKind = "model";
 
 // The bytes the importer writes and the loader reads: "BMDL", the version,

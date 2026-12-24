@@ -405,6 +405,9 @@ struct RenderWind
     f32 mGusts = 0;
     f32 mGustSize = 1;
 };
+// The air's speed at a place, meters a second: its gusts as the shaders have
+// them, but straight. For what the CPU blows about - particles, a cloak.
+vec3 WindAt( const RenderWind& wind, vec3 place );
 
 // One particle to draw (particles.hpp).
 struct RenderParticle

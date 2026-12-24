@@ -39,7 +39,8 @@ struct RagdollBone
 struct RagdollSkeleton
 {
     vector<RagdollBone> mBones;
-    // Each joint's bone: its own, or the one it rides on.
+    // Each joint's bone: its own, or the one it rides on; -1 for one over the
+    // first, a node of the file rather than a part of the body.
     vector<i32> mBoneOf;
     // A toe's joint and its foot's: the way from one to the other is what the
     // figure faces. -1 with no toe: knees and elbows bend every way.
@@ -69,7 +70,8 @@ RagdollSkeleton MakeRagdollSkeleton( const ModelAsset& model, const Ragdoll& rag
 vector<mat4> JointPoses( const ModelAsset& model, OptRef<const SkinPose> skin );
 
 // The skin's matrices with the bones' joints at `poses`, in the model's
-// space, and the rest riding on them as at rest.
+// space, and the rest riding on them as at rest; those over the first bone
+// stand as at rest.
 void PoseSkin( const ModelAsset& model, const RagdollSkeleton& skeleton, vector<mat4>& poses, SkinPose& skin );
 
 // Where an entity stands once its ragdoll lets go, in the world: turned

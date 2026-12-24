@@ -124,6 +124,99 @@ void ReachForTarget( const LimbIk& ik, i32 joint, const mat4& target, vec3 forwa
     }
 }
 
+void Strike( const Flinch& flinch, vec3 point, vec3 impulse, const BodyFrame& frame, BodyState& state )
+{
+    const auto placeOf = [&]( size_t joint ) {
+        return vec3( frame.mWorld * vec4( PlaceOf( frame.mPoses[joint] ), 1.0f ) );
+    };
+    // The bone it lands on: from a joint to one that hangs from it.
+    opt<size_t> struckMaybe;
+    f32 nearest = 0;
+    for ( size_t j = 0; j < frame.mPoses.size(); ++j )
+    {
+        const i32 parent = frame.mJoints[j].mParent;
+        if ( parent < 0 )
+            continue;
+        const vec3 from = placeOf( static_cast<size_t>( parent ) );
+        const vec3 along = placeOf( j ) - from;
+        const f32 length2 = glm::dot( along, along );
+        const f32 share = length2 > 0 ? clamp( glm::dot( point - from, along ) / length2, 0.0f, 1.0f ) : 0.0f;
+        const f32 distance = glm::length( from + along * share - point );
+        if ( not struckMaybe or distance < nearest )
+        {
+            struckMaybe = static_cast<size_t>( parent );
+            nearest = distance;
+        }
+    }
+    if ( not struckMaybe )
+        return;
+    // What a joint turns at, kg m^2, and the whole man, kg.
+    constexpr f32 cInertia = 3.0f;
+    constexpr f32 cMass = 35.0f;
+    const vec3 blow = impulse * flinch.mAmount;
+    const quat toModel = glm::inverse( TurnOf( frame.mWorld ) );
+    // It and the joints over it, but the pelvis: that one moves.
+    constexpr u32 cJoints = 5;
+    size_t at = *struckMaybe;
+    for ( u32 up = 0; up < cJoints and frame.mJoints[at].mParent >= 0; ++up )
+    {
+        const vec3 spin = toModel * ( glm::cross( point - placeOf( at ), blow ) / cInertia );
+        const auto joint = static_cast<u32>( at );
+        const auto place = ranges::lower_bound( state.mStruck, joint, {}, &StruckJoint::mJoint );
+        if ( place != state.mStruck.end() and place->mJoint == joint )
+            place->mSpin += spin;
+        else
+            state.mStruck.insert( place, StruckJoint{ .mJoint = joint, .mTurn = vec3( 0.0f ), .mSpin = spin } );
+        at = static_cast<size_t>( frame.mJoints[at].mParent );
+    }
+    state.mShiftSpeed += vec3( blow.x, 0.0f, blow.z ) / cMass;
+}
+
+void GiveWay( const Flinch& flinch, OptRef<const BodyJoints> feetMaybe, BodyFrame& frame, BodyState& state )
+{
+    // A spring that is nearly still by the time it was given, a little over
+    // its place and back on the way.
+    const f32 pull = 7.0f / max( flinch.mTime, 0.05f );
+    constexpr f32 cHeld = 0.7f;
+    const u32 steps = static_cast<u32>( ceil( min( frame.mDt, 0.25f ) * 240.0f ) );
+    const f32 h = steps > 0 ? min( frame.mDt, 0.25f ) / static_cast<f32>( steps ) : 0.0f;
+    const auto swing = [&]( vec3& way, vec3& speed ) {
+        for ( u32 step = 0; step < steps; ++step )
+        {
+            speed += ( -way * pull * pull - speed * 2.0f * cHeld * pull ) * h;
+            way += speed * h;
+        }
+    };
+    for ( StruckJoint& struck : state.mStruck )
+    {
+        swing( struck.mTurn, struck.mSpin );
+        const f32 angle = glm::length( struck.mTurn );
+        if ( angle > flinch.mLimit and angle > 0 )
+            struck.mTurn *= max( flinch.mLimit, 0.0f ) / angle;
+        const f32 turned = glm::length( struck.mTurn );
+        if ( turned > 1e-5f and struck.mJoint < frame.mPoses.size() )
+            Turn( frame, static_cast<i32>( struck.mJoint ), glm::angleAxis( turned, struck.mTurn / turned ),
+                  PlaceOf( frame.mPoses[struck.mJoint] ) );
+    }
+    erase_if( state.mStruck, []( const StruckJoint& struck ) {
+        return glm::length( struck.mTurn ) < 1e-4f and glm::length( struck.mSpin ) < 1e-3f;
+    } );
+
+    swing( state.mShift, state.mShiftSpeed );
+    if ( not feetMaybe or glm::length( state.mShift ) < 1e-5f )
+        return;
+    array<vec3, 2> feet{};
+    for ( size_t side = 0; side < 2; ++side )
+        if ( feetMaybe->mLegs[side].mHip >= 0 )
+            feet[side] = PlaceOf( frame.mPoses[static_cast<size_t>( feetMaybe->mLegs[side].mFoot )] );
+    const vec3 shift( glm::inverse( frame.mWorld ) * vec4( state.mShift, 0.0f ) );
+    for ( mat4& pose : frame.mPoses )
+        pose[3] += vec4( shift, 0.0f );
+    for ( size_t side = 0; side < 2; ++side )
+        if ( feetMaybe->mLegs[side].mHip >= 0 )
+            ReachWithLimb( frame, feetMaybe->mLegs[side], feet[side], feetMaybe->mForward );
+}
+
 BodyJoints FindBodyJoints( const vector<ModelJoint>& joints,
                            string_view leftFoot,
                            string_view rightFoot,

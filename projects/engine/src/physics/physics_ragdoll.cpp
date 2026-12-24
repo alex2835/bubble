@@ -97,12 +97,32 @@ RagdollSkeleton MakeRagdollSkeleton( const ModelAsset& model, const Ragdoll& rag
         if ( model.mJoints[j].mParent >= 0 )
             children[static_cast<size_t>( model.mJoints[j].mParent )].push_back( j );
 
+    // The first bone is the pelvis: from a root that is but a node over it -
+    // an armature's, at the feet - down to where the body begins to branch.
+    u32 firstJoint = 0;
+    RagdollBone known;
+    while ( children[firstJoint].size() == 1 and not Human( model.mJoints[firstJoint].mName, known ) and
+            Lower( model.mJoints[firstJoint].mName ).find( "hip" ) == string::npos )
+    {
+        const u32 child = children[firstJoint].front();
+        // A chain with no branch is a body from its start: a rope, a tail.
+        if ( children[child].empty() )
+        {
+            firstJoint = 0;
+            break;
+        }
+        firstJoint = child;
+    }
+
     f32 volume = 0.0f;
-    for ( u32 j = 0; j < count; ++j )
+    for ( u32 j = firstJoint; j < count; ++j )
     {
         const ModelJoint& joint = model.mJoints[j];
+        // Another root's, beside the body.
+        if ( j != firstJoint and ( joint.mParent < 0 or skeleton.mBoneOf[static_cast<size_t>( joint.mParent )] < 0 ) )
+            continue;
         const mat4 toJoint = glm::inverse( joint.mRest );
-        const i32 riding = joint.mParent >= 0 ? skeleton.mBoneOf[static_cast<size_t>( joint.mParent )] : -1;
+        const i32 riding = j != firstJoint ? skeleton.mBoneOf[static_cast<size_t>( joint.mParent )] : -1;
         // The way it goes on: away from its parent, or up for a root.
         const vec3 onward =
             joint.mParent >= 0
@@ -241,7 +261,9 @@ void PoseSkin( const ModelAsset& model, const RagdollSkeleton& skeleton, vector<
         const i32 bone = skeleton.mBoneOf[j];
         // A joint that is not a bone's own hangs from its parent as at rest.
         const bool own = bone >= 0 and skeleton.mBones[static_cast<size_t>( bone )].mJoint == j;
-        if ( not own and joint.mParent >= 0 )
+        if ( bone < 0 )
+            poses[j] = joint.mRest;
+        else if ( not own and joint.mParent >= 0 )
         {
             const auto parent = static_cast<size_t>( joint.mParent );
             poses[j] = poses[parent] * glm::inverse( model.mJoints[parent].mRest ) * joint.mRest;

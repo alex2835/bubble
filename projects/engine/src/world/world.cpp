@@ -125,6 +125,11 @@ void World::AtStep( const function<void()>& fn )
     mBlend->Show( mScene, Alpha() );
 }
 
+void World::PutThere( Entity entity )
+{
+    mBlend->Put( entity );
+}
+
 void World::StepOnce()
 {
     BUBBLE_PROFILE_ZONE();

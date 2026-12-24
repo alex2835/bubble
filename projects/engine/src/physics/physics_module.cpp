@@ -633,7 +633,9 @@ public:
             if ( made != mWorld.GetScene().Get<Ragdoll>( entity ).mActive )
                 reragdoll( entity );
         } );
-        world.AddStep( Phase::Transforms, [this]( f32 ) { PoseRagdolls(); } );
+        // Before the animation, a later module, which shows them so and hangs
+        // on their joints what is attached.
+        world.AddStep( Phase::Animation, [this]( f32 ) { PoseRagdolls(); } );
         const auto teleport = [this]( Entity entity ) { Teleport( entity ); };
         world.OnChanged<Transform>( "position"_n, teleport );
         world.OnChanged<Transform>( "rotation"_n, teleport );
@@ -921,6 +923,32 @@ public:
         return GaugesOf( *found->second.mConstraint, body );
     }
 
+    opt<RagdollLies> TryRagdollLies( Entity entity ) override
+    {
+        BuildDirty();
+        const auto found = mRagdolls.find( entity );
+        if ( found == mRagdolls.end() or found->second.mBodies.empty() )
+            return nullopt;
+        const RagdollState& ragdoll = found->second;
+        const auto [rest, pelvis] = FallenPelvis( ragdoll );
+        RagdollLies lies{ .mPosition = pelvis.mPosition };
+        const JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
+        for ( size_t bone = 0; bone < ragdoll.mBodies.size(); ++bone )
+            lies.mVelocity +=
+                FromJolt( bodies.GetLinearVelocity( ragdoll.mBodies[bone] ) ) * ragdoll.mSkeleton.mBones[bone].mShare;
+        // What its toes point at as it stands.
+        vec3 facing( 0.0f, 0.0f, 1.0f );
+        if ( ragdoll.mSkeleton.mToe >= 0 )
+        {
+            const vector<ModelJoint>& joints = ragdoll.mModel.TryGet()->mJoints;
+            const vec3 along( joints[static_cast<size_t>( ragdoll.mSkeleton.mToe )].mRest[3] -
+                              joints[static_cast<size_t>( ragdoll.mSkeleton.mFoot )].mRest[3] );
+            facing = vec3( along.x, 0.0f, along.z );
+        }
+        lies.mFacingUp = ( pelvis.mRotation * glm::inverse( rest.mRotation ) * facing ).y >= 0.0f;
+        return lies;
+    }
+
     bool TryPushRagdoll( Entity entity, vec3 impulse ) override
     {
         BuildDirty();
@@ -1118,6 +1146,26 @@ private:
 
     // ---- ragdolls ----------------------------------------------------------------
 
+    // Bodies a character passes through: its own bones, fallen out of it.
+    struct BodiesApart final : JPH::BodyFilter
+    {
+        bool ShouldCollide( const JPH::BodyID& bodyId ) const override
+        {
+            return not ranges::contains( mBodies, bodyId );
+        }
+        vector<JPH::BodyID> mBodies;
+    };
+
+    // Whether `entity` is `above` or anywhere under it.
+    bool IsUnder( Entity entity, Entity above ) const
+    {
+        const Scene& scene = mWorld.GetScene();
+        for ( Entity at = entity; scene.Alive( at ); at = ParentOf( scene, at ) )
+            if ( at == above )
+                return true;
+        return false;
+    }
+
     void Unragdoll( Entity entity, RagdollState& ragdoll )
     {
         for ( const JPH::Ref<JPH::TwoBodyConstraint>& joint : ragdoll.mJoints )
@@ -1196,6 +1244,7 @@ private:
         const Pose standing =
             StandingPose( placed, rest, pelvis, groundMaybe ? opt<vec3>( groundMaybe->mPoint ) : nullopt );
         Place( entity, *transformMaybe, standing.mPosition, standing.mRotation, true );
+        mWorld.PutThere( entity );
         scene.NotifyFieldChanged( entity, "transform"_n, "position"_n );
         scene.NotifyFieldChanged( entity, "transform"_n, "rotation"_n );
     }
@@ -1227,9 +1276,13 @@ private:
             Unragdoll( entity, found->second );
             if ( lettingGo )
             {
-                // Its animator poses it again, or it stands at rest.
+                // Its animator poses it again, out of how it lay, or it
+                // stands at rest.
                 if ( posed and scene.Alive( entity ) and scene.Has<SkinPose>( entity ) )
                     scene.Remove<SkinPose>( entity );
+                if ( scene.Alive( entity ) )
+                    if ( const auto lyingMaybe = scene.TryGet<RagdollPose>( entity ) )
+                        lyingMaybe->mActive = false;
                 mRagdolls.erase( found );
                 if ( fallenMaybe )
                     StandUp( entity, fallenMaybe->first, fallenMaybe->second );
@@ -1264,6 +1317,14 @@ private:
         // Each bone where its joint is posed now.
         const Pose placed = PoseOf( ComputeWorldMatrix( scene, entity ) );
         const vector<mat4> poses = JointPoses( model, scene.TryGet<SkinPose>( entity ) );
+        // One who falls as he runs falls on the way he ran.
+        vec3 going( 0.0f );
+        for ( Entity at = entity; scene.Alive( at ); at = ParentOf( scene, at ) )
+            if ( const auto character = mCharacters.find( at ); character != mCharacters.end() )
+            {
+                going = FromJolt( character->second->GetLinearVelocity() );
+                break;
+            }
         const vector<RagdollBone>& bones = ragdoll.mSkeleton.mBones;
         vector<mat4> bodyPoses;
         JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
@@ -1295,6 +1356,7 @@ private:
             body.mCollisionGroup =
                 JPH::CollisionGroup( mPairs, static_cast<JPH::uint32>( UserDataOf( entity ) ), bone + 1 );
             body.mFriction = 0.6f;
+            body.mLinearVelocity = ToJolt( going );
             body.mLinearDamping = 0.05f;
             body.mAngularDamping = 0.3f;
             // A chain of joints kept within its limits as it lands takes more
@@ -1342,8 +1404,7 @@ private:
         }
     }
 
-    // Each active ragdoll's model drawn as its bones lie, after its animator
-    // posed it.
+    // Each active ragdoll's model drawn as its bones lie.
     Pose PoseOfBody( JPH::BodyID bodyId )
     {
         JPH::RVec3 position;
@@ -1380,6 +1441,13 @@ private:
             const auto skinMaybe = scene.TryGet<SkinPose>( entity );
             SkinPose& skin = skinMaybe ? *skinMaybe : scene.Add<SkinPose>( entity );
             PoseSkin( model, ragdoll.mSkeleton, ragdoll.mPoses, skin );
+            const auto lyingMaybe = scene.TryGet<RagdollPose>( entity );
+            RagdollPose& lying = lyingMaybe ? *lyingMaybe : scene.Add<RagdollPose>( entity );
+            lying.mPoses = ragdoll.mPoses;
+            lying.mFirst = ragdoll.mSkeleton.mBones.front().mJoint;
+            lying.mPlace = glm::translate( mat4( 1.0f ), placed.mPosition ) * glm::mat4_cast( placed.mRotation ) *
+                           glm::scale( mat4( 1.0f ), vec3( ragdoll.mScale ) );
+            lying.mActive = true;
         }
     }
 
@@ -2192,11 +2260,16 @@ private:
             if ( const auto found = mCharacters.find( entity ); found != mCharacters.end() )
             {
                 const JPH::ObjectLayer layer = LayerOf( entity, LayerKind::Moving );
+                BodiesApart ownBones;
+                for ( const auto& [figure, ragdoll] : mRagdolls )
+                    if ( not ragdoll.mBodies.empty() and IsUnder( figure, entity ) )
+                        ownBones.mBodies.insert( ownBones.mBodies.end(), ragdoll.mBodies.begin(),
+                                                 ragdoll.mBodies.end() );
                 JPH::CharacterVirtual::ExtendedUpdateSettings settings;
                 settings.mWalkStairsStepUp = JPH::Vec3( 0.0f, mStepHeights[entity], 0.0f );
                 found->second->ExtendedUpdate(
                     dt, mSystem.GetGravity(), settings, mSystem.GetDefaultBroadPhaseLayerFilter( layer ),
-                    mSystem.GetDefaultLayerFilter( layer ), JPH::BodyFilter(), JPH::ShapeFilter(), mTempAllocator );
+                    mSystem.GetDefaultLayerFilter( layer ), ownBones, JPH::ShapeFilter(), mTempAllocator );
             }
 
         for ( auto& [entity, ragdoll] : mRagdolls )
@@ -2590,8 +2663,19 @@ void ScriptsOfPhysics( ScriptApi& api )
                     throw LuaError( format( "{}: ragdoll:push while it is not active",
                                             Describe( world.GetScene(), self.mEntity ) ) );
             } );
+            // Off, it stands where its entity does.
+            const auto lies = [&world]( Entity entity ) {
+                return PhysicsOf( world ).TryRagdollLies( entity ).value_or(
+                    RagdollLies{ .mPosition = vec3( ComputeWorldMatrix( world.GetScene(), entity )[3] ) } );
+            };
+            type.Property( "position", [lies]( ScriptComponent& self ) { return lies( self.mEntity ).mPosition; } )
+                .Property( "velocity", [lies]( ScriptComponent& self ) { return lies( self.mEntity ).mVelocity; } )
+                .Property( "facing_up", [lies]( ScriptComponent& self ) { return lies( self.mEntity ).mFacingUp; } );
         },
-        "    function push(self, impulse: vector): ()\n" );
+        "    function push(self, impulse: vector): ()\n"
+        "    position: vector\n"
+        "    velocity: vector\n"
+        "    facing_up: boolean\n" );
 
     api.ExtendComponent(
         Name::Declare( "vehicle" ),

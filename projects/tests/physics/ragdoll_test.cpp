@@ -112,6 +112,36 @@ TEST_CASE( "A ragdoll pushed flies off; turned off, its pose is its animator's a
     CHECK_FALSE( world.Get<PhysicsWorld>().TryPushRagdoll( figure, vec3( 1.0f ) ) );
 }
 
+TEST_CASE( "A character falls on the way it went, through its own bones" )
+{
+    PhysicsFixture f;
+    Scene scene;
+    PhysicsFixture::Ground( scene );
+    const Entity player = PhysicsFixture::Place( scene, "player", Transform{ .mPosition = vec3( 0, 0.01f, 0 ) } );
+    scene.Add<CharacterController>( player );
+    const Entity figure = CreateChild( scene, player, *Text::TryFrom( "body" ) );
+    scene.Add<Transform>( figure );
+    scene.Add<Model>( figure,
+                      Model{ .mAsset = f.AddModel( "models/figure.glb", Figure() ), .mMaterials = {}, .mTint = {} } );
+    scene.Add<Ragdoll>( figure );
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 5 );
+    PhysicsWorld& physics = world.Get<PhysicsWorld>();
+    CHECK_FALSE( physics.TryRagdollLies( figure ) );
+    REQUIRE( physics.TrySetCharacterVelocity( player, vec3( 4, 0, 0 ) ) );
+    SetActive( f, world, figure, true );
+    f.Steps( world, 2 );
+    REQUIRE( physics.TryRagdollLies( figure ) );
+    CHECK( physics.TryRagdollLies( figure )->mVelocity.x == doctest::Approx( 4.0f ).epsilon( 0.1 ) );
+    // Standing in them, it is not pushed about, nor holds them up.
+    REQUIRE( physics.TrySetCharacterVelocity( player, vec3( 0 ) ) );
+    const vec3 stood = PhysicsFixture::PositionOf( world, player );
+    f.Steps( world, 180 );
+    CHECK( glm::distance( PhysicsFixture::PositionOf( world, player ), stood ) < 0.02f );
+    CHECK( physics.TryRagdollLies( figure )->mPosition.y < 0.5f );
+    CHECK( glm::length( physics.TryRagdollLies( figure )->mVelocity ) < 0.5f );
+}
+
 TEST_CASE( "A script pushes a ragdoll in the step it switches it on" )
 {
     PhysicsFixture f;
