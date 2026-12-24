@@ -62,6 +62,8 @@ struct RenderStats
     // The layers of the shadow maps drawn: cascades, spot lights, six a
     // point light.
     u32 mShadowViews = 0;
+    // A decal over a model's mesh, a call each.
+    u32 mDecalDrawCalls = 0;
     // Models and meshes not drawn yet, what they need on its way: a file
     // loading, a shader compiling. None, and the picture is whole.
     u32 mLoading = 0;
@@ -213,8 +215,8 @@ private:
 // Draws what a world gathered - its RenderScene - as one camera sees it,
 // into a view's target: the first shadowed directional light's cascades and the
 // nearest shadowed lamps' views, the sky, the
-// opaque surfaces in linear light (rgba16float, depth reversed), the
-// transparent ones over them from the farthest, the particles, the debug
+// opaque surfaces in linear light (rgba16float, depth reversed), the decals
+// that lie on them, the transparent ones over them from the farthest, the particles, the debug
 // drawing's lines,
 // each pixel of several samples, then the world's post processing - glow,
 // exposure - and tonemapping into the target. Models come as GpuAssets has them - one
@@ -254,6 +256,7 @@ public:
     struct ObjectData;
     struct SkyZoneData;
     struct ShadowViewData;
+    struct DecalData;
     // An item whose model has come, as this frame takes it.
     struct Item;
     struct LineVertex;
@@ -289,6 +292,18 @@ private:
         size_t mDraw = 0;
         u32 mFirstInstance = 0;
         u32 mInstances = 0;
+    };
+
+    // A mesh drawn once more for a decal that lies on it, no farther than
+    // the decal's own part of the picture.
+    struct DecalDraw
+    {
+        const GpuMaterial& mMaterial;
+        // Of mDraws, and where its object is.
+        size_t mDraw = 0;
+        u32 mObject = 0;
+        ivec2 mMin{ 0 };
+        ivec2 mMax{ 0 };
     };
 
     // A shadow map's layer this frame: who looks, and what it draws. A light
@@ -329,6 +344,11 @@ private:
     void Resize( RenderView& view, ivec2 size );
     void Collect( const RenderScene& scene );
     void CollectSkyZones( const RenderScene& scene );
+    // The scene's decals in view and what they lie on, of mDraws in order:
+    // their objects go to the object data.
+    void CollectDecals( RenderView& view, const RenderScene& scene, const mat4& viewProjection, ivec2 size );
+    // In the surfaces' pass, between the opaque and the transparent.
+    void DrawDecals( WGPURenderPassEncoder pass, ivec2 size ) const;
     u32 LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32 pixelsAtOne );
     // The draws in order and as calls: the opaque grouped by pipeline,
     // material, model, mesh and level, one call for each run alike; the
@@ -394,6 +414,7 @@ private:
     GpuBuffer mObjects;
     GpuBuffer mSkins;
     GpuBuffer mSkyZones;
+    GpuBuffer mDecals;
     GpuBindGroupHandle mFrameGroup;
     GpuBindGroupHandle mShadowFrameGroup;
     GpuBindGroupHandle mObjectsGroup;
@@ -414,6 +435,8 @@ private:
     vector<mat4> mSkinData;
     vector<LightData> mLightData;
     vector<SkyZoneData> mSkyZoneData;
+    vector<DecalData> mDecalData;
+    vector<DecalDraw> mDecalDraws;
     vector<DrawCall> mDraws;
     // The draws the view outlines, and where their objects are.
     vector<pair<u32, u32>> mOutlined;

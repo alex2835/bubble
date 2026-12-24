@@ -506,6 +506,19 @@ A model drawn where the entity is.
 | `materials` | list, each a material asset |  | One for each of its meshes, in order; an empty one is the model's own, or the standard material |
 | `tint` | color | 1, 1, 1, 1 | Its colors are multiplied by it |
 | `casts_shadows` | on or off | on | Off, light goes through it: a lamp's shade |
+| `takes_decals` | on or off | on | Off, decals do not lie on it: a cart that rolls over a marking. A model with a skeleton never takes them |
+
+### decal
+
+A material laid over the models in a box, looking down the entity's -Z: a stain, a road's marking, a bullet's hole. Turned by -90° about X, it lies on the ground.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `material` | material asset |  | What is laid: its base_color_map's transparent parts leave the surface as it is, a normal_map and emission count too |
+| `size` | vector | 1, 1, 0.5 | Its box in meters: across, up, and how deep it reaches, half before the entity and half behind |
+| `tint` | color | 1, 1, 1, 1 | Its colors are multiplied by it; its opacity fades it |
+| `angle` | angle | 70° | A surface turned from it by more has none of it: keeps it off the sides of what it lies on |
+| `order` | whole number | 0 | Of two in one place, the greater lies over the other |
 
 ## Lighting
 

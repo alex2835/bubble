@@ -37,6 +37,8 @@ TEST_CASE( "An entity's icon in the tree says what it is, the most telling of it
     scene.Add<PointLight>( lamp );
     const Entity room = child( scene.Root(), "room" );
     scene.Add<SkyZone>( room );
+    const Entity stain = child( scene.Root(), "stain" );
+    scene.Add<Decal>( stain );
     const Entity ways = child( scene.Root(), "ways" );
     scene.Add<Navmesh>( ways );
     const Entity guard = child( scene.Root(), "guard" );
@@ -59,6 +61,7 @@ TEST_CASE( "An entity's icon in the tree says what it is, the most telling of it
     CHECK( IconOf( scene, sun ) == Icon::cSun );
     CHECK( IconOf( scene, lamp ) == Icon::cLightbulb );
     CHECK( IconOf( scene, room ) == Icon::cCloudOff );
+    CHECK( IconOf( scene, stain ) == Icon::cSticker );
     CHECK( IconOf( scene, ways ) == Icon::cNavmesh );
     CHECK( IconOf( scene, guard ) == Icon::cFootprints );
     CHECK( IconOf( scene, crate ) == Icon::cBox );
@@ -73,7 +76,7 @@ TEST_CASE( "An entity's icon in the tree says what it is, the most telling of it
     CHECK( TryMarkerOf( scene, bulb ) == nullopt );
     CHECK( TryMarkerOf( scene, crate ) == nullopt );
     const vector<Entity> marked = MarkedEntities( scene );
-    CHECK( marked.size() == 5 );
+    CHECK( marked.size() == 6 );
 }
 
 TEST_CASE( "The viewport's marks fall where their entities are seen, the nearest drawn last and clicked first" )

@@ -17,6 +17,7 @@ inline constexpr const char* cCloudSun = "\xEE\x88\x96";   // cloud-sun
 inline constexpr const char* cCloudOff = "\xEE\x82\x8D";   // cloud-off
 inline constexpr const char* cLightbulb = "\xEE\x87\x82";  // lightbulb
 inline constexpr const char* cFlashlight = "\xEE\x83\x93"; // flashlight
+inline constexpr const char* cSticker = "\xEE\x8C\x82";    // sticker
 inline constexpr const char* cVideo = "\xEE\x86\xA5";      // video
 inline constexpr const char* cVolume = "\xEE\x86\xAB";     // volume-2
 inline constexpr const char* cEar = "\xEE\x8E\x82";        // ear

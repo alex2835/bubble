@@ -59,11 +59,23 @@ struct Renderer::ObjectData
     u32 mEntity = 0;
     // Where a skinned mesh's joint matrices start in the frame's skins.
     u32 mSkin = 0;
-    array<u32, 2> mPadding{};
+    // The decal it is drawn once more for.
+    u32 mDecal = 0;
+    u32 mPadding = 0;
 };
 static_assert( sizeof( Renderer::ObjectData ) == 160 );
 static_assert( offsetof( Renderer::ObjectData, mEntity ) == 144 );
 static_assert( offsetof( Renderer::ObjectData, mSkin ) == 148 );
+static_assert( offsetof( Renderer::ObjectData, mDecal ) == 152 );
+
+struct Renderer::DecalData
+{
+    mat4 mToBox{ 1.0f };
+    vec4 mTint{ 1.0f };
+    vec3 mFrom{ 0.0f };
+    f32 mTurnedCos = 0;
+};
+static_assert( sizeof( Renderer::DecalData ) == 96 );
 
 struct Renderer::SkyZoneData
 {
@@ -252,6 +264,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                      SamplerEntry( 3, WGPUSamplerBindingType_Comparison ),
                                      BufferEntry( 4, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
                                      BufferEntry( 5, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
+                                     BufferEntry( 8, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
                                  } );
     // The vertex stage reads an object's matrices and its skin's, the
     // fragment its tint.
@@ -397,6 +410,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     Fit( mObjects, sizeof( ObjectData ), "objects" );
     Fit( mSkins, sizeof( mat4 ), "skins" );
     Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
+    Fit( mDecals, sizeof( DecalData ), "decals" );
     MakeBindGroups();
     mSky = CreateScope<GpuSky>( gpu, mOptions.mSamples );
     mPost = CreateScope<GpuPost>( gpu );
@@ -559,12 +573,12 @@ void Renderer::MakeBindGroups()
 {
     mFrameGroup =
         CreateGroup( mGpu, "frame", mFrameLayout.Get(),
-                     vector<WGPUBindGroupEntry>{ BufferBinding( 0, mFrame ), BufferBinding( 1, mLights ),
-                                                 TextureBinding( 2, mShadowMaps[0].mTexture.View() ),
-                                                 SamplerBinding( 3, mShadowSampler.Get() ),
-                                                 BufferBinding( 4, mSkyZones ), BufferBinding( 5, mShadowViews ),
-                                                 TextureBinding( 6, mShadowMaps[1].mTexture.View() ),
-                                                 TextureBinding( 7, mShadowMaps[2].mTexture.View() ) } );
+                     vector<WGPUBindGroupEntry>{
+                         BufferBinding( 0, mFrame ), BufferBinding( 1, mLights ),
+                         TextureBinding( 2, mShadowMaps[0].mTexture.View() ), SamplerBinding( 3, mShadowSampler.Get() ),
+                         BufferBinding( 4, mSkyZones ), BufferBinding( 5, mShadowViews ),
+                         TextureBinding( 6, mShadowMaps[1].mTexture.View() ),
+                         TextureBinding( 7, mShadowMaps[2].mTexture.View() ), BufferBinding( 8, mDecals ) } );
     WGPUBindGroupEntry shadowView = BufferBinding( 0, mShadowFrame );
     shadowView.size = sizeof( mat4 );
     mShadowFrameGroup =
@@ -817,7 +831,8 @@ void Renderer::Collect( const RenderScene& scene )
                                           .mTint = source.mTint,
                                           .mEntity = static_cast<u32>( source.mEntity ),
                                           .mSkin = 0,
-                                          .mPadding = {} },
+                                          .mDecal = 0,
+                                          .mPadding = 0 },
                    .mMin = vec3( numeric_limits<f32>::max() ),
                    .mMax = vec3( -numeric_limits<f32>::max() ),
                    .mCentre = vec3( 0.0f ),
@@ -872,6 +887,101 @@ void Renderer::CollectSkyZones( const RenderScene& scene )
     // zone within another comes after it.
     ranges::stable_sort( mSkyZoneData, ranges::greater{},
                          []( const SkyZoneData& zone ) { return zone.mHalf.x * zone.mHalf.y * zone.mHalf.z; } );
+}
+
+void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const mat4& viewProjection, ivec2 size )
+{
+    BUBBLE_PROFILE_ZONE_NAMED( "Decals" );
+    mDecalData.clear();
+    mDecalDraws.clear();
+    vector<OptRef<const RenderDecal>> decals;
+    for ( const RenderDecal& decal : scene.mDecals )
+        decals.push_back( decal );
+    ranges::stable_sort( decals, {}, []( const OptRef<const RenderDecal>& decal ) { return decal->mOrder; } );
+    const Frustum seen = FrustumOf( viewProjection );
+    for ( const OptRef<const RenderDecal>& decal : decals )
+    {
+        const mat4 box = glm::scale( decal->mWorld, decal->mSize );
+        // Flat, it reaches nothing.
+        if ( abs( glm::determinant( mat3( box ) ) ) < 1e-12f )
+            continue;
+        const auto materialMaybe = mMaterials->TryFor( decal->mMaterial );
+        vec3 low( numeric_limits<f32>::max() );
+        vec3 high( -numeric_limits<f32>::max() );
+        Grow( low, high, box, vec3( -0.5f ), vec3( 0.5f ) );
+        const bool inView = Overlaps( seen, low, high );
+        if ( not materialMaybe )
+        {
+            view.mStats.mLoading += inView or view.mPreload ? 1 : 0;
+            continue;
+        }
+        if ( not inView )
+            continue;
+
+        // Its part of the picture: around its corners, or all of it when one
+        // is beside the eye or behind.
+        vec2 least( 1.0f );
+        vec2 most( -1.0f );
+        const mat4 toClip = viewProjection * box;
+        for ( u32 corner = 0; corner < 8; ++corner )
+        {
+            const vec4 clip =
+                toClip * vec4( corner & 1 ? 0.5f : -0.5f, corner & 2 ? 0.5f : -0.5f, corner & 4 ? 0.5f : -0.5f, 1.0f );
+            const bool ahead = clip.w > 1e-3f;
+            const vec2 at = vec2( clip ) / clip.w;
+            least = ahead ? glm::min( least, at ) : vec2( -1.0f );
+            most = ahead ? glm::max( most, at ) : vec2( 1.0f );
+            if ( not ahead )
+                break;
+        }
+        const vec2 pixels( size );
+        const vec2 from = glm::clamp( vec2( least.x, -most.y ) * 0.5f + 0.5f, 0.0f, 1.0f ) * pixels;
+        const vec2 to = glm::clamp( vec2( most.x, -least.y ) * 0.5f + 0.5f, 0.0f, 1.0f ) * pixels;
+        // So far off that there is nothing of it to see.
+        if ( to.x - from.x < 0.5f or to.y - from.y < 0.5f )
+            continue;
+
+        const size_t before = mDecalDraws.size();
+        for ( size_t at = 0; at < mDraws.size(); ++at )
+        {
+            const DrawCall& draw = mDraws[at];
+            const Item& item = mItems[draw.mItem];
+            if ( draw.mMaterial.mTransparent or draw.mSkinned or not item.mSource.mTakesDecals or
+                 glm::any( glm::greaterThan( item.mMin, high ) ) or glm::any( glm::lessThan( item.mMax, low ) ) )
+                continue;
+            mDecalDraws.push_back( DecalDraw{ .mMaterial = *materialMaybe,
+                                              .mDraw = at,
+                                              .mObject = static_cast<u32>( mObjectData.size() ),
+                                              .mMin = ivec2( glm::floor( from ) ),
+                                              .mMax = ivec2( glm::ceil( to ) ) } );
+            mObjectData.push_back( item.mObject );
+            mObjectData.back().mDecal = static_cast<u32>( mDecalData.size() );
+        }
+        if ( mDecalDraws.size() > before )
+            mDecalData.push_back( DecalData{ .mToBox = glm::inverse( box ),
+                                             .mTint = decal->mTint,
+                                             .mFrom = glm::normalize( vec3( decal->mWorld[2] ) ),
+                                             .mTurnedCos = cos( decal->mAngle ) } );
+    }
+    view.mStats.mDecalDrawCalls = static_cast<u32>( mDecalDraws.size() );
+}
+
+void Renderer::DrawDecals( WGPURenderPassEncoder pass, ivec2 size ) const
+{
+    if ( mDecalDraws.empty() )
+        return;
+    for ( const DecalDraw& decal : mDecalDraws )
+    {
+        const DrawCall& draw = mDraws[decal.mDraw];
+        const ivec2 part = decal.mMax - decal.mMin;
+        wgpuRenderPassEncoderSetScissorRect( pass, static_cast<u32>( decal.mMin.x ), static_cast<u32>( decal.mMin.y ),
+                                             static_cast<u32>( part.x ), static_cast<u32>( part.y ) );
+        wgpuRenderPassEncoderSetPipeline( pass, decal.mMaterial.mDecalPipelines[draw.mMaterial.mDoubleSided ? 1 : 0] );
+        wgpuRenderPassEncoderSetBindGroup( pass, 2, decal.mMaterial.mDecalGroup.Get(), 0, nullptr );
+        draw.mModel.Bind( pass );
+        draw.mModel.Draw( pass, draw.mMesh, draw.mLod, decal.mObject, 1 );
+    }
+    wgpuRenderPassEncoderSetScissorRect( pass, 0, 0, static_cast<u32>( size.x ), static_cast<u32>( size.y ) );
 }
 
 u32 Renderer::LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32 pixelsAtOne )
@@ -1087,6 +1197,8 @@ void Renderer::Draw( RenderView& view,
                 mObjectData.push_back( mItems[mDraws[at].mItem].mObject );
             }
 
+    CollectDecals( view, scene, frame.mViewProjection, drawn );
+
     mLightData.clear();
     for ( const RenderLight& sceneLight : scene.mLights )
     {
@@ -1107,6 +1219,7 @@ void Renderer::Draw( RenderView& view,
     grown = Fit( mObjects, max<u64>( mObjectData.size(), 1 ) * sizeof( ObjectData ), "objects" ) or grown;
     grown = Fit( mSkins, max<u64>( mSkinData.size(), 1 ) * sizeof( mat4 ), "skins" ) or grown;
     grown = Fit( mSkyZones, max<u64>( mSkyZoneData.size(), 1 ) * sizeof( SkyZoneData ), "sky zones" ) or grown;
+    grown = Fit( mDecals, max<u64>( mDecalData.size(), 1 ) * sizeof( DecalData ), "decals" ) or grown;
     array<u32, 3> layers{};
     for ( const ShadowPass& shadow : shadowPasses )
         ++layers[static_cast<size_t>( shadow.mKind )];
@@ -1138,6 +1251,8 @@ void Renderer::Draw( RenderView& view,
         mSkins.Write( mGpu, 0, AsBytes( mSkinData ) );
     if ( not mSkyZoneData.empty() )
         mSkyZones.Write( mGpu, 0, AsBytes( mSkyZoneData ) );
+    if ( not mDecalData.empty() )
+        mDecals.Write( mGpu, 0, AsBytes( mDecalData ) );
     if ( not mUiCanvasData.empty() and uiMaybe )
         mUiCanvases.Write( mGpu, 0, AsBytes( mUiCanvasData ) );
     if ( not mUiVertexData.empty() and uiMaybe )
@@ -1157,7 +1272,7 @@ void Renderer::Draw( RenderView& view,
     // The calls: with their materials, or - a shadow's, the depth's - with
     // `plain`'s pipelines, and then the opaque alone, which are first.
     const auto drawBatches = [&]( WGPURenderPassEncoder pass, const vector<DrawCall>& draws, const vector<u32>& order,
-                                  const vector<Batch>& batches,
+                                  span<const Batch> batches,
                                   const function<WGPURenderPipeline( const DrawCall& )>& plain ) {
         OptRef<const GpuModel> boundModel;
         OptRef<const GpuMaterial> boundMaterial;
@@ -1246,7 +1361,13 @@ void Renderer::Draw( RenderView& view,
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );
-        drawBatches( pass.Get(), mDraws, mOrder, mBatches, {} );
+        // The decals over what is opaque, the transparent over them both.
+        const span<const Batch> batches( mBatches );
+        const auto opaque = static_cast<size_t>( ranges::count_if(
+            batches, [&]( const Batch& batch ) { return not mDraws[mOrder[batch.mDraw]].mMaterial.mTransparent; } ) );
+        drawBatches( pass.Get(), mDraws, mOrder, batches.first( opaque ), {} );
+        DrawDecals( pass.Get(), drawn );
+        drawBatches( pass.Get(), mDraws, mOrder, batches.subspan( opaque ), {} );
         mParticles->Draw( pass.Get() );
         if ( not mLineData.empty() )
         {

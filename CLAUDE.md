@@ -175,7 +175,8 @@ projects/engine/include/bubble/
                               tonemapping; ambient occlusion
                               in src/render/gpu/gpu_occlusion: the opaque depth drawn first, a map at half the
                               size of how much of the sky's light gets there, read by lit.wgsl with the sky's
-                              cubes - group 3 -, RendererOptions::mAmbientOcclusion), RenderView (one
+                              cubes - group 3 -, RendererOptions::mAmbientOcclusion; a decal is a mesh under it drawn once more, by the
+                              decal's material through lit.wgsl's fs_decal, between the opaque and the transparent), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, SetOutlined - a line around
                               entities through what stands before them, gpu_outline -, Stats), EngineShader (the WGSL of
@@ -191,7 +192,8 @@ projects/engine/include/bubble/
                               Count - scripts' particles:emit( n ), .count -, drawn by src/render/gpu/gpu_particles),
                               post_process (a level's: exposure in stops, bloom and its
                               threshold, contrast, saturation, vignette, ambient occlusion and its radius), model (asset,
-                              materials by mesh - an empty slot the model's own -, tint, casts_shadows); RenderModule gathers them each frame into RenderScene (items,
+                              materials by mesh - an empty slot the model's own -, tint, casts_shadows, takes_decals), decal (a
+                              material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take none); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
                               into slices out to the light's shadow_distance, each view moved by whole texels -,
@@ -472,7 +474,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               failing one goes beside the tests' binary); import/docs_test.cpp (docs/ against the
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
-                              descriptions, and guides in Russian by task (lighting, particles, physics, triggers, scripts,
+                              descriptions, and guides in Russian by task (lighting, decals, particles, physics, triggers, scripts,
                               animation, navigation, ui, player settings) with recipes
 ```
 

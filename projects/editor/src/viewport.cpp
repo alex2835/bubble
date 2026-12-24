@@ -43,6 +43,7 @@ Color SelectedColor()
 }
 constexpr Color cCollider{ .mR = 0.35f, .mG = 1.0f, .mB = 0.45f, .mA = 1.0f };
 constexpr Color cLight{ .mR = 1.0f, .mG = 0.9f, .mB = 0.4f, .mA = 1.0f };
+constexpr Color cDecal{ .mR = 0.45f, .mG = 0.8f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cJoint{ .mR = 1.0f, .mG = 0.45f, .mB = 0.9f, .mA = 1.0f };
 // A navmesh: where its ground ends, and the lines within it; an agent's way.
 constexpr Color cGroundEnd{ .mR = 0.25f, .mG = 0.75f, .mB = 1.0f, .mA = 1.0f };
@@ -530,6 +531,19 @@ void Viewport::Helpers( Document& document, World& world )
             draw.Box( matrix, -boxMaybe->mSize * 0.5f, boxMaybe->mSize * 0.5f, cCollider );
         if ( const auto zoneMaybe = scene.TryGet<SkyZone>( entity ) )
             draw.Box( matrix, -zoneMaybe->mSize * 0.5f, zoneMaybe->mSize * 0.5f, cLight );
+        // Its box, and the way it is laid.
+        if ( const auto decalMaybe = scene.TryGet<Decal>( entity ) )
+        {
+            const vec3 half = decalMaybe->mSize * 0.5f;
+            draw.Box( matrix, -half, half, cDecal );
+            const vec3 from( matrix * vec4( 0.0f, 0.0f, half.z, 1.0f ) );
+            const vec3 tip( matrix * vec4( 0.0f, 0.0f, -half.z, 1.0f ) );
+            const vec3 side = glm::normalize( vec3( matrix[0] ) ) * glm::length( tip - from ) * 0.15f;
+            const vec3 back = ( from - tip ) * 0.25f;
+            draw.Line( from, tip, cDecal );
+            draw.Line( tip, tip + back + side, cDecal );
+            draw.Line( tip, tip + back - side, cDecal );
+        }
         if ( const auto sphereMaybe = scene.TryGet<SphereCollider>( entity ) )
             draw.Sphere( position, sphereMaybe->mRadius * max( scale.x, max( scale.y, scale.z ) ), cCollider );
         if ( const auto capsuleMaybe = scene.TryGet<CapsuleCollider>( entity ) )

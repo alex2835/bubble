@@ -76,6 +76,20 @@ struct Object
     entity: u32,
     // A skinned mesh's: where its joints' matrices start in skins.
     skin: u32,
+    // Drawn once more for a decal: which of decals.
+    decal: u32,
+}
+
+// A material laid over the surfaces in a box, along its Z.
+struct Decal
+{
+    // Into the box: -0.5 to 0.5 each way.
+    to_box: mat4x4f,
+    tint: vec4f,
+    // Where it comes from, of unit length in the world.
+    from_way: vec3f,
+    // The cosine of the most a surface may be turned from that.
+    turned_cos: f32,
 }
 
 @group( 0 ) @binding( 0 ) var<uniform> frame: Frame;
@@ -87,6 +101,7 @@ struct Object
 @group( 0 ) @binding( 5 ) var<storage, read> shadow_views: array<ShadowView>;
 @group( 0 ) @binding( 6 ) var spot_shadow_map: texture_depth_2d_array;
 @group( 0 ) @binding( 7 ) var point_shadow_map: texture_depth_2d_array;
+@group( 0 ) @binding( 8 ) var<storage, read> decals: array<Decal>;
 @group( 1 ) @binding( 0 ) var<storage, read> objects: array<Object>;
 // Each skinned object's joints, a matrix each: the joint's pose times its
 // inverse bind, in the model's space.
@@ -184,7 +199,9 @@ struct Vertex
 
 struct Varyings
 {
-    @builtin( position ) clip: vec4f,
+    // The same to the bit in every pipeline: a decal is drawn where the
+    // surface under it was.
+    @builtin( position ) @invariant clip: vec4f,
     @location( 0 ) world: vec3f,
     @location( 1 ) normal: vec3f,
     @location( 2 ) uv: vec2f,
@@ -459,22 +476,22 @@ fn sky_light_reaching( pixel: vec2f, near: f32, slopes: vec2f ) -> f32
     return select( 1.0, sum / max( whole, 1e-4 ), whole > 1e-3 );
 }
 
-@fragment
-fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+// What a surface() is told at a point of a mesh.
+fn input_at( in: Varyings, front: bool, uv: vec2f ) -> SurfaceInput
 {
-    let near = sky_nearness( in.world );
-    let slopes = vec2f( dpdx( near ), dpdy( near ) );
     var input: SurfaceInput;
     input.position = in.world;
     input.normal = normalize( in.normal ) * select( -1.0, 1.0, front );
-    input.uv = in.uv;
+    input.uv = uv;
     input.view = normalize( frame.camera_position - in.world );
     input.time = frame.time;
-    var shaded = surface( input );
-    let tint = objects[in.object].tint;
-    shaded.albedo *= tint.rgb;
-    shaded.alpha *= tint.a;
+    return input;
+}
 
+// The light a surface sends to the eye, through the fog. `from_sky` is how
+// much of the light from all around gets to it (sky_light_reaching).
+fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) -> vec3f
+{
     let n = normalize( shaded.normal );
     let v = input.view;
     let roughness = clamp( shaded.roughness, 0.04, 1.0 );
@@ -486,16 +503,16 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     let reflected =
         textureSampleLevel( sky_specular, sky_sampler, reflect( -v, n ), roughness * last_level ).rgb;
     let around = textureSampleLevel( sky_diffuse, sky_sampler, n, 0.0 ).rgb;
-    let zones = zones_at( in.world, input.normal );
+    let zones = zones_at( input.position, input.normal );
     let sky_share = frame.sky_light * zones.w;
     var color = ( ( around * sky_share + zones.rgb ) * diffuse_color +
                   ( reflected * sky_share + zones.rgb ) * reflected_share( f0, roughness, n_dot_v ) ) *
-                    shaded.occlusion * sky_light_reaching( in.clip.xy, near, slopes ) +
+                    shaded.occlusion * from_sky +
                 shaded.emissive;
     for ( var i = 0u; i < frame.light_count; i++ )
     {
         let light = lights[i];
-        let reaching = light_reaching( light, in.world );
+        let reaching = light_reaching( light, input.position );
         let l = reaching.direction;
         var radiance = reaching.radiance;
         let n_dot_l = dot( n, l );
@@ -505,7 +522,7 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
         {
             continue;
         }
-        radiance *= light_through( light, in.world, input.normal );
+        radiance *= light_through( light, input.position, input.normal );
         let h = normalize( l + v );
         let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );
         let specular = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
@@ -513,7 +530,47 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
         let diffuse = ( 1.0 - fresnel ) * diffuse_color / pi;
         color += ( diffuse + specular ) * radiance * n_dot_l;
     }
-    let hidden = fog_share( frame.fog, frame.camera_position.y, -v, distance( in.world, frame.camera_position ) );
-    color = mix( color, frame.fog.color, hidden );
-    return vec4f( color, shaded.alpha );
+    let hidden =
+        fog_share( frame.fog, frame.camera_position.y, -v, distance( input.position, frame.camera_position ) );
+    return mix( color, frame.fog.color, hidden );
+}
+
+@fragment
+fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    let near = sky_nearness( in.world );
+    let slopes = vec2f( dpdx( near ), dpdy( near ) );
+    let input = input_at( in, front, in.uv );
+    var shaded = surface( input );
+    let tint = objects[in.object].tint;
+    shaded.albedo *= tint.rgb;
+    shaded.alpha *= tint.a;
+    return vec4f( light_surface( shaded, input, sky_light_reaching( in.clip.xy, near, slopes ) ), shaded.alpha );
+}
+
+// The material as a decal's: over a mesh drawn once more, where the decal's
+// box has it, its image upright to one who looks along the box's -Z.
+@fragment
+fn fs_decal( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    let near = sky_nearness( in.world );
+    let slopes = vec2f( dpdx( near ), dpdy( near ) );
+    let decal = decals[objects[in.object].decal];
+    let there = ( decal.to_box * vec4f( in.world, 1.0 ) ).xyz;
+    // The image's edge smoothed over a pixel, as a mesh's own is.
+    let inside = ( 0.5 - abs( there.xy ) ) / max( fwidth( there.xy ), vec2f( 1e-6 ) ) + 0.5;
+    let input = input_at( in, front, saturate( vec2f( there.x + 0.5, 0.5 - there.y ) ) );
+    var shaded = surface( input );
+    shaded.albedo *= decal.tint.rgb;
+
+    let facing = dot( input.normal, decal.from_way ) - decal.turned_cos;
+    shaded.alpha *= decal.tint.a * saturate( inside.x ) * saturate( inside.y ) *
+                    // Gone at the box's ends rather than cut off there.
+                    ( 1.0 - smoothstep( 0.4, 0.5, abs( there.z ) ) ) *
+                    saturate( facing / clamp( 1.0 - decal.turned_cos, 1e-3, 0.1 ) );
+    if ( shaded.alpha <= 0.0 )
+    {
+        discard;
+    }
+    return vec4f( light_surface( shaded, input, sky_light_reaching( in.clip.xy, near, slopes ) ), shaded.alpha );
 }

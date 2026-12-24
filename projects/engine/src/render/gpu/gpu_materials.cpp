@@ -127,6 +127,25 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                  .mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back,
                                  .mBlend = transparent,
                                  .mSamples = samples } );
+        // Over the very surface drawn before, which hides it nowhere.
+        for ( const bool doubleSided : { false, true } )
+            mDecalPipelines[doubleSided ? 1 : 0] = CreateRenderPipeline(
+                gpu, GpuPipelineOptions{ .mLabel = string( label ),
+                                         .mShader = mModule.Get(),
+                                         .mVertexEntry = "vs_main",
+                                         .mFragmentEntry = "fs_decal",
+                                         .mBindGroupLayouts = { frame, objects, mGroupLayout.Get(), skyLight },
+                                         .mVertexBuffers = { ModelVertexLayout() },
+                                         .mColorFormat = cHdrFormat,
+                                         .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat,
+                                                                    .mCompare = WGPUCompareFunction_GreaterEqual,
+                                                                    .mWrite = false,
+                                                                    .mBias = 0,
+                                                                    .mBiasSlopeScale = 0 },
+                                         .mTopology = WGPUPrimitiveTopology_TriangleList,
+                                         .mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back,
+                                         .mBlend = true,
+                                         .mSamples = samples } );
     } );
     mState = trusted ? State::Ready : State::Waiting;
 }
@@ -178,6 +197,10 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
     sampler.mipmapFilter = WGPUMipmapFilterMode_Linear;
     sampler.maxAnisotropy = 8;
     mSampler = GpuSamplerHandle( wgpuDeviceCreateSampler( gpu.Device(), &sampler ) );
+    sampler.label = ToGpuString( "decal" );
+    sampler.addressModeU = WGPUAddressMode_ClampToEdge;
+    sampler.addressModeV = WGPUAddressMode_ClampToEdge;
+    mDecalSampler = GpuSamplerHandle( wgpuDeviceCreateSampler( gpu.Device(), &sampler ) );
     mWhite = OneTexel( gpu, { 255, 255, 255, 255 }, "white" );
     mBlack = OneTexel( gpu, { 0, 0, 0, 255 }, "black" );
     mFlatNormal = OneTexel( gpu, { 128, 128, 255, 255 }, "flat normal" );
@@ -375,10 +398,12 @@ GpuMaterial GpuMaterials::Build( const MaterialShader& shader,
     const MaterialLayout& layout = shader.Layout();
     GpuMaterial material{ .mPipeline = shader.Pipeline( transparent, doubleSided, false ),
                           .mSkinnedPipeline = shader.Pipeline( transparent, doubleSided, true ),
+                          .mDecalPipelines = { shader.DecalPipeline( false ), shader.DecalPipeline( true ) },
                           .mTransparent = transparent,
                           .mDoubleSided = doubleSided,
                           .mUniforms = {},
-                          .mGroup = {} };
+                          .mGroup = {},
+                          .mDecalGroup = {} };
     vector<WGPUBindGroupEntry> entries;
     if ( layout.mUniformBinding )
     {
@@ -400,15 +425,20 @@ GpuMaterial GpuMaterials::Build( const MaterialShader& shader,
         material.mUniforms = GpuBuffer( mGpu, WGPUBufferUsage_Uniform, AsBytes( block ), "material" );
         entries.push_back( BufferBinding( *layout.mUniformBinding, material.mUniforms ) );
     }
-    for ( const u32 sampler : layout.mSamplers )
-        entries.push_back( SamplerBinding( sampler, mSampler.Get() ) );
     size_t texture = 0;
     for ( const MaterialParam& param : layout.mParams )
         if ( param.mKind == MaterialParamKind::Texture )
             entries.push_back( TextureBinding( param.mBinding, texture < textures.size()
                                                                    ? textures[texture++]
                                                                    : DefaultTexture( param.mTextureDefault ) ) );
-    material.mGroup = CreateGroup( mGpu, "material", shader.GroupLayout(), entries );
+    const auto group = [&]( const GpuSamplerHandle& sampler ) {
+        vector<WGPUBindGroupEntry> all = entries;
+        for ( const u32 binding : layout.mSamplers )
+            all.push_back( SamplerBinding( binding, sampler.Get() ) );
+        return CreateGroup( mGpu, "material", shader.GroupLayout(), all );
+    };
+    material.mGroup = group( mSampler );
+    material.mDecalGroup = group( mDecalSampler );
     return material;
 }
 }

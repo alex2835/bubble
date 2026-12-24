@@ -14,7 +14,8 @@ constexpr WGPUTextureFormat cDepthFormat = WGPUTextureFormat_Depth32Float;
 // A material's shader on the GPU: its WGSL with the engine's lit.wgsl after
 // it, what it declares, the layout of its bind group (group 2), and a
 // pipeline for each way a material draws - opaque or transparent, one side
-// or two, a mesh skinned or not.
+// or two, a mesh skinned or not -, and as a decal over a surface of one
+// side or two.
 class MaterialShader
 {
 public:
@@ -46,6 +47,7 @@ public:
     const MaterialLayout& Layout() const { return mLayout; }
     WGPUBindGroupLayout GroupLayout() const { return mGroupLayout.Get(); }
     WGPURenderPipeline Pipeline( bool transparent, bool doubleSided, bool skinned ) const;
+    WGPURenderPipeline DecalPipeline( bool doubleSided ) const { return mDecalPipelines[doubleSided ? 1 : 0].Get(); }
 
 private:
     State mState = State::Waiting;
@@ -54,6 +56,7 @@ private:
     GpuShaderHandle mModule;
     GpuBindGroupLayoutHandle mGroupLayout;
     array<GpuRenderPipelineHandle, 8> mPipelines;
+    array<GpuRenderPipelineHandle, 2> mDecalPipelines;
     opt<GpuCheck> mCheck;
 };
 
@@ -65,10 +68,15 @@ struct GpuMaterial
     WGPURenderPipeline mPipeline = nullptr;
     // The same for a skinned mesh.
     WGPURenderPipeline mSkinnedPipeline = nullptr;
+    // As a decal, over a surface of one side and of two.
+    array<WGPURenderPipeline, 2> mDecalPipelines{};
     bool mTransparent = false;
     bool mDoubleSided = false;
     GpuBuffer mUniforms;
     GpuBindGroupHandle mGroup;
+    // As a decal: its images end at their edges rather than go round, which
+    // would draw a line of the far edge along each.
+    GpuBindGroupHandle mDecalGroup;
 };
 
 // The renderer's materials: each built from its chain of bases, its shader
@@ -161,6 +169,7 @@ private:
     u32 mGenerations = 0;
 
     GpuSamplerHandle mSampler;
+    GpuSamplerHandle mDecalSampler;
     GpuTexture mWhite;
     GpuTexture mBlack;
     GpuTexture mFlatNormal;

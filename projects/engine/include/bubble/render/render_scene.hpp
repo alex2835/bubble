@@ -143,6 +143,26 @@ struct Model
     Color mTint;
     // Whether it stands in the lights' way: not a lamp's shade, say.
     bool mCastsShadows = true;
+    // Whether decals lie on it: not on a cart that rolls over them, say.
+    bool mTakesDecals = true;
+};
+
+// A material laid over the surfaces in a box about its entity, looking down
+// the entity's -Z, as a slide projector does: a stain, a road's marking, a
+// bullet's hole. On models alone, what is opaque and has no skin.
+struct Decal
+{
+    AssetId mMaterial;
+    // Across, up, and how deep it reaches, half of it before the entity and
+    // half behind.
+    vec3 mSize{ 1.0f, 1.0f, 0.5f };
+    // The material's color times it, and its opacity.
+    Color mTint;
+    // A surface turned from it by more has none of it: the sides of what it
+    // lies on, where it would be drawn out.
+    f32 mAngle = 1.2217305f; // 70°
+    // Of two in one place, the greater lies over.
+    i32 mOrder = 0;
 };
 
 enum class RenderLightKind : u8
@@ -219,6 +239,18 @@ struct RenderItem
     u32 mSkinFirst = 0;
     u32 mSkinCount = 0;
     bool mCastsShadows = true;
+    bool mTakesDecals = true;
+};
+
+// A decal as the renderer takes it: its tint in linear light.
+struct RenderDecal
+{
+    AssetRef<MaterialAsset> mMaterial;
+    mat4 mWorld{ 1.0f };
+    vec3 mSize{ 1.0f };
+    vec4 mTint{ 1.0f };
+    f32 mAngle = 0;
+    i32 mOrder = 0;
 };
 
 // One particle to draw, facing the camera (particles.hpp).
@@ -257,6 +289,7 @@ struct RenderParticleGroup
 struct RenderScene
 {
     vector<RenderItem> mItems;
+    vector<RenderDecal> mDecals;
     // The items' skin poses, one after another (SkinPose).
     vector<mat4> mSkins;
     vector<RenderLight> mLights;

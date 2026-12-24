@@ -22,6 +22,12 @@ struct ModelRuntime
     opt<u32> mTakenMaybe = {};
 };
 
+// The same of a Decal.
+struct DecalRuntime
+{
+    AssetRef<MaterialAsset> mMaterial;
+};
+
 class Render final : public Module
 {
 public:
@@ -31,6 +37,9 @@ public:
         world.OnChanged<Model>( "asset"_n, [this]( Entity entity ) { Build( entity ); } );
         world.OnChanged<Model>( "materials"_n, [this]( Entity entity ) { Build( entity ); } );
         world.OnRemoved<Model>( [this]( Entity entity ) { mWorld.GetScene().Remove<ModelRuntime>( entity ); } );
+        world.OnAdded<Decal>( [this]( Entity entity ) { BuildDecal( entity ); } );
+        world.OnChanged<Decal>( "material"_n, [this]( Entity entity ) { BuildDecal( entity ); } );
+        world.OnRemoved<Decal>( [this]( Entity entity ) { mWorld.GetScene().Remove<DecalRuntime>( entity ); } );
         world.AddStep( Phase::Render, [this]( f32 dt ) {
             Gather();
             mParticles.Advance( dt, mScene );
@@ -54,6 +63,15 @@ private:
             runtime.mMaterials.push_back( materialId ? mAssets.Load<MaterialAsset>( materialId )
                                                      : AssetRef<MaterialAsset>() );
         scene.Add<ModelRuntime>( entity, std::move( runtime ) );
+    }
+
+    void BuildDecal( Entity entity )
+    {
+        Scene& scene = mWorld.GetScene();
+        const AssetId materialId = scene.Get<Decal>( entity ).mMaterial;
+        scene.Add<DecalRuntime>( entity,
+                                 DecalRuntime{ .mMaterial = materialId ? mAssets.Load<MaterialAsset>( materialId )
+                                                                       : AssetRef<MaterialAsset>() } );
     }
 
     // The model's own materials into the slots the component leaves empty,
@@ -92,6 +110,7 @@ private:
         BUBBLE_PROFILE_ZONE_NAMED( "Render: gather" );
         Scene& scene = mWorld.GetScene();
         mScene.mItems.clear();
+        mScene.mDecals.clear();
         mScene.mSkins.clear();
         mScene.mLights.clear();
         mScene.mCameras.clear();
@@ -112,13 +131,24 @@ private:
                                                                        .mTint = ToLinear( model.mTint ),
                                                                        .mSkinFirst = 0,
                                                                        .mSkinCount = 0,
-                                                                       .mCastsShadows = model.mCastsShadows } );
+                                                                       .mCastsShadows = model.mCastsShadows,
+                                                                       .mTakesDecals = model.mTakesDecals } );
             if ( const auto skinMaybe = scene.TryGet<SkinPose>( entity ) )
             {
                 item.mSkinFirst = static_cast<u32>( mScene.mSkins.size() );
                 item.mSkinCount = static_cast<u32>( skinMaybe->mMatrices.size() );
                 mScene.mSkins.insert( mScene.mSkins.end(), skinMaybe->mMatrices.begin(), skinMaybe->mMatrices.end() );
             }
+        } );
+        scene.ForEach<DecalRuntime, Decal>( [&]( Entity entity, const DecalRuntime& runtime, const Decal& decal ) {
+            // With no material chosen yet there is nothing to lay.
+            if ( runtime.mMaterial )
+                mScene.mDecals.push_back( RenderDecal{ .mMaterial = runtime.mMaterial,
+                                                       .mWorld = WorldOf( entity ),
+                                                       .mSize = decal.mSize,
+                                                       .mTint = ToLinear( decal.mTint ),
+                                                       .mAngle = decal.mAngle,
+                                                       .mOrder = decal.mOrder } );
         } );
         scene.ForEach<DirectionalLight>( [&]( Entity entity, const DirectionalLight& light ) {
             const mat4 world = WorldOf( entity );
@@ -470,7 +500,30 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&Model::mTint>(
                         "tint", { .mFlags = FieldInfo::Color, .mTooltip = "Its colors are multiplied by it" } )
                     .Field<&Model::mCastsShadows>( "casts_shadows",
-                                                   { .mTooltip = "Off, light goes through it: a lamp's shade" } );
+                                                   { .mTooltip = "Off, light goes through it: a lamp's shade" } )
+                    .Field<&Model::mTakesDecals>(
+                        "takes_decals", { .mTooltip = "Off, decals do not lie on it: a cart that rolls over a marking. "
+                                                      "A model with a skeleton never takes them" } );
+                reflection.Type<Decal>( "decal" )
+                    .Note( "A material laid over the models in a box, looking down the entity's -Z: a stain, a "
+                           "road's marking, a bullet's hole. Turned by -90° about X, it lies on the ground" )
+                    .Field<&Decal::mMaterial>(
+                        "material", { .mTooltip = "What is laid: its base_color_map's transparent parts leave the "
+                                                  "surface as it is, a normal_map and emission count too",
+                                      .mAssetKind = cMaterialKind.data() } )
+                    .Field<&Decal::mSize>( "size", { .mTooltip = "Its box in meters: across, up, and how deep it "
+                                                                 "reaches, half before the entity and half behind" } )
+                    .Field<&Decal::mTint>( "tint",
+                                           { .mFlags = FieldInfo::Color,
+                                             .mTooltip = "Its colors are multiplied by it; its opacity fades it" } )
+                    .Field<&Decal::mAngle>( "angle",
+                                            { .mMin = 0,
+                                              .mMax = 180,
+                                              .mFlags = FieldInfo::Angle,
+                                              .mTooltip = "A surface turned from it by more has none of it: keeps it "
+                                                          "off the sides of what it lies on" } )
+                    .Field<&Decal::mOrder>( "order",
+                                            { .mTooltip = "Of two in one place, the greater lies over the other" } );
                 // Scripts draw too: debug_draw.line( from, to, color ).
                 reflection.Type<DebugDraw>( "debug_draw" )
                     .Service()
@@ -489,6 +542,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                 componentTypes.Add<PostProcess>( "rendering" );
                 componentTypes.Add<Particles>( "rendering" );
                 componentTypes.Add<Model>( "rendering" );
+                componentTypes.Add<Decal>( "rendering" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Render>( world, assets ); },
         .mScripts = &ScriptsOfRender,
