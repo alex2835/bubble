@@ -3,10 +3,13 @@
 // no window anywhere.
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/assets/texture_asset.hpp"
+#include "bubble/core/jobs.hpp"
+#include "bubble/data/png.hpp"
 #include "bubble/import/import_file.hpp"
 #include "bubble/import/project_assets.hpp"
 #include "bubble/import/texture_importer.hpp"
 #include "bubble/scene/engine_file.hpp"
+#include "bubble/types/algorithm.hpp"
 #include <doctest.h>
 
 using namespace bubble;
@@ -40,9 +43,15 @@ AssetPath Path( string_view text )
     return *AssetPath::TryFrom( text );
 }
 
+Jobs& ImportJobs()
+{
+    static Jobs jobs( 1 );
+    return jobs;
+}
+
 const Importer& PngImporter()
 {
-    static const vector<Importer> importers = TextureImporters();
+    static const vector<Importer> importers = TextureImporters( ImportJobs() );
     return importers.front();
 }
 
@@ -50,7 +59,7 @@ expected<TextureAsset, string> TryImport( string_view source,
                                           string_view settings = "{}",
                                           string_view extension = ".png" )
 {
-    for ( const Importer& importer : TextureImporters() )
+    for ( const Importer& importer : TextureImporters( ImportJobs() ) )
         if ( importer.mExtension == extension )
         {
             auto bytesMaybe = importer.mImport( source, *Json::TryParse( settings ), Path( "textures/a.png" ) );
@@ -97,7 +106,7 @@ TEST_CASE( "An image that will not decode, and settings that are wrong, say why"
     CHECK( TryImport( "not an image" ).error().starts_with( "textures/a.png: " ) );
     CHECK( TryImport( cPngBytes, R"({ "sharpen": true })" )
                .error()
-               .ends_with( "settings.sharpen: not a field (fields: srgb, mips)" ) );
+               .ends_with( "settings.sharpen: not a field (fields: srgb, mips, compress)" ) );
     CHECK( TryImport( cPngBytes, R"({ "srgb": 1 })" ).error().ends_with( "settings.srgb: a bool expected, got 1" ) );
     CHECK( PngImporter().mKind == cTextureKind );
 }
@@ -117,11 +126,56 @@ TEST_CASE( "A texture's bytes read back as written, and broken ones say what is 
     CHECK( TryReadTextureAsset( "PNG!" ).error() == "not a texture the importer made" );
 }
 
+TEST_CASE( "A large image is compressed to a quarter, close to what it was, a small or odd one only if told" )
+{
+    // Colors running into each other, half transparent to the right.
+    const auto image = []( u32 width, u32 height ) {
+        vector<u8> pixels;
+        for ( u32 y = 0; y < height; ++y )
+            for ( u32 x = 0; x < width; ++x )
+                pixels.insert( pixels.end(), { static_cast<u8>( x * 255 / width ), static_cast<u8>( y * 255 / height ),
+                                               static_cast<u8>( ( x + y ) * 255 / ( width + height ) ),
+                                               static_cast<u8>( x < width / 2 ? 255 : 128 ) } );
+        return pixels;
+    };
+    const vector<u8> painted = image( 256, 128 );
+    const auto packedMaybe = TryImport( EncodePng( painted, ivec2( 256, 128 ) ) );
+    REQUIRE_MESSAGE( packedMaybe, packedMaybe.error() );
+    CHECK( packedMaybe->mFormat == TextureFormat::Bc7 );
+    CHECK( packedMaybe->mSrgb );
+    REQUIRE( packedMaybe->mMips.size() == 9 );
+    CHECK( packedMaybe->mMips[0].mPixels.size() * 4 == painted.size() );
+    // 2x1 and 1x1: a whole square each.
+    CHECK( packedMaybe->mMips[7].mWidth == 2 );
+    CHECK( packedMaybe->mMips[7].mHeight == 1 );
+    CHECK( packedMaybe->mMips[8].mPixels.size() == 16 );
+
+    const TextureAsset unpacked = ToRgba8( *packedMaybe );
+    CHECK( unpacked.mFormat == TextureFormat::Rgba8 );
+    REQUIRE( unpacked.mMips[0].mPixels.size() == painted.size() );
+    i32 worst = 0;
+    for ( size_t at = 0; at < painted.size(); ++at )
+        worst = max( worst, abs( i32{ painted[at] } - i32{ unpacked.mMips[0].mPixels[at] } ) );
+    CHECK( worst <= 6 );
+    CHECK( unpacked.mMips[8].mPixels.size() == 4 );
+
+    const string small = EncodePng( image( 64, 64 ), ivec2( 64 ) );
+    CHECK( TryImport( small )->mFormat == TextureFormat::Rgba8 );
+    CHECK( TryImport( small, R"({ "compress": true })" )->mFormat == TextureFormat::Bc7 );
+    CHECK( TryImport( EncodePng( painted, ivec2( 256, 128 ) ), R"({ "compress": false })" )->mFormat ==
+           TextureFormat::Rgba8 );
+    const string odd = EncodePng( image( 254, 128 ), ivec2( 254, 128 ) );
+    CHECK( TryImport( odd )->mFormat == TextureFormat::Rgba8 );
+    CHECK( TryImport( odd, R"({ "compress": true })" ).error() ==
+           "textures/a.png: 254x128 does not compress: each side must divide by four. Resize it, or leave compress "
+           "out" );
+}
+
 TEST_CASE( "A project's image is imported and loaded with no window" )
 {
     hmap<string, string> files{ { "textures/brick.png", string( cPngBytes ) } };
     Importers importers;
-    for ( Importer& importer : TextureImporters() )
+    for ( Importer& importer : TextureImporters( ImportJobs() ) )
         importers.Add( std::move( importer ) );
     ProjectAssets project( ProjectFiles::InMemory( files ), std::move( importers ), cEngineFileExtensions );
     const auto refreshMaybe = project.TryRefresh();

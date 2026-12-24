@@ -14,6 +14,9 @@ struct GpuOptions
     // The system's software adapter - WARP on Windows, lavapipe on Linux -
     // for tests on a machine with no GPU.
     bool mFallbackAdapter = false;
+    // Off, textures are unpacked even where the GPU takes compressed ones:
+    // as on a phone, for tests.
+    bool mCompressedTextures = true;
 };
 
 // A window's swap chain: the texture each frame draws into and shows. The
@@ -123,6 +126,8 @@ public:
     WGPUQueue Queue() const { return mQueue.Get(); }
     // "NVIDIA GeForce RTX 4070, Vulkan, discrete GPU".
     const string& Describe() const { return mDescription; }
+    // Whether it samples BC7 as it is: a computer's GPU does, a phone's not.
+    bool TakesBc7() const { return mTakesBc7; }
     OptRef<GpuSurface> TrySurface();
 
     // Runs `make` with the GPU's validation errors kept for the check
@@ -157,6 +162,7 @@ private:
     GpuDeviceHandle mDevice;
     GpuQueueHandle mQueue;
     string mDescription;
+    bool mTakesBc7 = false;
     // Last, so it goes first: before the device and the instance it is of.
     opt<GpuSurface> mSurface;
 };

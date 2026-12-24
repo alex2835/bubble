@@ -44,7 +44,7 @@ out\build\windows-debug\bin\bubble_tests.exe
 ```
 deps/                         vendored, each with its license; listed in THIRD_PARTY_NOTICES.md (ozz built by our
                               own CMake: its runtime in the engine, its offline builders in import; Yoga and Recast in the
-                              engine; FreeType - TrueType and OpenType modules - and msdfgen in import; Dear ImGui's
+                              engine; bc7: bc7enc in import, bc7decomp in the engine; FreeType - TrueType and OpenType modules - and msdfgen in import; Dear ImGui's
                               core - docking, no backends -, ImGuizmo, imgui-node-editor, Roboto, the font built
                               into it, and Lucide's icon font merged into that, in the editor).
                               wgpu-native alone is downloaded at configure time into out/downloads, pinned by version
@@ -64,7 +64,7 @@ projects/engine/include/bubble/
                               runs, then OnLoaded) or here and now (LoadNow); reads hand their bytes over at once
                               (AtOnce, FromDirectory) or later (FromFetch on the web), AssetRef<T>, reload events;
                               Set: an asset made in memory under an id of its own, a load of the id finds it);
-                              TextureAsset (RGBA8 mip levels, its bytes "BTEX", RegisterTextureLoader), ModelAsset
+                              TextureAsset (mip levels in RGBA8 or BC7, its bytes "BTEX", ToRgba8, RegisterTextureLoader), ModelAsset
                               (meshes: vertices, a skin's joints and weights beside them, LOD levels sharing them,
                               the material each has of its own - mMaterialId, from the .import -, the box; the joints - name, rest, inverse bind -; "BMDL", RegisterModelLoader;
                               SkinPose: a skinned model's matrices this frame, runtime); FontAsset (an MSDF atlas -
@@ -147,7 +147,8 @@ projects/engine/include/bubble/
                               Submit, Clear, TryReadRgba8), gpu_binding (bind group layouts and groups an entry at a
                               time), GpuSurface (the window's swap chain, sRGB views,
                               Resize/TryAcquire/Present), GpuHandle (WGPU objects owned; aliases ...Handle),
-                              GpuBuffer, GpuTexture (a texture and its view; from a TextureAsset with its mips),
+                              GpuBuffer, GpuTexture (a texture and its view; from a TextureAsset with its mips - BC7 as it is, or unpacked
+                              where Gpu::TakesBc7 says no -),
                               CreateShader/CreateRenderPipeline, GpuModel (a ModelAsset's meshes in one vertex and
                               one index buffer, LODs as index ranges, a skin's joints and weights in a second vertex
                               buffer, its rest pose's matrices), GpuAssets (the GPU's copies of the
@@ -284,7 +285,9 @@ projects/import/include/bubble/import/
                               FreeType's outlines as msdfgen's fields in one atlas - Latin, Latin-1, Cyrillic and what
                               "chars" adds -, metrics, kerning; not on the web - BUBBLE_IMPORT_FONTS), SoundImporters (wav, flac, mp3: kept, checked by decoding; longer
                               than 10 s streams, or as the .import's "stream" says), TextureImporters (stb_image: png, jpg,
-                              tga, bmp -> RGBA8, mips averaged as light), ModelImporters (assimp: glb, gltf, fbx,
+                              tga, bmp -> mips averaged as light, BC7 by bc7enc on Jobs' pool - 128x128 or more, sides by
+                              four, or as "compress" says -; a font has a texture inside: its version goes up with the
+                              texture's), ModelImporters (assimp: glb, gltf, fbx,
                               obj; meshoptimizer's ordering and LODs; a skin - its bones and every node over them -
                               as the model's joints and ozz's skeleton and clips beside it, a mesh with no bones on
                               the joint over it, root motion out of the clips as "root_motion" says - our own, the turn

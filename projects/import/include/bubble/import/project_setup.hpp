@@ -13,5 +13,5 @@ namespace bubble
 // models, sounds, shaders, materials, prefabs, scripts - checked as `check`
 // says -, animation graphs, fonts. The App's modules are added already: its
 // component types are what prefabs are checked against.
-void AddEngineImporters( ProjectAssets& project, const App& app, ScriptCheck check );
+void AddEngineImporters( ProjectAssets& project, App& app, ScriptCheck check );
 }

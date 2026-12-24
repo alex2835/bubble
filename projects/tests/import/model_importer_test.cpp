@@ -200,7 +200,8 @@ TEST_CASE( "A model and a texture are imported and loaded with no window" )
     hmap<string, string> files{ { "models/cube.obj", string( cCube ) },
                                 { "textures/brick.png", string( cPng, sizeof cPng - 1 ) } };
     Importers importers;
-    for ( vector<Importer> group : { ModelImporters(), TextureImporters() } )
+    Jobs importJobs( 1 );
+    for ( vector<Importer> group : { ModelImporters(), TextureImporters( importJobs ) } )
         for ( Importer& importer : group )
             importers.Add( std::move( importer ) );
     ProjectAssets project( ProjectFiles::InMemory( files ), std::move( importers ), cEngineFileExtensions );

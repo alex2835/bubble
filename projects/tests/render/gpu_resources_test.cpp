@@ -4,6 +4,9 @@
 #ifndef __EMSCRIPTEN__
 #include "bubble/assets/model_asset.hpp"
 #include "bubble/assets/texture_asset.hpp"
+#include "bubble/core/jobs.hpp"
+#include "bubble/data/png.hpp"
+#include "bubble/import/texture_importer.hpp"
 #include "bubble/render/gpu/gpu.hpp"
 #include "bubble/render/gpu/gpu_buffer.hpp"
 #include "bubble/render/gpu/gpu_model.hpp"
@@ -106,7 +109,7 @@ constexpr i32 cTargetSize = 4;
 // filling it.
 struct Drawing
 {
-    Scope<Gpu> mGpu = StartGpu();
+    Scope<Gpu> mGpu;
     GpuModel mModel{ *mGpu, Model(), "model" };
     GpuTexture mImage{ *mGpu, Image(), "image" };
     GpuTexture mTarget{ *mGpu,
@@ -117,7 +120,10 @@ struct Drawing
                                            .mLabel = "target" } };
     GpuBuffer mTint{ *mGpu, WGPUBufferUsage_Uniform, 16, "tint" };
 
-    Drawing() { mTint.Write( *mGpu, 0, AsBytes( vec4( 1.0f ) ) ); }
+    explicit Drawing( GpuOptions options = {} ) : mGpu( StartGpu( options ) )
+    {
+        mTint.Write( *mGpu, 0, AsBytes( vec4( 1.0f ) ) );
+    }
 
     // The quad's level `lod`, through the fragment stage `fragmentEntry`,
     // over transparent black: the target's pixels.
@@ -241,6 +247,50 @@ TEST_CASE( "A coarser level of detail draws its own range of the indices" )
             else if ( x + y < 3 )
                 CHECK( PixelAt( pixels, cTargetSize, x, y ) == "0 0 0 0" );
         }
+}
+
+TEST_CASE( "A compressed image shows the same colors on a GPU that takes it and on one that does not" )
+{
+    // Red and green above blue and white, a square of 4x4 pixels each.
+    vector<u8> painted;
+    for ( u32 y = 0; y < 8; ++y )
+        for ( u32 x = 0; x < 8; ++x )
+        {
+            const array<array<u8, 4>, 4> colors{ array<u8, 4>{ 255, 0, 0, 255 }, array<u8, 4>{ 0, 255, 0, 255 },
+                                                 array<u8, 4>{ 0, 0, 255, 255 }, array<u8, 4>{ 255, 255, 255, 255 } };
+            const array<u8, 4>& color = colors[size_t{ y / 4 } * 2 + x / 4];
+            painted.insert( painted.end(), color.begin(), color.end() );
+        }
+    Jobs jobs( 1 );
+    const vector<Importer> importers = TextureImporters( jobs );
+    const auto importedMaybe =
+        importers.front().mImport( EncodePng( painted, ivec2( 8 ) ), *Json::TryParse( R"({ "compress": true })" ),
+                                   *AssetPath::TryFrom( "textures/a.png" ) );
+    REQUIRE_MESSAGE( importedMaybe, importedMaybe.error() );
+    const TextureAsset texture = *TryReadTextureAsset( importedMaybe->mBytes );
+    REQUIRE( texture.mFormat == TextureFormat::Bc7 );
+
+    for ( const bool compressed : { true, false } )
+    {
+        CAPTURE( compressed );
+        Drawing drawing( GpuOptions{ .mCompressedTextures = compressed } );
+        if ( not compressed )
+            CHECK_FALSE( drawing.mGpu->TakesBc7() );
+        // The levels below 4x4 too: the GPU's checks refuse one wrong in size.
+        Required(
+            drawing.mGpu->TryCheckNow( [&] { drawing.mImage = GpuTexture( *drawing.mGpu, texture, "compressed" ); } ) );
+        CHECK( drawing.mImage.Mips() == 4 );
+        const vector<u8> pixels = drawing.Draw( "fs_main", 0 );
+        for ( i32 y = 0; y < cTargetSize; ++y )
+            for ( i32 x = 0; x < cTargetSize; ++x )
+            {
+                CAPTURE( x );
+                CAPTURE( y );
+                for ( size_t channel = 0; channel < 4; ++channel )
+                    CHECK( abs( i32{ pixels[size_t( y * cTargetSize + x ) * 4 + channel] } -
+                                i32{ painted[size_t( y * 2 * 8 + x * 2 ) * 4 + channel] } ) <= 2 );
+            }
+    }
 }
 
 TEST_CASE( "Every level of an imported image reaches the GPU" )

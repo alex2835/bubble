@@ -332,6 +332,23 @@ else()
     target_compile_options( stb_image PRIVATE -w )
 endif()
 
+# bc7enc_rdo b943862 (2020-2021) - textures in BC7, the GPU's own compressed
+# blocks. bc7enc packs them in the texture importer, optimized in a debug
+# build too: a person waits for it. bc7decomp unpacks them, in the engine, for
+# a GPU that does not know them - a phone's. Of the repository these alone:
+# no ISPC encoder, no other formats.
+add_library( bc7enc STATIC ${CMAKE_CURRENT_SOURCE_DIR}/bc7/bc7enc.cpp )
+add_library( bc7decomp STATIC ${CMAKE_CURRENT_SOURCE_DIR}/bc7/bc7decomp.cpp )
+foreach( target bc7enc bc7decomp )
+    target_include_directories( ${target} SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/bc7 )
+    target_compile_definitions( ${target} PRIVATE NDEBUG )
+    if( MSVC )
+        target_compile_options( ${target} PRIVATE /w /O2 )
+    else()
+        target_compile_options( ${target} PRIVATE -w -O2 )
+    endif()
+endforeach()
+
 # meshoptimizer 1.3 - meshes ordered for the GPU's caches and simplified
 # into LOD levels by the model importer.
 file( GLOB MESHOPTIMIZER_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/meshoptimizer/src/*.cpp )

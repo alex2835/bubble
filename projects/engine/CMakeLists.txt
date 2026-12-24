@@ -31,6 +31,9 @@ target_link_libraries( bubble_engine PUBLIC glm PRIVATE utf8proc )
 # Finding the way: Recast and Detour, behind src/navigation.
 target_link_libraries( bubble_engine PRIVATE jolt miniaudio ozz_runtime recast yoga )
 
+# Compressed textures unpacked where the GPU does not take them.
+target_link_libraries( bubble_engine PRIVATE bc7decomp )
+
 # Windows, input and the frame loop: SDL, behind bubble/platform alone.
 target_link_libraries( bubble_engine PRIVATE SDL3::SDL3-static )
 # WebGPU: wgpu-native on the desktop, the browser's own through emdawnwebgpu

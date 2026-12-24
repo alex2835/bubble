@@ -19,6 +19,8 @@ struct GpuStartup::State
     GpuAdapterHandle mAdapter;
     GpuDeviceHandle mDevice;
     bool mAskedForDevice = false;
+    bool mCompressedTextures = true;
+    bool mTakesBc7 = false;
     opt<string> mError;
     bool mSpent = false;
 };
@@ -317,6 +319,13 @@ opt<expected<Scope<Gpu>, string>> GpuStartup::TryFinish()
         state.mAskedForDevice = true;
         WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
         descriptor.label = ToGpuString( "bubble" );
+        const WGPUFeatureName bc7 = WGPUFeatureName_TextureCompressionBC;
+        state.mTakesBc7 = state.mCompressedTextures and wgpuAdapterHasFeature( state.mAdapter.Get(), bc7 );
+        if ( state.mTakesBc7 )
+        {
+            descriptor.requiredFeatureCount = 1;
+            descriptor.requiredFeatures = &bc7;
+        }
         descriptor.uncapturedErrorCallbackInfo.callback = &OnUncapturedError;
         descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
         descriptor.deviceLostCallbackInfo.callback = &OnDeviceLost;
@@ -332,6 +341,7 @@ opt<expected<Scope<Gpu>, string>> GpuStartup::TryFinish()
 
     Scope<Gpu> gpu( new Gpu() );
     gpu->mDescription = DescribeAdapter( state.mAdapter.Get() );
+    gpu->mTakesBc7 = state.mTakesBc7;
     gpu->mQueue = GpuQueueHandle( wgpuDeviceGetQueue( state.mDevice.Get() ) );
     if ( state.mSurface )
     {
@@ -358,6 +368,7 @@ opt<expected<Scope<Gpu>, string>> GpuStartup::TryFinish()
 Scope<GpuStartup> Gpu::Start( OptRef<const Window> window, GpuOptions options )
 {
     const auto state = CreateRef<StartState>();
+    state->mCompressedTextures = options.mCompressedTextures;
     Scope<GpuStartup> startup( new GpuStartup( state ) );
     state->mInstance = GpuInstanceHandle( wgpuCreateInstance( nullptr ) );
     if ( not state->mInstance )

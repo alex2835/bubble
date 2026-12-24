@@ -34,12 +34,13 @@ public:
     GpuTexture() = default;
     GpuTexture( const Gpu& gpu, const GpuTextureOptions& options );
     // An imported image with every level it has, for sampling: colors as
-    // sRGB, data as it is, as it was imported. One with no levels is a
+    // sRGB, data as it is, as it was imported - compressed too, unless the
+    // GPU does not take it: then unpacked. One with no levels is a
     // logic_error - the loader never makes one.
     GpuTexture( const Gpu& gpu, const TextureAsset& texture, string_view label );
 
-    // One level's texels, rows from the top, packed: 4 bytes a texel, the
-    // formats it takes. A texture made with CopyDst; another size, level or
+    // One level's texels, rows from the top, packed: 4 bytes a texel, or BC7's
+    // squares. A texture made with CopyDst; another size, level or
     // format is a logic_error.
     void Write( const Gpu& gpu, u32 mip, span<const byte> texels ) const;
 

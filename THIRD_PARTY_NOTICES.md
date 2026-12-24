@@ -12,6 +12,7 @@ SHA-256) and ships as `wgpu_native.dll` / `libwgpu_native.so`.
 | library | version | license | file |
 | --- | --- | --- | --- |
 | [assimp](https://github.com/assimp/assimp) | 6.0.6 | BSD-3-Clause | `deps/assimp/LICENSE`, and its bundled libraries' own under `deps/assimp/contrib` (editor and cook only) |
+| [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo) | b943862 (bc7enc and bc7decomp) | MIT or public domain | `deps/bc7/LICENSE` (the encoder in the editor and cook only) |
 | [Dear ImGui](https://github.com/ocornut/imgui) | 1.92.0 (docking) | MIT | `deps/imgui/LICENSE.txt` (editor only) |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | `deps/doctest/LICENSE.txt` (tests only) |
 | [enkiTS](https://github.com/dougbinks/enkiTS) | 1.12 | Zlib | `deps/enkiTS/License.txt` (not on the web) |

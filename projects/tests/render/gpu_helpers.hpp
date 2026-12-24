@@ -25,11 +25,12 @@ inline void Required( const expected<void, string>& doneMaybe )
         FAIL( doneMaybe.error() );
 }
 
-inline Scope<Gpu> StartGpu()
+inline Scope<Gpu> StartGpu( GpuOptions options = {} )
 {
-    auto gpuMaybe = Gpu::TryStartNow( {} );
+    auto gpuMaybe = Gpu::TryStartNow( {}, options );
+    options.mFallbackAdapter = true;
     if ( not gpuMaybe )
-        gpuMaybe = Gpu::TryStartNow( {}, GpuOptions{ .mFallbackAdapter = true } );
+        gpuMaybe = Gpu::TryStartNow( {}, options );
     return Required( std::move( gpuMaybe ) );
 }
 
