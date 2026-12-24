@@ -18,7 +18,11 @@
 
 namespace bubble
 {
-void AddEngineModules( App& app, AssetRegistry& assets, AudioDevice& audio, ScriptModuleOptions scripts )
+void AddEngineModules( App& app,
+                       AssetRegistry& assets,
+                       AudioDevice& audio,
+                       ScriptModuleOptions scripts,
+                       Ref<PlayerSettings> settings )
 {
     app.AddModule( TransformModule() );
     app.AddModule( ScriptModule( assets, std::move( scripts ) ) );
@@ -29,6 +33,7 @@ void AddEngineModules( App& app, AssetRegistry& assets, AudioDevice& audio, Scri
     app.AddModule( UiModule( assets ) );
     app.AddModule( RenderModule( assets ) );
     app.AddModule( GameModule() );
+    app.AddModule( PlayerSettingsModule( std::move( settings ), audio ) );
 }
 
 void RegisterEngineLoaders( AssetRegistry& assets )

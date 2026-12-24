@@ -125,9 +125,14 @@ int main( int argc, char** argv )
         LogWarning( "{}", deviceMaybe.error() );
     const Scope<AudioDevice> audio = deviceMaybe ? std::move( *deviceMaybe ) : AudioDevice::Offline();
     Ref<SaveSlots> saves;
+    OsPath settingsFile;
     const string game = settings.mName.empty() ? "bubble" : settings.mName;
     if ( auto folderMaybe = platform.TrySaveFolder( game ) )
+    {
         saves = SaveSlotsInFolder( *folderMaybe, app.GetJobs() );
+        settingsFile = *folderMaybe / cPlayerSettingsFile;
+    }
+    const auto playerSettings = CreateRef<PlayerSettings>();
     hmap<string, string> aliases;
     if ( const auto luaurcMaybe = project.GetFiles().TryRead( *AssetPath::TryFrom( ".luaurc" ) ) )
         if ( auto readMaybe = TryReadLuaurc( *luaurcMaybe ) )
@@ -138,7 +143,8 @@ int main( int argc, char** argv )
                                            .mTimeLimit = 1.0,
                                            .mProgress = CreateRef<ScriptProgress>(),
                                            .mSaves = saves,
-                                           .mGameVersion = game } );
+                                           .mGameVersion = game },
+                      playerSettings );
 
     // Scripts are checked strictly against the engine's declarations with the
     // project's actions.
@@ -194,9 +200,12 @@ int main( int argc, char** argv )
     }
     LevelLoader levels( [&project]( const AssetPath& path ) { return project.GetFiles().TryRead( path ); },
                         app.GetComponentTypes(), project.GetCatalog() );
-    const auto playerMaybe = GamePlayer::TryStart(
-        app, assets, platform, *audio, std::move( levels ),
-        GamePlayerOptions{ .mTitle = game, .mActions = settings.mActions, .mLevel = *levelIdMaybe } );
+    const auto playerMaybe = GamePlayer::TryStart( app, assets, platform, *audio, std::move( levels ),
+                                                   GamePlayerOptions{ .mTitle = game,
+                                                                      .mActions = settings.mActions,
+                                                                      .mLevel = *levelIdMaybe,
+                                                                      .mSettings = playerSettings,
+                                                                      .mSettingsFile = settingsFile } );
     if ( not playerMaybe )
     {
         LogError( "{}", playerMaybe.error() );

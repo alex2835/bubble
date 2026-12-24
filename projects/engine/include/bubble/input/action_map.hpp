@@ -29,6 +29,8 @@ struct ActionBinding
     // What the input adds to the action: -1 makes a key the negative side of
     // an axis - A -1 and D 1 on "move_x" - or turns a stick's axis round.
     f32 mScale = 1.0f;
+
+    friend bool operator==( const ActionBinding&, const ActionBinding& ) = default;
 };
 
 struct Action
@@ -48,6 +50,9 @@ public:
     // they were first bound in. A name that is not snake_case is a
     // logic_error.
     ActionMap& Bind( string_view action, ActionInput input, f32 scale = 1.0f );
+
+    // What the action at `index` of List() is bound to instead.
+    void SetBindings( u32 index, vector<ActionBinding> bindings );
 
     span<const Action> List() const { return mActions; }
     // Where the action is in List().

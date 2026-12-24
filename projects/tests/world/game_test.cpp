@@ -69,23 +69,3 @@ TEST_CASE( "A script asks for another level: the loop takes it once; a level not
     CHECK( game.TakeLevelAsked() == two );
     CHECK_FALSE( game.TakeLevelAsked() );
 }
-
-TEST_CASE( "A script asks for the whole display, and hears what was asked" )
-{
-    ScriptWorld scripts;
-    scripts.mApp.AddModule( GameModule() );
-    const AssetId script = scripts.Write( "scripts/options.luau", R"(
-        function on_start( self )
-            record( tostring( game.fullscreen() ) )
-            game.set_fullscreen( true )
-            record( tostring( game.fullscreen() ) )
-        end
-    )" );
-    Scene scene;
-    ScriptWorld::Add( scene, "options", script );
-    World world( scripts.mApp, std::move( scene ) );
-    CHECK_FALSE( world.Get<Game>().FullscreenAsked() );
-    scripts.Load( world );
-    CHECK( scripts.mRecorded == vector<string>{ "false", "true" } );
-    CHECK( world.Get<Game>().FullscreenAsked() == opt<bool>( true ) );
-}

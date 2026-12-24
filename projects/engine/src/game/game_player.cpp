@@ -14,6 +14,37 @@
 
 namespace bubble
 {
+namespace
+{
+// How finely a picture is drawn, as the player chose: high is what the
+// renderer does by itself.
+RendererOptions OptionsOf( const PlayerSettings& settings )
+{
+    RendererOptions options;
+    options.mSamples = settings.Flag( "antialiasing" ) ? options.mSamples : 1;
+    const string& shadows = settings.Choice( "shadows" );
+    if ( shadows == "off" )
+        options.mShadowCascades = options.mSpotShadows = options.mPointShadows = 0;
+    else if ( shadows == "low" )
+    {
+        options.mShadowMapSize = 1024;
+        options.mShadowCascades = 2;
+        options.mSpotShadows = 4;
+        options.mSpotShadowMapSize = 512;
+        options.mPointShadows = 1;
+        options.mPointShadowMapSize = 256;
+    }
+    else if ( shadows == "medium" )
+    {
+        options.mShadowCascades = 3;
+        options.mSpotShadows = 6;
+        options.mSpotShadowMapSize = 512;
+        options.mPointShadows = 2;
+    }
+    return options;
+}
+}
+
 expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const char* const* argv, int& at )
 {
     const string_view argument( argv[at] );
@@ -33,6 +64,43 @@ expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const 
     return true;
 }
 
+namespace
+{
+// The world drawn for what the drawing loads and compiles, into a texture
+// thrown away: true while anything in it is on its way still.
+bool DrawUnseen( Gpu& gpu, Renderer& renderer, RenderView& view, World& world )
+{
+    const GpuTexture target( gpu, GpuTextureOptions{ .mSize = ivec2( 64, 36 ),
+                                                     .mMips = 1,
+                                                     .mFormat = gpu.TrySurface()->ViewFormat(),
+                                                     .mUsage = WGPUTextureUsage_RenderAttachment,
+                                                     .mLabel = "unseen" } );
+    const RenderScene& scene = world.Get<RenderScene>();
+    view.SetPreload( true );
+    renderer.Draw( view, scene, scene.mCameras.front(),
+                   RenderTarget{ .mView = target.View(), .mSize = target.Size(), .mFormat = target.Format() },
+                   world.Get<UiScene>() );
+    view.SetPreload( false );
+    return view.Stats().mLoading > 0;
+}
+}
+
+struct GamePlayer::Next
+{
+    // A material that never comes does not keep the player waiting.
+    static constexpr u32 cMostFrames = 60;
+
+    Next( Gpu& gpu, AssetRegistry& assets, const RendererOptions& options )
+        : mRenderer( CreateScope<Renderer>( gpu, assets, options ) ),
+          mView( CreateScope<RenderView>() )
+    {
+    }
+
+    Scope<Renderer> mRenderer;
+    Scope<RenderView> mView;
+    u32 mFrames = 0;
+};
+
 expected<Scope<GamePlayer>, string> GamePlayer::TryStart( App& app,
                                                           AssetRegistry& assets,
                                                           Platform& platform,
@@ -48,8 +116,19 @@ expected<Scope<GamePlayer>, string> GamePlayer::TryStart( App& app,
     if ( not windowMaybe )
         return unexpected( std::move( windowMaybe.error() ) );
     const AssetId level = options.mLevel;
+    PlayerSettings& settings = *options.mSettings;
+    settings.SetProjectActions( options.mActions );
+    // None the first time.
+    if ( error_code error; fs::exists( options.mSettingsFile, error ) )
+    {
+        ifstream file( options.mSettingsFile, ios::binary );
+        const string text = ( ostringstream() << file.rdbuf() ).str();
+        for ( const string& problem : settings.Read( text ) )
+            LogWarning( "{}:{}", PathToUtf8( options.mSettingsFile ), problem );
+    }
     Scope<GamePlayer> player( new GamePlayer( app, assets, platform, audio, std::move( levels ), std::move( options ),
                                               std::move( *windowMaybe ) ) );
+    player->ApplySettings();
     player->MakeWorld( std::move( *sceneMaybe ), level );
     return player;
 }
@@ -68,12 +147,28 @@ GamePlayer::GamePlayer( App& app,
       mLevels( std::move( levels ) ),
       mWindow( std::move( window ) ),
       mInput( std::move( options.mActions ) ),
+      mSettings( std::move( options.mSettings ) ),
+      mSettingsFile( std::move( options.mSettingsFile ) ),
       mStartup( Gpu::Start( mWindow ) ),
       mView( CreateScope<RenderView>() )
 {
 }
 
-GamePlayer::~GamePlayer() = default;
+void GamePlayer::WarmNext()
+{
+    if ( DrawUnseen( *mGpu, *mNext->mRenderer, *mNext->mView, *mWorld ) and ++mNext->mFrames < Next::cMostFrames )
+        return;
+    // Its view first: its textures are the old one's.
+    mView = std::move( mNext->mView );
+    mRenderer = std::move( mNext->mRenderer );
+    mNext.reset();
+}
+
+GamePlayer::~GamePlayer()
+{
+    if ( mUnsavedForMaybe )
+        SaveSettings();
+}
 
 void GamePlayer::MakeWorld( Scene scene, const AssetId& levelId )
 {
@@ -83,8 +178,10 @@ void GamePlayer::MakeWorld( Scene scene, const AssetId& levelId )
     mWorld = CreateScope<World>( mApp, std::move( scene ), WorldOptions{ .mLevel = levelId } );
     mWorld->SetInput( WorldInput{ .mLatchStep = [this] { return mInput.LatchStep(); },
                                   .mLatchFrame = [this] { return mInput.LatchFrame(); } } );
-    // Its scripts are told what the window is.
-    mWorld->Get<Game>().SetFullscreen( mFullscreen );
+    // A frame of no time gathers what it shows, which starts the loads.
+    mWorld->Frame( 0.0 );
+    mLoadingForMaybe = 0.0;
+    mSettledFrames = 0;
 }
 
 void GamePlayer::TakeInput()
@@ -96,6 +193,9 @@ void GamePlayer::TakeInput()
     {
         // A browser plays sound once the page saw a gesture.
         mAudio.Resume();
+        // A key waited for, to be bound: no one else's.
+        if ( mSettings->Take( event ) )
+            continue;
         // The cursor held for a camera, hidden: its pointer presses nothing
         // of the UI.
         const bool held = mWorld->Get<Game>().CursorLocked() and
@@ -119,16 +219,80 @@ void GamePlayer::ServeGame()
         else
             LogError( "game.load_level: {}", levelMaybe.error() );
     }
-    if ( const bool fullscreen = mWorld->Get<Game>().FullscreenAsked().value_or( false ); fullscreen != mFullscreen )
-    {
-        mFullscreen = fullscreen;
-        mWindow.SetFullscreen( fullscreen );
-    }
     if ( const bool locked = mWorld->Get<Game>().CursorLocked(); locked != mCursorLocked )
     {
         mCursorLocked = locked;
         mWindow.SetCursorLocked( locked );
     }
+}
+
+void GamePlayer::ServeSettings( f64 elapsed )
+{
+    if ( mSettings->Changes() != mChangesApplied )
+    {
+        ApplySettings();
+        // A slider being dragged changes every frame.
+        mUnsavedForMaybe = 0.0;
+    }
+    else if ( mUnsavedForMaybe )
+    {
+        *mUnsavedForMaybe += elapsed;
+        if ( *mUnsavedForMaybe > 0.5 )
+            SaveSettings();
+    }
+}
+
+void GamePlayer::ApplySettings()
+{
+    mChangesApplied = mSettings->Changes();
+    bubble::ApplySettings( *mSettings, mInput );
+    if ( const bool fullscreen = mSettings->Flag( "fullscreen" ); fullscreen != mFullscreen )
+    {
+        mFullscreen = fullscreen;
+        mWindow.SetFullscreen( fullscreen );
+    }
+    if ( not mRenderer )
+        return;
+    mGpu->TrySurface()->SetVsync( mSettings->Flag( "vsync" ) );
+    const RendererOptions options = OptionsOf( *mSettings );
+    const f32 scale = mSettings->Number( "render_scale" );
+    if ( options.mSamples != mRenderer->Options().mSamples )
+    {
+        if ( not mNext or mNext->mRenderer->Options() != options )
+            mNext = CreateScope<Next>( *mGpu, mAssets, options );
+        mNext->mView->SetScale( scale );
+    }
+    else
+    {
+        mNext.reset();
+        if ( mRenderer->Options() != options )
+            mRenderer->SetOptions( options );
+    }
+    mView->SetScale( scale );
+}
+
+void GamePlayer::SaveSettings()
+{
+    mUnsavedForMaybe.reset();
+    if ( mSettingsFile.empty() )
+        return;
+    // Whole or not at all: a new file put in the old one's place.
+    OsPath beside = mSettingsFile;
+    beside += ".new";
+    {
+        ofstream file( beside, ios::binary | ios::trunc );
+        file << mSettings->Write();
+        file.close();
+        if ( not file )
+        {
+            LogError( "{}: the settings could not be written", PathToUtf8( beside ) );
+            return;
+        }
+    }
+    error_code error;
+    fs::rename( beside, mSettingsFile, error );
+    if ( error )
+        LogError( "{}: {}", PathToUtf8( mSettingsFile ), error.message() );
 }
 
 bool GamePlayer::GpuReady()
@@ -144,7 +308,8 @@ bool GamePlayer::GpuReady()
         return false;
     }
     mGpu = std::move( **finishedMaybe );
-    mRenderer = CreateScope<Renderer>( *mGpu, mAssets );
+    mRenderer = CreateScope<Renderer>( *mGpu, mAssets, OptionsOf( *mSettings ) );
+    ApplySettings();
     return true;
 }
 
@@ -163,6 +328,8 @@ void GamePlayer::Draw()
                 mWorld->Get<UiScene>() );
             surface.Present();
             ++mFramesDrawn;
+            if ( mNext )
+                WarmNext();
             return;
         }
     // No camera to see through: a frame all the same, to whoever counts.
@@ -174,14 +341,56 @@ void GamePlayer::Draw()
 #endif
 }
 
+bool GamePlayer::Loading( f64 elapsed )
+{
+    // What never comes does not keep the player waiting for ever.
+    constexpr f64 cLongest = 20.0;
+    if ( not mLoadingForMaybe )
+        return false;
+    *mLoadingForMaybe += elapsed;
+    const bool started = GpuReady();
+    if ( started )
+        mGpu->Poll();
+    if ( not mError.empty() )
+        return true;
+    const bool drawn = started and not mWorld->Get<RenderScene>().mCameras.empty();
+    if ( const bool unseen = drawn and DrawUnseen( *mGpu, *mRenderer, *mView, *mWorld );
+         unseen or not started or mAssets.LoadingCount() > 0 )
+        mSettledFrames = 0;
+    else
+        ++mSettledFrames;
+    // What has come asks for more: a model for its own materials, a script
+    // that starts for what it spawns. A frame of no time lets them.
+    constexpr u32 cSettled = 3;
+    if ( *mLoadingForMaybe < cLongest and mSettledFrames < cSettled )
+    {
+        if ( mSettledFrames > 0 )
+            mWorld->Frame( 0.0 );
+#ifndef __EMSCRIPTEN__
+        // Nothing is presented, which would pace the loop.
+        this_thread::sleep_for( chrono::milliseconds( 2 ) );
+#endif
+        return true;
+    }
+    LogInfo( "the level loaded in {:.2f} s", *mLoadingForMaybe );
+    mLoadingForMaybe.reset();
+    return false;
+}
+
 bool GamePlayer::Frame( f64 elapsed )
 {
     BUBBLE_PROFILE_ZONE();
     TakeInput();
+    mApp.GetJobs().RunMainQueue();
+    // A level's time begins as it is seen.
+    if ( Loading( elapsed ) )
+        return mError.empty() and not mPlatform.QuitRequested();
     mWorld->Frame( elapsed );
     mApp.GetJobs().RunMainQueue();
     ServeGame();
-    if ( GpuReady() )
+    ServeSettings( elapsed );
+    // Another level: it is waited for from the next frame on.
+    if ( GpuReady() and not mLoadingForMaybe )
     {
         mGpu->Poll();
         Draw();

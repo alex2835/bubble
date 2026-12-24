@@ -45,6 +45,36 @@ f32 Bright( vec3 color )
 }
 }
 
+TEST_CASE( "A view drawn at a share of its size fills its target all the same" )
+{
+    // How much of the picture the lamp takes, and where its middle is.
+    const auto lampAt = []( f32 scale ) {
+        RenderFixture f( cSize );
+        f.mView.SetBackground( Color{ .mR = 0.0f, .mG = 0.0f, .mB = 0.0f, .mA = 1.0f } );
+        f.mView.SetScale( scale );
+        Scene scene;
+        AddEye( scene );
+        AddLamp( f, scene, vec3( 1.0f, 0.5f, -5.0f ), 1.0f, 4.0f );
+        World world( f.mApp, std::move( scene ) );
+        const vector<u8> pixels = f.Draw( world );
+        vec3 found( 0.0f );
+        for ( i32 y = 0; y < cSize; ++y )
+            for ( i32 x = 0; x < cSize; ++x )
+                found += vec3( x, y, 1 ) * Bright( ColorAt( pixels, cSize, x, y ) );
+        return vec3( found.x / found.z, found.y / found.z, found.z );
+    };
+    const vec3 whole = lampAt( 1.0f );
+    REQUIRE( whole.z > 50.0f );
+    for ( const f32 scale : { 0.5f, 1.5f } )
+    {
+        CAPTURE( scale );
+        const vec3 scaled = lampAt( scale );
+        CHECK( abs( scaled.x - whole.x ) < 1.0f );
+        CHECK( abs( scaled.y - whole.y ) < 1.0f );
+        CHECK( scaled.z == doctest::Approx( whole.z ).epsilon( 0.25 ) );
+    }
+}
+
 TEST_CASE( "A slanted edge is smoothed: some of its pixels are between the two sides" )
 {
     const auto between = []( u32 samples ) {

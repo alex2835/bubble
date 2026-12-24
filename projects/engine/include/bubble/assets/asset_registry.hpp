@@ -281,6 +281,8 @@ public:
 
     // How many entries are in memory.
     size_t Count() const { return mIndex->mByKey.size(); }
+    // How many of them have not come yet: what a level is still waited for.
+    size_t LoadingCount() const;
     const AssetCatalog& Catalog() const { return mCatalog; }
 
     // The asset was imported again: loads it into its entries - each type in

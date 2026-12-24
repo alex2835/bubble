@@ -17,6 +17,12 @@ f32 PastDeadZone( f32 value )
     return value < 0.0f ? -past : past;
 }
 
+// At least half way, either side.
+bool Held( f32 value )
+{
+    return abs( value ) >= 0.5f;
+}
+
 bool Inside( const TouchArea& area, vec2 position )
 {
     return position.x >= area.mMin.x and position.x <= area.mMax.x and position.y >= area.mMin.y and
@@ -84,8 +90,9 @@ void Input::Handle( const InputEvent& event )
     // holding the areas it started in.
     else if ( const auto* move = get_if<MouseMove>( &event ) )
     {
-        mStepMotion += vec3( move->mDelta, 0.0f );
-        mFrameMotion += vec3( move->mDelta, 0.0f );
+        const vec3 moved( move->mDelta * mMouseSensitivity, 0.0f );
+        mStepMotion += moved;
+        mFrameMotion += moved;
         return;
     }
     else if ( const auto* wheel = get_if<MouseWheel>( &event ) )
@@ -144,16 +151,35 @@ f32 Input::ValueOf( const ActionInput& input ) const
     return 0.0f;
 }
 
+f32 Input::ValueOf( const Action& action ) const
+{
+    f32 value = 0.0f;
+    for ( const ActionBinding& binding : action.mBindings )
+        value += ValueOf( binding.mInput ) * binding.mScale;
+    return clamp( value, -1.0f, 1.0f );
+}
+
+void Input::SetMap( ActionMap map )
+{
+    if ( not ranges::equal( map.List(), mMap->List(), {}, &Action::mName, &Action::mName ) )
+        throw logic_error( format( "Input::SetMap: its actions are {}, not {}", mMap->Names(), map.Names() ) );
+    // A new one: the actions latched before keep theirs.
+    mMap = CreateRef<const ActionMap>( std::move( map ) );
+    const span<const Action> actions = mMap->List();
+    for ( size_t i = 0; i < actions.size(); ++i )
+    {
+        mValues[i] = ValueOf( actions[i] );
+        mDown[i] = Held( mValues[i] );
+    }
+}
+
 void Input::Update()
 {
     const span<const Action> actions = mMap->List();
     for ( size_t i = 0; i < actions.size(); ++i )
     {
-        f32 value = 0.0f;
-        for ( const ActionBinding& binding : actions[i].mBindings )
-            value += ValueOf( binding.mInput ) * binding.mScale;
-        mValues[i] = clamp( value, -1.0f, 1.0f );
-        const bool down = abs( mValues[i] ) >= 0.5f;
+        mValues[i] = ValueOf( actions[i] );
+        const bool down = Held( mValues[i] );
         if ( down == mDown[i] )
             continue;
         mDown[i] = down;

@@ -82,6 +82,7 @@ AudioDevice::AudioDevice( Scope<Impl> impl ) : mImpl( std::move( impl ) )
         mImpl->mGroups.push_back( std::move( group ) );
     }
     (void)Name::Declare( "master" );
+    mImpl->mVolumes.resize( mImpl->mBuses.size() + 1 );
 }
 
 AudioDevice::~AudioDevice() = default;
@@ -120,23 +121,47 @@ bool AudioDevice::HasBus( Name bus ) const
     return bus == "master"_n or ranges::find( mImpl->mBuses, bus ) != mImpl->mBuses.end();
 }
 
-void AudioDevice::SetBusVolume( Name bus, f32 volume )
+size_t AudioDevice::Impl::VolumeOf( Name bus ) const
 {
     if ( bus == "master"_n )
-        ma_engine_set_volume( &mImpl->mEngine, volume );
-    else if ( ma_sound_group* group = mImpl->TryGroup( bus ) )
-        ma_sound_group_set_volume( group, volume );
+        return 0;
+    const auto found = ranges::find( mBuses, bus );
+    if ( found == mBuses.end() )
+    {
+        string names = "master";
+        for ( const Name known : mBuses )
+            names += ", " + known.ToString();
+        throw logic_error( format( "no audio bus {} (buses: {})", bus.ToString(), names ) );
+    }
+    return static_cast<size_t>( found - mBuses.begin() ) + 1;
+}
+
+void AudioDevice::Impl::ApplyVolume( size_t at )
+{
+    const f32 volume = mVolumes[at].mMix * mVolumes[at].mPlayer;
+    if ( at == 0 )
+        ma_engine_set_volume( &mEngine, volume );
     else
-        throw logic_error( format( "no audio bus {} (buses: master, {})", bus.ToString(), BusNames() ) );
+        ma_sound_group_set_volume( mGroups[at - 1].get(), volume );
+}
+
+void AudioDevice::SetBusVolume( Name bus, f32 volume )
+{
+    const size_t at = mImpl->VolumeOf( bus );
+    mImpl->mVolumes[at].mMix = volume;
+    mImpl->ApplyVolume( at );
 }
 
 f32 AudioDevice::BusVolume( Name bus ) const
 {
-    if ( bus == "master"_n )
-        return ma_engine_get_volume( &mImpl->mEngine );
-    if ( ma_sound_group* group = mImpl->TryGroup( bus ) )
-        return ma_sound_group_get_volume( group );
-    throw logic_error( format( "no audio bus {} (buses: master, {})", bus.ToString(), BusNames() ) );
+    return mImpl->mVolumes[mImpl->VolumeOf( bus )].mMix;
+}
+
+void AudioDevice::SetPlayerVolume( Name bus, f32 volume )
+{
+    const size_t at = mImpl->VolumeOf( bus );
+    mImpl->mVolumes[at].mPlayer = volume;
+    mImpl->ApplyVolume( at );
 }
 
 string AudioDevice::BusNames() const

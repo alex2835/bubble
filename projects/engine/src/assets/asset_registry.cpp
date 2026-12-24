@@ -98,6 +98,14 @@ Ref<AssetEntryBase> AssetRegistry::TryFindEntry( const AssetId& assetId, type_in
     return found == mIndex->mByKey.end() ? nullptr : found->second.lock();
 }
 
+size_t AssetRegistry::LoadingCount() const
+{
+    return static_cast<size_t>( ranges::count_if( mIndex->mByKey, []( const auto& listed ) {
+        const Ref<AssetEntryBase> entry = listed.second.lock();
+        return entry and entry->mState == AssetState::Loading;
+    } ) );
+}
+
 const AssetRegistry::RegisteredLoader& AssetRegistry::LoaderOf( const AssetEntryBase& entry ) const
 {
     const auto loader = mLoaders.find( entry.mType );

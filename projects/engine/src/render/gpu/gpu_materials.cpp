@@ -220,10 +220,12 @@ WGPUTextureView GpuMaterials::DefaultTexture( TextureDefault kind ) const
     return mWhite.View();
 }
 
-const GpuMaterial& GpuMaterials::For( const AssetRef<MaterialAsset>& materialRef )
+OptRef<const GpuMaterial> GpuMaterials::TryFor( const AssetRef<MaterialAsset>& materialRef )
 {
-    if ( not materialRef or materialRef.State() == AssetState::Loading )
+    if ( not materialRef )
         return mStandard;
+    if ( materialRef.State() == AssetState::Loading )
+        return nullopt;
     Entry& entry = mEntries[materialRef.Entry().Id()];
     if ( entry.mFrame != mFrame )
     {
@@ -237,9 +239,9 @@ const GpuMaterial& GpuMaterials::For( const AssetRef<MaterialAsset>& materialRef
     {
         case Use::Own: return *entry.mBuilt;
         case Use::Placeholder: return mPlaceholder;
-        case Use::Standard: break;
+        case Use::Waiting: break;
     }
-    return mStandard;
+    return nullopt;
 }
 
 void GpuMaterials::Fail( Entry& entry, const string& reason )
@@ -270,7 +272,7 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
     // Whatever it is waiting for keeps loading meanwhile: the refs stay. A
     // ref is let go only once the new one is held - the last ref going
     // would drop the entry, and the load would start over every frame.
-    entry.mUse = Use::Standard;
+    entry.mUse = Use::Waiting;
     const string_view path = materialRef.Entry().Path().View();
     vector<AssetRef<MaterialAsset>> chainRefs{ materialRef };
     vector<OptRef<const MaterialAsset>> chain{ *materialRef.TryGet() };
@@ -321,7 +323,8 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
         if ( auto fitMaybe = TryFit( *chain[at], layout, shaderName ); not fitMaybe )
             return Fail( entry, format( "{}: {}", chainRefs[at].Entry().Path().View(), fitMaybe.error() ) );
 
-    // A texture that has not come yet is its default meanwhile.
+    // All of them asked for at once; the default for one that failed.
+    bool loading = false;
     vector<WGPUTextureView> textures;
     vector<AssetRef<TextureAsset>> textureRefs;
     for ( const MaterialParam& param : layout.mParams )
@@ -336,6 +339,7 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
         }
         const AssetRef<TextureAsset> textureRef = mAssets.Load<TextureAsset>( valueMaybe->mTexture );
         textureRefs.push_back( textureRef );
+        loading = loading or textureRef.State() == AssetState::Loading;
         const auto textureMaybe = mGpuAssets.TryTexture( textureRef );
         if ( textureRef.State() == AssetState::Failed )
             LogError( "{}: params.{}: {}", path, param.mName, textureRef.Entry().Error() );
@@ -344,6 +348,8 @@ void GpuMaterials::Resolve( Entry& entry, const AssetRef<MaterialAsset>& materia
             Seen{ valueMaybe->mTexture, textureRef.Ready() ? textureRef.Entry().Version() : 0u, textureRef.Ready() } );
     }
     entry.mTextures = std::move( textureRefs );
+    if ( loading )
+        return;
 
     entry.mUse = Use::Own;
     if ( entry.mBuilt and entry.mSeen == seen )

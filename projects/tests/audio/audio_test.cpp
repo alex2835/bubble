@@ -152,6 +152,15 @@ TEST_CASE( "An audio_source plays its sound once it is in, through its bus, and 
     f.mDevice->SetBusVolume( "sfx"_n, 0.0f );
     CHECK( f.Loudness( world ) < 0.001f );
     f.mDevice->SetBusVolume( "sfx"_n, 1.0f );
+    // The player's own is on top of the game's, which reads as it was.
+    f.mDevice->SetPlayerVolume( "sfx"_n, 0.0f );
+    CHECK( f.Loudness( world ) < 0.001f );
+    CHECK( f.mDevice->BusVolume( "sfx"_n ) == 1.0f );
+    f.mDevice->SetPlayerVolume( "sfx"_n, 1.0f );
+    f.mDevice->SetPlayerVolume( "master"_n, 0.0f );
+    CHECK( f.Loudness( world ) < 0.001f );
+    f.mDevice->SetPlayerVolume( "master"_n, 1.0f );
+    CHECK( f.Loudness( world ) > 0.2f );
     REQUIRE( world.Get<AudioWorld>().TryStop( speaker ) );
     CHECK( f.Loudness( world ) < 0.001f );
     CHECK_FALSE( world.Get<AudioWorld>().Playing( speaker ) );

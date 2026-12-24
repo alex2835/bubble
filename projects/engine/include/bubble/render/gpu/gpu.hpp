@@ -37,6 +37,10 @@ public:
     // Configured for the window's pixels when they changed. 0 wide or high -
     // minimized - leaves it unconfigured until they come back.
     void Resize( ivec2 pixels );
+    // Each frame shown when the display is ready for one, and waited for: on
+    // until said otherwise. Off, as soon as it is drawn, torn where the
+    // display was half way - where the system can; elsewhere it stays on.
+    void SetVsync( bool on );
     // What this frame draws into, or nothing - minimized, or out of date and
     // configured again - and the frame draws nothing.
     opt<GpuTextureViewHandle> TryAcquire();
@@ -45,7 +49,7 @@ public:
 
 private:
     friend class GpuStartup;
-    GpuSurface( GpuSurfaceHandle surface, WGPUDevice device, WGPUTextureFormat format );
+    GpuSurface( GpuSurfaceHandle surface, WGPUDevice device, WGPUTextureFormat format, WGPUPresentMode withoutVsync );
     void Configure();
 
     GpuSurfaceHandle mSurface;
@@ -54,6 +58,10 @@ private:
     WGPUTextureFormat mFormat = WGPUTextureFormat_Undefined;
     ivec2 mSize{ 0 };
     bool mConfigured = false;
+    bool mVsync = true;
+    // The quickest way of showing a frame the window has: Fifo when it has
+    // no other.
+    WGPUPresentMode mWithoutVsync = WGPUPresentMode_Fifo;
     // The frame's texture, from TryAcquire to Present: released before, it
     // would go from under commands not yet submitted.
     GpuTextureHandle mCurrent;

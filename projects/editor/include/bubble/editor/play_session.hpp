@@ -59,6 +59,8 @@ private:
     string mTitle;
     Document& mPlayed;
     Input mInput;
+    // The changes of the player's settings the input has.
+    u64 mChangesApplied = 0;
     vec2 mCorner{ 0.0f };
     vec2 mSize{ 1280.0f, 720.0f };
     // What went down through Handle and has not come up: Release lets it go.

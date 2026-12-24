@@ -158,6 +158,34 @@ TEST_CASE( "A game played takes the project's actions from the input it is hande
     CHECK_FALSE( play.GetWorld().GetActions().Down( jump ) );
 }
 
+TEST_CASE( "A key bound again in a game played is the game's until it stops" )
+{
+    Fixture f;
+    REQUIRE( f.Run( "play.start" ) );
+    const Name jump = *Name::TryFrom( "jump" );
+    {
+        PlaySession& play = *f.mProject->TryPlaying();
+        PlayerSettings& settings = f.mProject->GetPlayerSettings();
+        REQUIRE( settings.TryStartRebind( "jump", 0 ) );
+        play.Handle( KeyDown{ .mKey = Key::K } );
+        play.Handle( KeyUp{ .mKey = Key::K } );
+        play.Frame( 1.0 / 60 );
+        CHECK_FALSE( play.GetWorld().GetActions().Down( jump ) );
+        play.Handle( KeyDown{ .mKey = Key::K } );
+        play.Frame( 1.0 / 60 );
+        CHECK( play.GetWorld().GetActions().Down( jump ) );
+    }
+    REQUIRE( f.Run( "play.stop" ) );
+    REQUIRE( f.Run( "play.start" ) );
+    PlaySession& play = *f.mProject->TryPlaying();
+    play.Handle( KeyDown{ .mKey = Key::K } );
+    play.Frame( 1.0 / 60 );
+    CHECK_FALSE( play.GetWorld().GetActions().Down( jump ) );
+    play.Handle( KeyDown{ .mKey = Key::Space } );
+    play.Frame( 1.0 / 60 );
+    CHECK( play.GetWorld().GetActions().Down( jump ) );
+}
+
 TEST_CASE( "While a game plays, the inspector shows a script's self as the game has it" )
 {
     Fixture f;

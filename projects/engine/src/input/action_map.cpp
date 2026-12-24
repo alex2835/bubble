@@ -15,6 +15,11 @@ ActionMap& ActionMap::Bind( string_view action, ActionInput input, f32 scale )
     return *this;
 }
 
+void ActionMap::SetBindings( u32 index, vector<ActionBinding> bindings )
+{
+    mActions.at( index ).mBindings = std::move( bindings );
+}
+
 opt<u32> ActionMap::TryIndexOf( Name action ) const
 {
     const auto found = mIndices.find( action );

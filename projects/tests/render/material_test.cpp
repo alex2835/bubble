@@ -118,6 +118,60 @@ fn surface( in: SurfaceInput ) -> SurfaceOutput
     CHECK( Mostly( green, cGreen ) );
 }
 
+TEST_CASE(
+    "A mesh whose material is on its way is not drawn, never white meanwhile; out of view it loads when asked to" )
+{
+    Drawing drawing;
+    // A shader of its own: the GPU says at a later frame whether it compiles.
+    const AssetId shader = drawing.Import( "shaders/red.wgsl", R"wgsl(
+fn surface( in: SurfaceInput ) -> SurfaceOutput
+{
+    var out = surface_defaults( in );
+    out.albedo = vec3f( 1.0, 0.0, 0.0 );
+    return out;
+}
+)wgsl",
+                                           cShaderKind );
+    const AssetId red =
+        drawing.Material( "materials/red.mat", format( R"({{ "shader": {{ "asset": "{}" }} }})", shader.ToString() ) );
+    const AssetId blue =
+        drawing.Material( "materials/blue.mat", R"({ "params": { "base_color": [ 0, 0, 1, 1 ], "roughness": 0.9 } })" );
+    const AssetId base = drawing.Material( "materials/base.mat", R"({ "params": { "roughness": 0.5 } })" );
+    const AssetId unseen =
+        drawing.Material( "materials/unseen.mat", format( R"({{ "base": {{ "asset": "{}" }} }})", base.ToString() ) );
+    World world( drawing.mApp, drawing.Level( { red }, {}, { blue } ) );
+    const Entity behind = CreateChild( world.GetScene(), world.GetScene().Root(), Make( "behind" ) );
+    world.GetScene().Add<Transform>( behind, Transform{ .mPosition = vec3( 0.0f, 0.0f, 5000.0f ) } );
+    world.GetScene().Add<Model>( behind,
+                                 Model{ .mAsset = drawing.ImportModel( "models/behind.glb", MakeBox( vec3( 1.0f ) ) ),
+                                        .mMaterials = { unseen },
+                                        .mTint = {},
+                                        .mCastsShadows = false } );
+    const vec3 background( 0.45f, 0.6f, 0.8f );
+    u32 waited = 0;
+    u32 frames = 0;
+    for ( ; frames < 20; ++frames )
+    {
+        const vec3 top = Top( drawing.Draw( world, 1 ) );
+        CAPTURE( frames );
+        // Through where the box will be, or the box.
+        if ( glm::length( top - background ) < 0.02f or Mostly( top, cBlue ) )
+            ++waited;
+        else
+            CHECK( Mostly( top, cRed ) );
+        if ( drawing.mView.Stats().mLoading == 0 )
+            break;
+    }
+    CHECK( waited > 0 );
+    CHECK( frames < 20 );
+    CHECK( Mostly( Top( drawing.Draw( world, 1 ) ), cRed ) );
+    // No one saw the one far behind: not asked for until told to.
+    CHECK_FALSE( drawing.mAssets.TryFind<MaterialAsset>( base ) );
+    drawing.mView.SetPreload( true );
+    drawing.Draw( world, 1 );
+    CHECK( drawing.mAssets.TryFind<MaterialAsset>( base ) );
+}
+
 TEST_CASE( "A texture parameter is sampled, and a model's tint colors what it draws" )
 {
     Drawing drawing;

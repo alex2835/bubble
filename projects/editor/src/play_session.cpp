@@ -45,6 +45,8 @@ PlaySession::PlaySession( EditorProject& project, Document& source )
       mPlayed( OpenCopy( project, source ) ),
       mInput( project.GetSettings().mActions )
 {
+    // The project's keys as they are now: rebound ones last a game.
+    mProject.GetPlayerSettings().SetProjectActions( project.GetSettings().mActions );
     // The level it is, for what a save slot names.
     AssetId levelId;
     if ( const auto pathMaybe = source.TryPath() )
@@ -125,6 +127,11 @@ World& PlaySession::GetWorld()
 
 void PlaySession::Frame( f64 elapsed )
 {
+    if ( const PlayerSettings& settings = mProject.GetPlayerSettings(); settings.Changes() != mChangesApplied )
+    {
+        mChangesApplied = settings.Changes();
+        ApplySettings( settings, mInput );
+    }
     World& world = GetWorld();
     world.Get<UiWorld>().SetScreen( ivec2( static_cast<i32>( mSize.x ), static_cast<i32>( mSize.y ) ) );
     world.Frame( elapsed );
@@ -158,6 +165,8 @@ void PlaySession::Handle( const InputEvent& event )
     else if ( const auto* buttonUp = get_if<MouseUp>( &shown ) )
         erase( mButtonsDown, buttonUp->mButton );
 
+    if ( mProject.GetPlayerSettings().Take( shown ) )
+        return;
     if ( not( PointerHeld( shown ) ) and GetWorld().Get<UiWorld>().Take( shown ) )
         return;
     mInput.Handle( shown );

@@ -39,6 +39,8 @@ struct RendererOptions
     // Samples of a pixel, which smooth the edges of what is drawn: 4, or 1
     // for none of it - what every GPU has.
     u32 mSamples = 4;
+
+    friend bool operator==( const RendererOptions&, const RendererOptions& ) = default;
 };
 
 // What the last Draw drew: for tests, and the editor's overlay.
@@ -57,6 +59,9 @@ struct RenderStats
     // The layers of the shadow maps drawn: cascades, spot lights, six a
     // point light.
     u32 mShadowViews = 0;
+    // Models and meshes not drawn yet, what they need on its way: a file
+    // loading, a shader compiling. None, and the picture is whole.
+    u32 mLoading = 0;
 };
 
 class GpuMaterials;
@@ -96,6 +101,15 @@ public:
     // Behind everything in this view instead of the sky, which lights it all
     // the same - an editor's thumbnails on a neutral grey -; none, the sky.
     void SetBackground( opt<Color> backgroundMaybe ) { mBackgroundMaybe = backgroundMaybe; }
+
+    // The surfaces drawn at this share of the target's sides and stretched
+    // over it, the screen's UI at its own size still: below 1 for a GPU that
+    // is too slow for the display, over 1 for a finer picture.
+    void SetScale( f32 scale ) { mScale = scale; }
+
+    // What is out of the view made ready as well, and counted in mLoading:
+    // a level's first frames, so that turning about finds everything there.
+    void SetPreload( bool on ) { mPreload = on; }
 
     // A line around these entities' models as one, over the picture and
     // through what stands before them: an editor's selection. Until set
@@ -157,7 +171,9 @@ private:
     };
 
     opt<Color> mBackgroundMaybe;
-    // Sized to the view's target: what surfaces are drawn into, several
+    f32 mScale = 1.0f;
+    bool mPreload = false;
+    // Sized to the view's target, times its scale: what surfaces are drawn into, several
     // samples a pixel, and the picture they make; with one sample the
     // picture alone.
     GpuTexture mSamples;
@@ -207,6 +223,11 @@ public:
                const RenderCamera& camera,
                const RenderTarget& target,
                OptRef<const UiScene> uiMaybe = nullopt );
+
+    // From the next Draw on, all but mSamples - every pipeline is made for
+    // its samples: another is a logic_error, and a renderer made anew.
+    void SetOptions( const RendererOptions& options );
+    const RendererOptions& Options() const { return mOptions; }
 
     GpuAssets& Assets() { return mAssets; }
 
@@ -281,6 +302,8 @@ private:
         vector<Batch> mBatches;
     };
 
+    // The shadow maps and what is told of their views, as the options say.
+    void MakeShadowMaps();
     // What each light has of shadow views this frame, and their passes.
     void ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen );
     void AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except );

@@ -370,21 +370,13 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     sampler.minFilter = WGPUFilterMode_Linear;
     sampler.compare = WGPUCompareFunction_GreaterEqual;
     mShadowSampler = GpuSamplerHandle( wgpuDeviceCreateSampler( gpu.Device(), &sampler ) );
-    mShadowMaps[static_cast<size_t>( ShadowKind::Sun )] = { mOptions.mShadowMapSize, "sun shadows", {}, {} };
-    mShadowMaps[static_cast<size_t>( ShadowKind::Spot )] = { mOptions.mSpotShadowMapSize, "spot shadows", {}, {} };
-    mShadowMaps[static_cast<size_t>( ShadowKind::Point )] = { mOptions.mPointShadowMapSize, "point shadows", {}, {} };
-    for ( ShadowMap& map : mShadowMaps )
-        FitLayers( map, 0 );
-    const u32 most = max( mOptions.mShadowCascades + mOptions.mSpotShadows + mOptions.mPointShadows * 6, 1u );
-    mShadowPasses.resize( most );
+    MakeShadowMaps();
     mFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, sizeof( FrameUniforms ), "frame" );
-    mShadowFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, most * cUniformStride, "shadow frame" );
     // Room for one of each: a storage binding is never empty.
     Fit( mLights, sizeof( LightData ), "lights" );
     Fit( mObjects, sizeof( ObjectData ), "objects" );
     Fit( mSkins, sizeof( mat4 ), "skins" );
     Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
-    Fit( mShadowViews, most * sizeof( ShadowViewData ), "shadow views" );
     MakeBindGroups();
     mSky = CreateScope<GpuSky>( gpu, mOptions.mSamples );
     mPost = CreateScope<GpuPost>( gpu );
@@ -396,6 +388,29 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
 }
 
 Renderer::~Renderer() = default;
+
+void Renderer::MakeShadowMaps()
+{
+    mShadowMaps[static_cast<size_t>( ShadowKind::Sun )] = { mOptions.mShadowMapSize, "sun shadows", {}, {} };
+    mShadowMaps[static_cast<size_t>( ShadowKind::Spot )] = { mOptions.mSpotShadowMapSize, "spot shadows", {}, {} };
+    mShadowMaps[static_cast<size_t>( ShadowKind::Point )] = { mOptions.mPointShadowMapSize, "point shadows", {}, {} };
+    for ( ShadowMap& map : mShadowMaps )
+        FitLayers( map, 0 );
+    const u32 most = max( mOptions.mShadowCascades + mOptions.mSpotShadows + mOptions.mPointShadows * 6, 1u );
+    mShadowPasses.resize( most );
+    mShadowFrame = GpuBuffer( mGpu, WGPUBufferUsage_Uniform, most * cUniformStride, "shadow frame" );
+    Fit( mShadowViews, most * sizeof( ShadowViewData ), "shadow views" );
+}
+
+void Renderer::SetOptions( const RendererOptions& options )
+{
+    if ( options.mSamples != mOptions.mSamples )
+        throw logic_error( format( "Renderer::SetOptions: it draws {} samples a pixel, not {}: make another",
+                                   mOptions.mSamples, options.mSamples ) );
+    mOptions = options;
+    MakeShadowMaps();
+    MakeBindGroups();
+}
 
 bool Renderer::Fit( GpuBuffer& buffer, u64 bytes, string_view label, WGPUBufferUsage usage )
 {
@@ -586,7 +601,7 @@ void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& came
     const auto sun = ranges::find_if( scene.mLights, []( const RenderLight& light ) {
         return light.mKind == RenderLightKind::Directional and light.mShadows;
     } );
-    if ( sun != scene.mLights.end() )
+    if ( sun != scene.mLights.end() and mOptions.mShadowCascades > 0 )
     {
         for ( const ShadowView& cascade : CascadesOf( sun->mDirection, camera, aspect, sun->mShadowDistance, mBoundsMin,
                                                       mBoundsMax, mOptions.mShadowCascades, mOptions.mShadowMapSize ) )
@@ -909,7 +924,12 @@ void Renderer::Draw( RenderView& view,
     BUBBLE_PROFILE_ZONE();
     if ( target.mSize.x <= 0 or target.mSize.y <= 0 )
         return;
-    Resize( view, target.mSize );
+    // No GPU is sure to have a texture larger.
+    constexpr f32 cMostPixels = 8192.0f;
+    const vec2 whole( target.mSize );
+    const f32 scale = min( view.mScale, cMostPixels / max( whole.x, whole.y ) );
+    const ivec2 drawn = glm::max( ivec2( glm::round( whole * scale ) ), ivec2( 1 ) );
+    Resize( view, drawn );
     ++view.mFrames;
     mMaterials->BeginFrame();
     Collect( scene );
@@ -937,10 +957,12 @@ void Renderer::Draw( RenderView& view,
     {
         lit.push_back( FrustumOf( shadow.mViewProjection ) );
     }
-    const f32 pixelsAtOne = static_cast<f32>( target.mSize.y ) / ( 2.0f * tan( camera.mFov * 0.5f ) );
+    const f32 pixelsAtOne = static_cast<f32>( drawn.y ) / ( 2.0f * tan( camera.mFov * 0.5f ) );
     mDraws.clear();
     view.mStats = RenderStats();
     view.mStats.mItems = static_cast<u32>( mItems.size() );
+    view.mStats.mLoading = static_cast<u32>( ranges::count_if(
+        scene.mItems, []( const RenderItem& item ) { return item.mModel.State() == AssetState::Loading; } ) );
     view.mStats.mShadowViews = static_cast<u32>( shadowPasses.size() );
     for ( u32 at = 0; at < mItems.size(); ++at )
     {
@@ -952,16 +974,30 @@ void Renderer::Draw( RenderView& view,
                 if ( shadowPasses[shadow].mExcept != item.mSource.mEntity and
                      Overlaps( lit[shadow], item.mMin, item.mMax ) )
                     mCastsInto.push_back( shadow );
-        if ( not inView and mCastsInto.empty() )
-            continue;
-        view.mStats.mVisible += inView ? 1 : 0;
-        const vec3 toItem = item.mCentre - eye;
         const vector<GpuMesh>& meshes = item.mModel.Meshes();
-        for ( u32 mesh = 0; mesh < meshes.size(); ++mesh )
-        {
+        const auto materialOf = [&]( u32 mesh ) {
             const AssetRef<MaterialAsset> none;
             const auto& materials = item.mSource.mMaterials;
-            const GpuMaterial& material = mMaterials->For( mesh < materials.size() ? materials[mesh] : none );
+            return mMaterials->TryFor( mesh < materials.size() ? materials[mesh] : none );
+        };
+        if ( not inView and mCastsInto.empty() )
+        {
+            if ( view.mPreload )
+                for ( u32 mesh = 0; mesh < meshes.size(); ++mesh )
+                    view.mStats.mLoading += materialOf( mesh ) ? 0 : 1;
+            continue;
+        }
+        view.mStats.mVisible += inView ? 1 : 0;
+        const vec3 toItem = item.mCentre - eye;
+        for ( u32 mesh = 0; mesh < meshes.size(); ++mesh )
+        {
+            const auto materialMaybe = materialOf( mesh );
+            if ( not materialMaybe )
+            {
+                ++view.mStats.mLoading;
+                continue;
+            }
+            const GpuMaterial& material = *materialMaybe;
             const u32 lod = LodOf( view, item, mesh, eye, pixelsAtOne );
             const DrawCall draw{ .mModel = item.mModel,
                                  .mMaterial = material,

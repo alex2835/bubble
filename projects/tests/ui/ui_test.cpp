@@ -334,6 +334,54 @@ end
     CHECK( f.mRecorded == vector<string>{ "clicked start", "clicked start" } );
 }
 
+TEST_CASE( "A press on a button's label presses the button; one on a row that draws nothing goes through it" )
+{
+    UiFixture f;
+    const AssetId script = f.Script( "scripts/item.luau", R"(
+function on_click( self )
+    record( self.entity.name )
+end
+)" );
+    Scene scene;
+    const Entity canvas = UiFixture::Canvas( scene );
+    const auto button = [&]( string_view name, bool disabled ) {
+        const Entity made = UiFixture::Box( scene, canvas, name, UiFixture::Sized( "200", "50" ) );
+        scene.Add<UiImage>( made );
+        scene.Add<UiButton>( made, UiButton{ .mDisabled = disabled } );
+        scene.Add<Script>( made, Script{ .mAsset = script } );
+        // Over the whole of it, an icon in a row of its own.
+        const Entity row = UiFixture::Box( scene, made, "row", UiFixture::Sized( "200", "50" ) );
+        const Entity icon = UiFixture::Box( scene, row, "icon", UiFixture::Sized( "100", "50" ) );
+        scene.Add<UiImage>( icon );
+        return made;
+    };
+    const Entity play = button( "play", false );
+    button( "locked", true );
+    // Another canvas over them, its column as large as the screen.
+    const Entity over = UiFixture::Canvas( scene, UiCanvas{ .mOrder = 5 } );
+    UiFixture::Box( scene, over, "column", UiFixture::Sized( "1280", "720" ) );
+    World world( f.mApp, std::move( scene ) );
+    f.Frames( world );
+    UiWorld& ui = world.Get<UiWorld>();
+
+    for ( const f32 x : { 50.0f, 150.0f } )
+    {
+        CAPTURE( x );
+        ui.Take( MouseMove{ .mPosition = vec2( x, 25.0f ), .mDelta = vec2( 0.0f ) } );
+        CHECK( ui.Hovered() == play );
+        CHECK( UiFixture::Click( world, vec2( x, 25.0f ) ) );
+        f.Frames( world, 1 );
+        CHECK( std::exchange( f.mRecorded, {} ) == vector<string>{ "play" } );
+    }
+    // A disabled button's picture: the UI's, and nothing pressed.
+    CHECK( UiFixture::Click( world, vec2( 50.0f, 75.0f ) ) );
+    CHECK( ui.Hovered() == Entity::Null );
+    f.Frames( world, 1 );
+    CHECK( f.mRecorded.empty() );
+    // The empty column is the game's.
+    CHECK_FALSE( UiFixture::Click( world, vec2( 900.0f, 600.0f ) ) );
+}
+
 TEST_CASE( "The arrows and a gamepad's pad move the focus between buttons, Enter and south press them, Tab goes round" )
 {
     UiFixture f;

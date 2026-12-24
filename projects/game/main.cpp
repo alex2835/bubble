@@ -61,6 +61,7 @@ expected<void, string> TryPlay( const PlayOptions& play, string& title )
     if ( not deviceMaybe )
         LogWarning( "{}", deviceMaybe.error() );
     const Scope<AudioDevice> audio = deviceMaybe ? std::move( *deviceMaybe ) : AudioDevice::Offline();
+    const auto settings = CreateRef<PlayerSettings>();
     App app;
     AssetRegistry assets( catalog, AssetRegistry::AtOnce( [pak]( const AssetId& assetId, string_view kind ) {
                               return pak.TryRead( ImportedPath( assetId, kind ).View() );
@@ -73,14 +74,19 @@ expected<void, string> TryPlay( const PlayOptions& play, string& title )
                                            .mProgress = CreateRef<ScriptProgress>(),
                                            .mSaves = folderMaybe ? SaveSlotsInFolder( *folderMaybe, app.GetJobs() )
                                                                  : Ref<SaveSlots>(),
-                                           .mGameVersion = title } );
+                                           .mGameVersion = title },
+                      settings );
     RegisterEngineLoaders( assets );
 
     LevelLoader levels( [pak]( const AssetPath& path ) { return pak.TryRead( path.View() ); }, app.GetComponentTypes(),
                         catalog );
     const auto playerMaybe = GamePlayer::TryStart(
         app, assets, platform, *audio, std::move( levels ),
-        GamePlayerOptions{ .mTitle = title, .mActions = settingsMaybe->mActions, .mLevel = *levelMaybe } );
+        GamePlayerOptions{ .mTitle = title,
+                           .mActions = settingsMaybe->mActions,
+                           .mLevel = *levelMaybe,
+                           .mSettings = settings,
+                           .mSettingsFile = folderMaybe ? *folderMaybe / cPlayerSettingsFile : OsPath() } );
     if ( not playerMaybe )
         return unexpected( playerMaybe.error() );
     return ( *playerMaybe )->TryPlay( play );

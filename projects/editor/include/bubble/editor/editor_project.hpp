@@ -2,6 +2,7 @@
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/editing/operators.hpp"
 #include "bubble/editing/workspace.hpp"
+#include "bubble/game/player_settings.hpp"
 #include "bubble/import/project_assets.hpp"
 #include "bubble/import/script_importer.hpp"
 #include "bubble/world/app.hpp"
@@ -68,6 +69,10 @@ public:
     // The game playing - play.start began it, play.stop ends it -; nothing
     // when none is.
     OptRef<PlaySession> TryPlaying();
+    // The player's settings of the games played here: in memory, as their
+    // saves. The window's and the picture's are not the game's to change in
+    // the editor; its volumes, keys and mouse are.
+    PlayerSettings& GetPlayerSettings() { return *mPlayerSettings; }
     // Runs an operator on the workspace; its error is logged, as a menu or a
     // key that ran it has no one else to tell.
     bool Run( string_view id, const Json& args = Json() );
@@ -92,6 +97,7 @@ private:
     // project.bubble as it was last read.
     string mSettingsText;
     opt<OsPath> mRootMaybe;
+    Ref<PlayerSettings> mPlayerSettings = CreateRef<PlayerSettings>();
     // Before the registry, whose loads it finishes as it goes.
     App mApp;
     ProjectAssets mProject;

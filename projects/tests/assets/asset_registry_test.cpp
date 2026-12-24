@@ -476,8 +476,10 @@ TEST_CASE( "Load reads on the pool, and the entry is Ready at the main thread's 
     CHECK_FALSE( a.TryGet() );
     // Asked again while it loads: the same entry, loaded once.
     CHECK( project.mAssets.Load<TextAsset>( *AssetPath::TryFrom( "a.txt" ) ) == a );
+    CHECK( project.mAssets.LoadingCount() == 2 );
     project.Await( a );
     project.Await( bad );
+    CHECK( project.mAssets.LoadingCount() == 0 );
     REQUIRE( a.Ready() );
     CHECK( a.TryGet()->mText == "a" );
     CHECK( bad.Entry().Error() == "cannot read it" );

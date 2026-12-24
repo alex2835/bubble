@@ -73,6 +73,8 @@ struct Sky
     f32 mLight = 1.0f;
     // The sun's radius, in radians, edited as degrees; 0 shows none.
     f32 mSunSize = 0.02f;
+
+    friend bool operator==( const Sky&, const Sky& ) = default;
 };
 
 // A box the sky's light does not simply fill - a room, a cave -, about its

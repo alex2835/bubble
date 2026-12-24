@@ -211,10 +211,14 @@ WGPUTextureFormat SrgbOf( WGPUTextureFormat format )
 }
 }
 
-GpuSurface::GpuSurface( GpuSurfaceHandle surface, WGPUDevice device, WGPUTextureFormat format )
+GpuSurface::GpuSurface( GpuSurfaceHandle surface,
+                        WGPUDevice device,
+                        WGPUTextureFormat format,
+                        WGPUPresentMode withoutVsync )
     : mSurface( std::move( surface ) ),
       mDevice( device ),
-      mFormat( format )
+      mFormat( format ),
+      mWithoutVsync( withoutVsync )
 {
 }
 
@@ -237,6 +241,15 @@ void GpuSurface::Resize( ivec2 pixels )
     Configure();
 }
 
+void GpuSurface::SetVsync( bool on )
+{
+    if ( on == mVsync )
+        return;
+    mVsync = on;
+    if ( mConfigured )
+        Configure();
+}
+
 void GpuSurface::Configure()
 {
     if ( mSize.x <= 0 or mSize.y <= 0 )
@@ -256,8 +269,7 @@ void GpuSurface::Configure()
     configuration.viewFormatCount = viewFormat == mFormat ? 0 : 1;
     configuration.viewFormats = &viewFormat;
     configuration.alphaMode = WGPUCompositeAlphaMode_Auto;
-    // What the display shows, when it shows it: the frame waits for it.
-    configuration.presentMode = WGPUPresentMode_Fifo;
+    configuration.presentMode = mVsync ? WGPUPresentMode_Fifo : mWithoutVsync;
     wgpuSurfaceConfigure( mSurface.Get(), &configuration );
     mConfigured = true;
 }
@@ -354,8 +366,14 @@ opt<expected<Scope<Gpu>, string>> GpuStartup::TryFinish()
             return expected<Scope<Gpu>, string>( unexpected( "the GPU names no format to draw the window in"s ) );
         }
         const WGPUTextureFormat format = capabilities.formats[0];
+        // Immediate where the window has it, else the next best.
+        WGPUPresentMode withoutVsync = WGPUPresentMode_Fifo;
+        const span<const WGPUPresentMode> modes( capabilities.presentModes, capabilities.presentModeCount );
+        for ( const WGPUPresentMode mode : { WGPUPresentMode_Mailbox, WGPUPresentMode_Immediate } )
+            if ( ranges::contains( modes, mode ) )
+                withoutVsync = mode;
         wgpuSurfaceCapabilitiesFreeMembers( capabilities );
-        gpu->mSurface = GpuSurface( std::move( state.mSurface ), state.mDevice.Get(), format );
+        gpu->mSurface = GpuSurface( std::move( state.mSurface ), state.mDevice.Get(), format, withoutVsync );
     }
     gpu->mInstance = std::move( state.mInstance );
     gpu->mAdapter = std::move( state.mAdapter );

@@ -267,6 +267,11 @@ private:
                scene.Has<UiButton>( entity ) or scene.Has<UiToggle>( entity ) or scene.Has<UiSlider>( entity );
     }
 
+    static bool IsControl( const Scene& scene, Entity entity )
+    {
+        return scene.Has<UiButton>( entity ) or scene.Has<UiToggle>( entity ) or scene.Has<UiSlider>( entity );
+    }
+
     static bool Interactive( const Scene& scene, Entity entity )
     {
         if ( const auto buttonMaybe = scene.TryGet<UiButton>( entity ) )
@@ -557,7 +562,9 @@ private:
             }
             if ( const auto textMaybe = scene.TryGet<UiText>( child ) )
                 AddText( canvas, box, element, *textMaybe, scene.TryGet<UiRect>( child ) );
-            if ( IsElement( scene, child ) )
+            // What draws nothing and does nothing - a row, a column - only lays
+            // out: a press goes through it.
+            if ( IsControl( scene, child ) or scene.Has<UiImage>( child ) or scene.Has<UiText>( child ) )
                 mTargets.push_back( Target{ .mEntity = child,
                                             .mBox = box,
                                             .mInteractive = interactive,
@@ -670,7 +677,20 @@ private:
         return screen * size.y / static_cast<f32>( mScreen.y );
     }
 
-    // The topmost element under a point of the screen: the last drawn.
+    // The control an element is a part of - a button's label, its icon -:
+    // what a press on it presses. Nothing outside of one that takes presses.
+    opt<Target> TryControlOf( Entity part ) const
+    {
+        const Scene& scene = mWorld.GetScene();
+        for ( Entity entity = ParentOf( scene, part ); entity != Entity::Null and not scene.Has<UiCanvas>( entity );
+              entity = ParentOf( scene, entity ) )
+            if ( IsControl( scene, entity ) )
+                return Interactive( scene, entity ) ? TryFind( entity ) : nullopt;
+        return nullopt;
+    }
+
+    // What is under a point of the screen: the topmost element, the last
+    // drawn, or the control it is a part of.
     opt<Target> TryTargetAt( vec2 screen ) const
     {
         for ( size_t at = mTargets.size(); at-- > 0; )
@@ -681,7 +701,12 @@ private:
             const vec2 point = InCanvas( target.mBox.mCanvas, screen );
             if ( point.x >= target.mBox.mMin.x and point.x < target.mBox.mMax.x and point.y >= target.mBox.mMin.y and
                  point.y < target.mBox.mMax.y )
-                return target;
+            {
+                if ( target.mInteractive )
+                    return target;
+                const auto controlMaybe = TryControlOf( target.mEntity );
+                return controlMaybe ? *controlMaybe : target;
+            }
         }
         return nullopt;
     }

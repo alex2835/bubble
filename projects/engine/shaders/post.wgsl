@@ -146,7 +146,9 @@ fn aces( x: vec3f ) -> vec3f
 @fragment
 fn fs_tonemap( in: Varyings ) -> @location( 0 ) vec4f
 {
-    var color = textureLoad( source, vec2i( in.position.xy ), 0 ).rgb * post.exposure;
+    // Looked up between its texels: drawn at another size than the target's
+    // (RenderView::SetScale), it is stretched over it.
+    var color = textureSampleLevel( source, smooth_sampler, in.uv, 0.0 ).rgb * post.exposure;
     if ( post.bloom > 0.0 )
     {
         color += textureSampleLevel( glow, smooth_sampler, in.uv, 0.0 ).rgb * post.bloom;

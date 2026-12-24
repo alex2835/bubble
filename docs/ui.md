@@ -135,15 +135,19 @@ local P = props { bus = "music" }
 type Self = typeof( P ) & { entity: entity }
 
 function on_start( self: Self )
-    self.entity.ui_slider.value = audio.bus_volume( self.bus )
+    local value = settings.get( "volume_" .. self.bus )
+    if type( value ) == "number" then
+        self.entity.ui_slider.value = value
+    end
 end
 
 function on_change( self: Self, value: number | boolean )
-    if type( value ) == "number" then
-        audio.set_bus_volume( self.bus, value )
-    end
+    settings.set( "volume_" .. self.bus, value )
 end
 ```
+
+Выбор игрока движок запомнит сам. Остальное для экрана настроек - качество, полный
+экран, свои клавиши - в [Настройках игрока](settings.md).
 
 Шины: `master`, `music`, `sfx`, `ui`, `voice`. `ui_toggle` зовёт тот же
 `on_change`, но с `true` или `false`.

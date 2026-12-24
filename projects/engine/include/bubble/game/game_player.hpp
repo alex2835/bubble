@@ -1,6 +1,7 @@
 #pragma once
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/game/level_loader.hpp"
+#include "bubble/game/player_settings.hpp"
 #include "bubble/input/input.hpp"
 #include "bubble/platform/platform.hpp"
 #include "bubble/types/function.hpp"
@@ -23,6 +24,11 @@ struct GamePlayerOptions
     ActionMap mActions;
     // The level it starts with.
     AssetId mLevel;
+    // The player's, the App's module's own (AddEngineModules): given the
+    // actions above, read from the file, applied and kept there.
+    Ref<PlayerSettings> mSettings = CreateRef<PlayerSettings>();
+    // Empty for none kept.
+    OsPath mSettingsFile;
 };
 
 // How long a game plays when it is not for a player: a build checked, a
@@ -42,7 +48,7 @@ expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const 
 
 // A game being played in a window of its own: a world a level, input to its
 // UI and its actions, the picture of its first camera, what its scripts ask
-// of the Game service - the cursor, another level, to quit. What bubble_game
+// of the Game service - the cursor, another level, to quit -, the player's settings in effect. What bubble_game
 // and bubble_runner are around.
 class GamePlayer
 {
@@ -86,9 +92,18 @@ private:
     void MakeWorld( Scene scene, const AssetId& levelId );
     void TakeInput();
     void ServeGame();
+    // The settings applied when they changed, and written once they have
+    // been still for a while.
+    void ServeSettings( f64 elapsed );
+    void ApplySettings();
+    void SaveSettings();
     // Whether there is a GPU to draw with yet.
     bool GpuReady();
     void Draw();
+    void WarmNext();
+    // A level just made: its picture drawn where no one looks until all of
+    // it has loaded. True while it is waited for.
+    bool Loading( f64 elapsed );
 
     App& mApp;
     AssetRegistry& mAssets;
@@ -97,11 +112,27 @@ private:
     LevelLoader mLevels;
     Window mWindow;
     Input mInput;
+    Ref<PlayerSettings> mSettings;
+    OsPath mSettingsFile;
+    // The changes of the settings applied, and how long ago the last ones
+    // not written came.
+    u64 mChangesApplied = 0;
+    opt<f64> mUnsavedForMaybe;
     // The GPU after the window, and gone before it.
     Scope<GpuStartup> mStartup;
     Scope<Gpu> mGpu;
     Scope<Renderer> mRenderer;
     Scope<RenderView> mView;
+    // The renderer to come, when the settings ask for one made anew: drawing
+    // where no one looks until its materials are built, the one before still
+    // on the screen, or a frame would show them all white.
+    struct Next;
+    // How long the level has been loading, the picture before it still on
+    // the screen and its time standing still; nothing once it is shown.
+    opt<f64> mLoadingForMaybe;
+    // Frames of it in a row with nothing more to load.
+    u32 mSettledFrames = 0;
+    Scope<Next> mNext;
     Scope<World> mWorld;
     string mError;
     u64 mFramesDrawn = 0;

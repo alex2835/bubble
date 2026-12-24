@@ -88,7 +88,8 @@ expected<void, string> EditorProject::TryStart( AudioDevice& audio )
                                            // A game played in the editor saves into
                                            // memory, never over the player's slots.
                                            .mSaves = SaveSlotsInMemory(),
-                                           .mGameVersion = game } );
+                                           .mGameVersion = game },
+                      mPlayerSettings );
 
     auto checkMaybe = TryScriptCheck();
     if ( not checkMaybe )

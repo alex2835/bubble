@@ -298,4 +298,37 @@ TEST_CASE( "Shadows are drawn for the nearest lamps alone, and for none whose li
     room.FloorAt( vec3( 0.0f ) );
     CHECK( room.mDrawing.mView.Stats().mShadowViews == RendererOptions().mPointShadows * 6 );
 }
+
+TEST_CASE( "A renderer told otherwise draws fewer shadows, none, and all of them again" )
+{
+    LampRoom room;
+    room.Lamp( false, vec3( 0.0f, 2.0f, 0.0f ) );
+    room.Lamp( true, vec3( 0.0f, 2.0f, 0.1f ) );
+    const Entity sun = CreateChild( room.mScene, room.mScene.Root(), Make( "sun" ) );
+    room.mScene.Add<Transform>( sun, Transform{ .mRotation = { glm::radians( -90.0f ), 0.0f, 0.0f } } );
+    room.mScene.Add<DirectionalLight>( sun );
+    room.Box( "plate", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.6f, 0.05f, 0.6f ) );
+    const f32 dark = room.FloorAt( vec3( 0.0f ) );
+    const u32 all = room.mDrawing.mView.Stats().mShadowViews;
+    CHECK( all == RendererOptions().mShadowCascades + 1 + 6 );
+
+    RendererOptions fewer;
+    fewer.mShadowMapSize = 512;
+    fewer.mShadowCascades = 2;
+    fewer.mPointShadowMapSize = 256;
+    room.mDrawing.mRenderer.SetOptions( fewer );
+    CHECK( room.FloorAt( vec3( 0.0f ) ) == doctest::Approx( dark ).epsilon( 0.1 ) );
+    CHECK( room.mDrawing.mView.Stats().mShadowViews == 2 + 1 + 6 );
+
+    RendererOptions none;
+    none.mShadowCascades = none.mSpotShadows = none.mPointShadows = 0;
+    room.mDrawing.mRenderer.SetOptions( none );
+    CHECK( room.FloorAt( vec3( 0.0f ) ) > dark + 0.05f );
+    CHECK( room.mDrawing.mView.Stats().mShadowViews == 0 );
+
+    room.mDrawing.mRenderer.SetOptions( RendererOptions() );
+    CHECK( room.FloorAt( vec3( 0.0f ) ) == doctest::Approx( dark ).epsilon( 0.03 ) );
+    CHECK( room.mDrawing.mView.Stats().mShadowViews == all );
+    CHECK_THROWS_AS( room.mDrawing.mRenderer.SetOptions( RendererOptions{ .mSky = {}, .mSamples = 1 } ), logic_error );
+}
 #endif

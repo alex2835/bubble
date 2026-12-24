@@ -65,6 +65,14 @@ public:
 
     void Handle( const InputEvent& event );
 
+    // The same actions in the same order, bound otherwise - a player's own
+    // keys -; other actions are a logic_error. What is held now holds the
+    // actions it is bound to now, pressing none.
+    void SetMap( ActionMap map );
+    // How much further than it went the mouse's x and y are taken to go:
+    // the player's sensitivity, 1 as it is. The wheel stays.
+    void SetMouseSensitivity( f32 factor ) { mMouseSensitivity = factor; }
+
     // What a fixed step sees, taken as it begins: the actions now, and what
     // was pressed and released since the step before. A press while no step
     // runs waits for the next one; of a frame's several steps, the first
@@ -94,6 +102,7 @@ private:
     };
 
     f32 ValueOf( const ActionInput& input ) const;
+    f32 ValueOf( const Action& action ) const;
     void Update();
     Actions Latch( Edges& edges, vec3& motion );
 
@@ -110,5 +119,6 @@ private:
     // How far the mouse went since each latch last took it: x, y, wheel.
     vec3 mStepMotion{ 0.0f };
     vec3 mFrameMotion{ 0.0f };
+    f32 mMouseSensitivity = 1.0f;
 };
 }

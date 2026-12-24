@@ -76,6 +76,10 @@ public:
     // From 0, silent; master too. A bus there is not is a logic_error.
     void SetBusVolume( Name bus, f32 volume );
     f32 BusVolume( Name bus ) const;
+    // The player's own on top, 1 until set: what is heard is the game's mix
+    // times it, so a game that quiets its music for a scene does not lose
+    // what the player chose.
+    void SetPlayerVolume( Name bus, f32 volume );
     // "music, sfx, ui, voice", for messages.
     string BusNames() const;
 

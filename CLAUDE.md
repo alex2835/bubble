@@ -164,7 +164,7 @@ projects/engine/include/bubble/
                               debug drawing's lines; a UiScene's world canvases among the surfaces and its screen
                               canvases over the tonemapped picture, batched by texture; materials
                               built from their bases, shader and textures in src/render/gpu/gpu_materials - the
-                              standard one while they load, a magenta placeholder when they fail; the sky in
+                              standard one for a mesh with none, nothing drawn while they load - RenderStats::mLoading -, a magenta placeholder when they fail; the sky in
                               src/render/gpu/gpu_sky: a view's two cube maps of it - reflections by roughness, diffuse
                               light - drawn again when its colors change, lit.wgsl's group 3; shadows are
                               views - a matrix, a layer of its kind's map: the sun's, the spot lights', the point
@@ -255,12 +255,17 @@ projects/engine/include/bubble/
                               TransformModule: WorldTransform each frame, through an entity's ParentOffset (a joint
                               it hangs on) when it has one; ProjectSettings (project.bubble: name, start level,
                               actions; TryReadProjectSettings); Game (a service: what scripts ask of whatever runs
-                              the world - game.pause/paused, lock_cursor/cursor_locked, set_fullscreen/fullscreen, load_level - the loop makes a world of the
+                              the world - game.pause/paused, lock_cursor/cursor_locked, load_level - the loop makes a world of the
                               level, scripts anew, their progress lasting -, quit -, GameModule)
     game/                     what plays a project, shared by a built game, the runner and the editor: engine_setup
                               (AddEngineModules, RegisterEngineLoaders), LevelLoader (a level by id, its prefabs), GamePlayer
-                              (the window, the frame loop, the Game service's asks; --frames, --screenshot), GamePak
-                              (a built game's data in one file), GameManifest (its catalog and the scripts' aliases)
+                              (the window, the frame loop, a level shown once all of it loaded, the Game service's asks; --frames, --screenshot), GamePak
+                              (a built game's data in one file), GameManifest (its catalog and the scripts' aliases),
+                              PlayerSettings (one a process, whatever the level: display, quality, volumes, mouse, keys bound
+                              again - Take waits for the press before the UI sees it; settings.json beside the saves, what
+                              differs alone. The GamePlayer applies it - other samples a pixel take a renderer made anew,
+                              warmed off screen first -, the editor its keys, mouse and volumes alone; scripts' settings.get/set/
+                              choices/reset, bindings/rebind/rebinding/reset_bindings)
 projects/engine/src/...       same tree; ScriptRuntime's .cpp is spread over src/scripts/runtime/
 projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gives, the vertex stage - vs_skinned for
                               a skin -, PBR lighting, the shadow; built after a material's own), standard_material,
@@ -465,7 +470,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
                               descriptions, and guides in Russian by task (lighting, particles, physics, triggers, scripts,
-                              animation, navigation, ui) with recipes
+                              animation, navigation, ui, player settings) with recipes
 ```
 
 ## Style

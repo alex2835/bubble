@@ -1,5 +1,5 @@
 #include "bubble/world/project.hpp"
-#include "bubble/data/json.hpp"
+#include "bubble/data/value.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 
@@ -116,6 +116,56 @@ bool SnakeCase( string_view name )
 }
 }
 
+expected<vector<ActionBinding>, string> TryReadBindings( const Json& list, const string& where )
+{
+    const auto listMaybe = list.TryAs<Json::Array>();
+    if ( not listMaybe )
+        return Fail( list, format( "{} is a list of bindings", where ) );
+    vector<ActionBinding> bindings;
+    for ( size_t at = 0; at < listMaybe->size(); ++at )
+    {
+        auto bindingMaybe = TryBinding( ( *listMaybe )[at], format( "{}[{}]", where, at ) );
+        if ( not bindingMaybe )
+            return unexpected( std::move( bindingMaybe.error() ) );
+        bindings.push_back( *bindingMaybe );
+    }
+    return bindings;
+}
+
+Json WriteBindings( span<const ActionBinding> bindings )
+{
+    Json::Array list;
+    for ( const ActionBinding& binding : bindings )
+    {
+        const auto named = []( string_view key, string_view name ) {
+            return Json::Member{ .mKey = string( key ), .mValue = Json( string( name ) ) };
+        };
+        Json::Object written;
+        if ( const auto* key = get_if<Key>( &binding.mInput ) )
+            written.push_back( named( "key", KeyName( *key ) ) );
+        else if ( const auto* button = get_if<MouseButton>( &binding.mInput ) )
+            written.push_back( named( "mouse_button", MouseButtonName( *button ) ) );
+        else if ( const auto* axis = get_if<MouseAxis>( &binding.mInput ) )
+            written.push_back( named( "mouse_axis", MouseAxisName( *axis ) ) );
+        else if ( const auto* padButton = get_if<GamepadButton>( &binding.mInput ) )
+            written.push_back( named( "gamepad_button", GamepadButtonName( *padButton ) ) );
+        else if ( const auto* padAxis = get_if<GamepadAxis>( &binding.mInput ) )
+            written.push_back( named( "gamepad_axis", GamepadAxisName( *padAxis ) ) );
+        else
+        {
+            const TouchArea& area = get<TouchArea>( binding.mInput );
+            Json::Array shares;
+            for ( const f32 share : { area.mMin.x, area.mMin.y, area.mMax.x, area.mMax.y } )
+                shares.push_back( Json( WidenFloat( share ) ) );
+            written.push_back( Json::Member{ .mKey = "touch", .mValue = Json( std::move( shares ) ) } );
+        }
+        if ( binding.mScale != 1.0f )
+            written.push_back( Json::Member{ .mKey = "scale", .mValue = Json( WidenFloat( binding.mScale ) ) } );
+        list.push_back( Json( std::move( written ) ) );
+    }
+    return Json( std::move( list ) );
+}
+
 vector<string> ActionNames( const ActionMap& actions )
 {
     vector<string> names;
@@ -189,17 +239,11 @@ expected<ProjectSettings, string> TryReadProjectSettings( string_view text )
             {
                 if ( not SnakeCase( action.mKey ) )
                     return Fail( action.mValue, format( "actions.{}: an action's name is snake_case", action.mKey ) );
-                const auto bindingsMaybe = action.mValue.TryAs<Json::Array>();
+                auto bindingsMaybe = TryReadBindings( action.mValue, format( "actions.{}", action.mKey ) );
                 if ( not bindingsMaybe )
-                    return Fail( action.mValue, format( "actions.{} is a list of bindings", action.mKey ) );
-                for ( size_t at = 0; at < bindingsMaybe->size(); ++at )
-                {
-                    auto bindingMaybe =
-                        TryBinding( ( *bindingsMaybe )[at], format( "actions.{}[{}]", action.mKey, at ) );
-                    if ( not bindingMaybe )
-                        return unexpected( std::move( bindingMaybe.error() ) );
-                    settings.mActions.Bind( action.mKey, bindingMaybe->mInput, bindingMaybe->mScale );
-                }
+                    return unexpected( std::move( bindingsMaybe.error() ) );
+                for ( const ActionBinding& binding : *bindingsMaybe )
+                    settings.mActions.Bind( action.mKey, binding.mInput, binding.mScale );
             }
         }
         else

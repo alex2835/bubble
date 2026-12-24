@@ -1,5 +1,6 @@
 #pragma once
 #include "bubble/assets/asset_catalog.hpp"
+#include "bubble/data/json.hpp"
 #include "bubble/input/action_map.hpp"
 #include "bubble/types/string.hpp"
 
@@ -41,6 +42,11 @@ constexpr string_view cProjectFile = "project.bubble";
 
 // The actions' names in their order: what scripts are checked against.
 vector<string> ActionNames( const ActionMap& actions );
+
+// An action's bindings, as project.bubble and a player's settings write
+// them; `where` names the action in the errors: "actions.jump".
+expected<vector<ActionBinding>, string> TryReadBindings( const Json& list, const string& where );
+Json WriteBindings( span<const ActionBinding> bindings );
 
 // The error says where, as Json does, and what is wrong: "7:24:
 // actions.jump[0].key: no key spce" - names listed for what has few.

@@ -90,13 +90,15 @@ public:
     GpuMaterials( const GpuMaterials& ) = delete;
     GpuMaterials& operator=( const GpuMaterials& ) = delete;
 
-    // Once a frame, before For: what is asked again is looked at again.
+    // Once a frame, before TryFor: what is asked again is looked at again.
     void BeginFrame();
     // What a mesh with `materialRef` draws with: the material when it and
-    // everything it needs have come; the standard material while they load,
-    // and for an empty ref; the placeholder - glowing magenta - when it
-    // cannot be drawn, the reason logged once. Good for the frame.
-    const GpuMaterial& For( const AssetRef<MaterialAsset>& materialRef );
+    // everything it needs - its bases, its shader compiled, its textures -
+    // have come, and nothing while they are on their way: a mesh not there
+    // yet is seen less than one all white. The standard material for an
+    // empty ref; the placeholder - glowing magenta - when it cannot be
+    // drawn, the reason logged once. Good for the frame.
+    OptRef<const GpuMaterial> TryFor( const AssetRef<MaterialAsset>& materialRef );
 
 private:
     // An asset a material was built from, as it was then.
@@ -110,15 +112,16 @@ private:
 
     enum class Use : u8
     {
+        // On its way still.
+        Waiting,
         Own,
-        Standard,
         Placeholder,
     };
 
     struct Entry
     {
         u64 mFrame = ~0ull;
-        Use mUse = Use::Standard;
+        Use mUse = Use::Waiting;
         opt<GpuMaterial> mBuilt;
         vector<Seen> mSeen;
         string mLogged;
