@@ -92,7 +92,9 @@ string Summary( const Json& state )
         const auto pointsMaybe = TryMember( *blendMaybe, "points" );
         const size_t count =
             pointsMaybe and pointsMaybe->TryAs<Json::Array>() ? pointsMaybe->TryAs<Json::Array>()->size() : 0;
-        return format( "blend of {} on {}", count, TryTextAt( *blendMaybe, "param" ).value_or( "?" ) );
+        const auto secondMaybe = TryTextAt( *blendMaybe, "param_y" );
+        return format( "blend of {} on {}{}", count, TryTextAt( *blendMaybe, "param" ).value_or( "?" ),
+                       secondMaybe ? format( ", {}", *secondMaybe ) : "" );
     }
     return "rest pose";
 }

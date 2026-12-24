@@ -682,6 +682,46 @@ TEST_CASE( "look_at turns the head to its target within its limit, and lets go o
     CHECK( abs( yaw( "Head" ) ) < 0.01f );
 }
 
+TEST_CASE( "limb_ik brings a foot to its entity, as much as its weight, and says a bone there is not" )
+{
+    BodyFixture f;
+    LogWatch log;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph, vec3( 5, 0, 0 ) );
+    const Entity pedal =
+        AnimationFixture::Place( scene, "pedal", Transform{ .mPosition = vec3( 0.25f, 0.4f, 0.3f ) }, body );
+    scene.Add<LimbIk>( pedal, LimbIk{ .mBone = "LeftFoot", .mWeight = 1, .mTurn = false } );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 2 );
+    CHECK( glm::length( BodyFixture::At( world, body, "LeftFoot" ) - vec3( 5.25f, 0.4f, 0.3f ) ) < 0.002f );
+    // The knee before it, the other leg as it was.
+    CHECK( BodyFixture::At( world, body, "LeftLeg" ).z > 0.3f );
+    CHECK( BodyFixture::At( world, body, "RightFoot" ).y == doctest::Approx( 0.1f ).epsilon( 0.01 ) );
+    world.GetScene().Get<LimbIk>( pedal ).mWeight = 0.5f;
+    f.Frames( world, 1 );
+    CHECK( BodyFixture::At( world, body, "LeftFoot" ).y == doctest::Approx( 0.25f ).epsilon( 0.01 ) );
+    // Turned with its entity, when it is asked to be.
+    world.GetScene().Get<LimbIk>( pedal ) = LimbIk{ .mBone = "LeftFoot", .mWeight = 1, .mTurn = true };
+    world.GetScene().Get<Transform>( pedal ).mRotation = vec3( 0, 0.5f, 0 );
+    f.Frames( world, 1 );
+    const Entity probe = AnimationFixture::Place( world.GetScene(), "probe", Transform{}, body );
+    world.GetScene().Add<BoneAttachment>( probe, BoneAttachment{ .mBone = "LeftFoot" } );
+    f.Frames( world, 2 );
+    const vec3 ahead = vec3( ComputeWorldMatrix( world.GetScene(), probe ) * vec4( 0, 0, 1, 0 ) );
+    CHECK( ahead.x == doctest::Approx( sin( 0.5f ) ).epsilon( 0.01 ) );
+    CHECK( ahead.z == doctest::Approx( cos( 0.5f ) ).epsilon( 0.01 ) );
+    // Out of reach, it stretches for it.
+    world.GetScene().Get<LimbIk>( pedal ).mWeight = 1;
+    world.GetScene().Get<Transform>( pedal ).mPosition = vec3( 0.2f, 0.9f, 3 );
+    f.Frames( world, 1 );
+    CHECK( BodyFixture::At( world, body, "LeftFoot" ).z == doctest::Approx( 0.8f ).epsilon( 0.02 ) );
+
+    world.GetScene().Get<LimbIk>( pedal ).mBone = "LeftFin";
+    f.Frames( world, 3 );
+    CHECK( log.Saw( LogLevel::Error, { "limb_ik", "has no joint LeftFin (joints: " } ) );
+}
+
 TEST_CASE( "lean tips the body into a start and has it upright again at an even pace" )
 {
     BodyFixture f;

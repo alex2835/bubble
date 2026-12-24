@@ -69,6 +69,20 @@ struct LookAt
     f32 mTime = 0.15f;
 };
 
+// On an entity under an animated one - its child, or its child's, a sword's
+// second grip -: pulls one of its joints here, a hand to a ledge or a foot to
+// a pedal, the two joints over it bending as an elbow or a knee does. After
+// the clips, foot_ik, lean and look_at.
+struct LimbIk
+{
+    // "LeftHand": the end of the limb.
+    string mBone;
+    f32 mWeight = 1;
+    // The joint turned as this entity is, from how it is at rest: a palm down
+    // on a ledge in a rig standing palms down.
+    bool mTurn = false;
+};
+
 // Leans the body the way it is being hurried: forward into a start, back at
 // a stop, into a turn - as far as one must to stay on one's feet.
 struct Lean
@@ -114,7 +128,8 @@ public:
     virtual opt<mat4> TryJoint( Entity entity, string_view joint ) const = 0;
 };
 
-// "animator", "bone_attachment", "foot_ik", "look_at" and "lean"; AnimationWorld. The graph's logic -
+// "animator", "bone_attachment", "foot_ik", "look_at", "lean" and
+// "limb_ik"; AnimationWorld. The graph's logic -
 // clips' time, transitions, events - goes on each fixed step, in
 // Phase::Physics; poses are sampled each frame between the last two steps,
 // in Phase::Animation, the models' skin poses (SkinPose) and attached

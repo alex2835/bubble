@@ -1,6 +1,7 @@
 // Animation graphs as .anim files have them, and their logic step by step,
 // without a model: clips' lengths are made up.
 #include "bubble/animation/animation_graph.hpp"
+#include "bubble/types/matrix.hpp"
 #include <doctest.h>
 
 using namespace bubble;
@@ -235,6 +236,64 @@ TEST_CASE( "While a transition eases only one that interrupts is taken; from any
     player.Set( "b", 0 );
     player.Steps( 1 );
     CHECK( player.State() == "idle" );
+}
+
+TEST_CASE( "A blend along two parameters plays each point alone where it is, and changes smoothly between" )
+{
+    const AnimationGraph graph = Parse( R"({
+      "parameters": { "side": 0, "ahead": 0 },
+      "states": { "goes": { "blend": { "param": "side", "param_y": "ahead", "points": [
+        ["idle", 0, 0], ["ahead", 0, 2], ["back", 0, -2], ["left", 1, 0], ["right", -1, 0] ] } } } })" );
+    const AnimationState& goes = graph.mStates[0];
+    REQUIRE( goes.mBlend.size() == 5 );
+    for ( u32 point = 0; point < 5; ++point )
+    {
+        const auto weights = BlendWeights( goes, { goes.mBlend[point].mValue, goes.mBlend[point].mValueY } );
+        REQUIRE( weights.size() == 1 );
+        CHECK( weights[0].mPoint == point );
+        CHECK( weights[0].mWeight == doctest::Approx( 1.0f ) );
+    }
+    // Half the pace ahead: half of it.
+    const auto half = BlendWeights( goes, { 0.0f, 1.0f } );
+    f32 idle = 0;
+    f32 ahead = 0;
+    for ( const AnimationWeight& weight : half )
+        ( weight.mPoint == 0 ? idle : weight.mPoint == 1 ? ahead : idle ) += weight.mWeight;
+    CHECK( ahead == doctest::Approx( 0.4f ).epsilon( 0.3 ) );
+    CHECK( idle + ahead == doctest::Approx( 1.0f ) );
+    // No jump anywhere along a circle round the middle.
+    vector<f32> last;
+    for ( u32 step = 0; step <= 360; ++step )
+    {
+        const f32 angle = glm::radians( static_cast<f32>( step ) );
+        vector<f32> now( 5, 0.0f );
+        f32 sum = 0;
+        for ( const AnimationWeight& weight : BlendWeights( goes, { 1.5f * sin( angle ), 1.5f * cos( angle ) } ) )
+        {
+            now[weight.mPoint] = weight.mWeight;
+            sum += weight.mWeight;
+        }
+        CHECK( sum == doctest::Approx( 1.0f ) );
+        for ( size_t point = 0; point < last.size(); ++point )
+            CHECK( abs( now[point] - last[point] ) < 0.05f );
+        last = now;
+    }
+    CHECK( TryParseAnimationGraph( R"({ "parameters": { "x": 0, "y": 0 }, "states": { "a": { "blend": {
+               "param": "x", "param_y": "y", "points": [ ["idle", 0] ] } } } })" )
+               .error()
+               .ends_with( "states.a.blend.points is [ [clip, value, value], ... ] with a param_y" ) );
+}
+
+TEST_CASE( "A state begins at the share of its clip it says" )
+{
+    Player player( R"({ "states": { "jump": { "clip": "jump", "loop": false, "start": 0.4 } },
+                        "events": { "jump": [ [0.2, "crouch"], [0.6, "up"] ] } })" );
+    player.Steps( 1 );
+    CHECK( player.mState.mPhase == doctest::Approx( 0.5f ) );
+    player.Steps( 3 );
+    CHECK( player.mEvents == vector<string>{ "up" } );
+    CHECK( TryParseAnimationGraph( R"({ "states": { "a": { "start": 1 } } })" ).error() ==
+           "1:31: states.a.start is a share of the clip, from 0 to less than 1" );
 }
 
 TEST_CASE( "A layer has states of its own on the graph's parameters, a trigger seen by both" )

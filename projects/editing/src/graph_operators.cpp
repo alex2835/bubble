@@ -268,12 +268,13 @@ Result RenameReads( DataDocument& document, const string& prefix, const string& 
     if ( const auto statesMaybe = TryObjectAt( document, prefix + "states" ) )
         for ( const Json::Member& state : Json::Object( *statesMaybe ) )
         {
-            if ( const auto blendMaybe = state.mValue.TryFind( "blend" );
-                 blendMaybe and Names( *blendMaybe, "param", from ) )
-                if ( auto setMaybe = document.TrySet( PathOf( format( "{}states.{}.blend.param", prefix, state.mKey ) ),
-                                                      Json( to ), "" );
-                     not setMaybe )
-                    return setMaybe;
+            for ( const string_view along : { "param", "param_y" } )
+                if ( const auto blendMaybe = state.mValue.TryFind( "blend" );
+                     blendMaybe and Names( *blendMaybe, along, from ) )
+                    if ( auto setMaybe = document.TrySet(
+                             PathOf( format( "{}states.{}.blend.{}", prefix, state.mKey, along ) ), Json( to ), "" );
+                         not setMaybe )
+                        return setMaybe;
             if ( Names( state.mValue, "speed", from ) )
                 if ( auto setMaybe =
                          document.TrySet( PathOf( format( "{}states.{}.speed", prefix, state.mKey ) ), Json( to ), "" );

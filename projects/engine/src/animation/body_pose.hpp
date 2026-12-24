@@ -103,6 +103,12 @@ void PlantFeet( const FootIk& ik,
                 const FindGround& findGround,
                 BodyFrame& frame,
                 BodyState& state );
+// A limb - the foot or the hand of `leg`, and the two joints over it -
+// brought to `target` in the model's space, the joint at its end turned as it
+// was. A straight one bends to `bend`.
+void ReachWithLimb( BodyFrame& frame, const BodyJoints::Leg& leg, vec3 target, vec3 bend );
+// The same for a limb_ik: `target` is its entity in the model's space.
+void ReachForTarget( const LimbIk& ik, i32 joint, const mat4& target, vec3 forward, BodyFrame& frame );
 // Turns the head to a point in the world, the neck and the back helping; let
 // go of when it is too far round, or there is none.
 void LookAtPoint( const LookAt& look,

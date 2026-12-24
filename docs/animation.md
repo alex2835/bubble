@@ -63,7 +63,8 @@ end
 
 **Состояние** играет один клип (`clip`) или смесь клипов по числу (`blend`): при
 скорости 0.75 персонаж наполовину стоит, наполовину идёт. `"loop": false` - клип
-играет один раз. `"speed"` - число или имя параметра.
+играет один раз. `"speed"` - число или имя параметра. `"start"` - с какой доли клипа
+начать: прыжок без приседания перед ним, если персонаж отрывается от земли сразу.
 
 **Переход** срабатывает, когда выполнены все его условия:
 
@@ -207,6 +208,97 @@ end
 В каком состоянии слой, скрипт узнаёт так: `animator:layer_state( "arms" )`.
 
 Слои пока пишут в файле: редактор графов их сохраняет, но не показывает.
+
+## Рецепт: лицом к цели, шагом в любую сторону
+
+Смеси по одному числу хватает, пока персонаж идёт туда, куда смотрит. Когда он целится
+или кружит вокруг врага, чисел два: вбок и вперёд. Второе называют в `"param_y"`, и у
+каждой точки тогда два значения - с какой скоростью идут ноги в этом клипе:
+
+```json anim
+{
+  "parameters": { "side": 0, "ahead": 0 },
+  "states": {
+    "focused": { "blend": { "param": "side", "param_y": "ahead", "points": [
+      ["idle", 0, 0],
+      ["walk", 0, 1.3], ["walk_back", 0, -1.3],
+      ["walk_left", 0.8, 0], ["walk_right", -0.8, 0]
+    ] } }
+  }
+}
+```
+
+Скрипт переводит скорость в стороны самого тела. Модель смотрит вдоль +Z, лево у неё +X:
+
+```luau
+type Self = { entity: entity }
+
+function on_update( self: Self )
+    local player = self.entity.parent
+    if not player then
+        return
+    end
+    local velocity = player.character_controller.velocity
+    local yaw = self.entity.transform.rotation.y
+    self.entity.animator:set( "ahead", velocity.x * math.sin( yaw ) + velocity.z * math.cos( yaw ) )
+    self.entity.animator:set( "side", velocity.x * math.cos( yaw ) - velocity.z * math.sin( yaw ) )
+end
+```
+
+Клипы одной смеси идут в ногу: в начале каждого впереди должна быть одна и та же
+ступня. Точка `0, 0` нужна почти всегда, иначе стоя он будет перебирать ногами.
+
+## Рецепт: руки на предмете, на руле, на краю стены
+
+**`limb_ik`** ставят на сущность под анимированной - ребёнка или глубже. Кость
+`limb_ik.bone` приходит туда, где стоит эта сущность, а два сустава над ней сгибаются:
+локоть назад, колено вперёд.
+
+```
+body                  transform, model, animator
+    crate             transform, model, script
+        left_hand     transform, limb_ik (bone = LeftHand)
+        right_hand    transform, limb_ik (bone = RightHand)
+```
+
+Ящик движется, и руки за ним. Точно так же держат руль, вторую рукоять меча
+(`bone_attachment` на мече, `limb_ik` на его ребёнке) или край стены.
+
+- `limb_ik.weight` - насколько: 0 оставляет клип. Меняйте его плавно, за 0.1-0.2
+  секунды, иначе рука прыгнет.
+- `limb_ik.turn` - повернуть кисть так же, как повёрнута сущность.
+- Слишком далёкую точку рука не достанет, а только вытянется к ней.
+
+Край стены находит скрипт: луч вперёд у колена - стена, луч вниз за ней - её верх. Пока
+играет клип подъёма, скрипт сам ведёт персонажа вверх и вперёд, а `limb_ik` держит кисти
+на краю. Готовый пример - `scripts/lib/ledge.luau` и `scripts/man_walk.luau` в песочнице.
+
+## Рецепт: серия ударов
+
+Следующий удар начинается, когда прошлый доиграл **и** его попросили: `when` и
+`exit_time` в одном переходе. Не попросили - рука опускается:
+
+```json anim
+{
+  "parameters": { "slash": "trigger" },
+  "entry": "idle",
+  "states": {
+    "idle": { "clip": "idle" },
+    "first": { "clip": "slash_a", "loop": false },
+    "second": { "clip": "slash_b", "loop": false }
+  },
+  "transitions": [
+    { "from": "idle", "to": "first", "when": "slash", "duration": 0.08 },
+    { "from": "first", "to": "second", "when": "slash", "exit_time": 1, "duration": 0.05 },
+    { "from": "first", "to": "idle", "exit_time": 1, "duration": 0.2 },
+    { "from": "second", "to": "idle", "exit_time": 1, "duration": 0.2 }
+  ],
+  "events": { "slash_a": [ [0.6, "cut"] ], "slash_b": [ [0.5, "cut"] ] }
+}
+```
+
+Порядок важен: переход с `when` стоит раньше того, что без него. Попадание считают в
+`on_animation_event` по событию `cut`, а не по нажатию кнопки.
 
 ## Рецепт: движение от самой анимации
 

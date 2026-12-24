@@ -56,10 +56,18 @@ void Turn( BodyFrame& frame, i32 joint, const quat& turn, vec3 about )
         }
 }
 
-// The leg bent and swung so that its foot comes to `target`, the foot turned
-// as it was: the knee opens or closes in the plane it bends in, then the hip
-// swings the whole.
-void ReachWithLeg( BodyFrame& frame, const BodyJoints::Leg& leg, vec3 target, vec3 forward )
+string Lowered( string_view name )
+{
+    string lowered( name );
+    for ( char& c : lowered )
+        c = c >= 'A' and c <= 'Z' ? static_cast<char>( c - 'A' + 'a' ) : c;
+    return lowered;
+}
+}
+
+// The knee opens or closes in the plane it bends in, then the hip swings the
+// whole.
+void ReachWithLimb( BodyFrame& frame, const BodyJoints::Leg& leg, vec3 target, vec3 bend )
 {
     const auto at = [&]( i32 joint ) { return PlaceOf( frame.mPoses[static_cast<size_t>( joint )] ); };
     const vec3 hip = at( leg.mHip );
@@ -76,9 +84,9 @@ void ReachWithLeg( BodyFrame& frame, const BodyJoints::Leg& leg, vec3 target, ve
     const vec3 toHip = ( hip - knee ) / thigh;
     const vec3 toFoot = ( foot - knee ) / shin;
     vec3 axis = glm::cross( toHip, toFoot );
-    // Straight as it is: it bends as knees do, forward.
+    // Straight as it is: it bends the way it is told.
     if ( glm::length( axis ) < 1e-3f )
-        axis = glm::cross( toHip, -forward );
+        axis = glm::cross( toHip, -bend );
     if ( glm::length( axis ) > 1e-5f )
     {
         const f32 now = acos( clamp( glm::dot( toHip, toFoot ), -1.0f, 1.0f ) );
@@ -93,13 +101,27 @@ void ReachWithLeg( BodyFrame& frame, const BodyJoints::Leg& leg, vec3 target, ve
           at( leg.mFoot ) );
 }
 
-string Lowered( string_view name )
+void ReachForTarget( const LimbIk& ik, i32 joint, const mat4& target, vec3 forward, BodyFrame& frame )
 {
-    string lowered( name );
-    for ( char& c : lowered )
-        c = c >= 'A' and c <= 'Z' ? static_cast<char>( c - 'A' + 'a' ) : c;
-    return lowered;
-}
+    const f32 weight = clamp( ik.mWeight, 0.0f, 1.0f );
+    const auto parentOf = [&]( i32 at ) { return at >= 0 ? frame.mJoints[static_cast<size_t>( at )].mParent : -1; };
+    const BodyJoints::Leg limb{
+        .mFoot = joint, .mKnee = parentOf( joint ), .mHip = parentOf( parentOf( joint ) ), .mToe = -1, .mHeight = 0
+    };
+    if ( weight < 1e-3f or limb.mHip < 0 )
+        return;
+    const auto at = static_cast<size_t>( joint );
+    // A knee goes forward and an elbow back.
+    const string name = Lowered( frame.mJoints[at].mName );
+    const bool leg = name.find( "foot" ) != string::npos or name.find( "ankle" ) != string::npos;
+    ReachWithLimb( frame, limb, glm::mix( PlaceOf( frame.mPoses[at] ), PlaceOf( target ), weight ),
+                   leg ? forward : -forward );
+    if ( ik.mTurn )
+    {
+        const quat wanted = TurnOf( target ) * TurnOf( frame.mJoints[at].mRest );
+        const quat turn = wanted * glm::inverse( TurnOf( frame.mPoses[at] ) );
+        Turn( frame, joint, glm::slerp( quat( 1.0f, 0.0f, 0.0f, 0.0f ), turn, weight ), PlaceOf( frame.mPoses[at] ) );
+    }
 }
 
 BodyJoints FindBodyJoints( const vector<ModelJoint>& joints,
@@ -298,7 +320,7 @@ void PlantFeet( const FootIk& ik,
         const vec3 now = PlaceOf( frame.mPoses[static_cast<size_t>( leg.mFoot )] );
         const vec3 set =
             PlaceOf( feet[static_cast<size_t>( leg.mFoot )] ) + toModel * vec3( 0.0f, state.mGround[side], 0.0f );
-        ReachWithLeg( frame, leg, glm::mix( now, set, weight ), joints.mForward );
+        ReachWithLimb( frame, leg, glm::mix( now, set, weight ), joints.mForward );
         const vec3 normal = glm::normalize( toModel * state.mNormals[side] );
         const quat laid = glm::slerp( quat( 1.0f, 0.0f, 0.0f, 0.0f ), Between( up, normal ), weight * flat[side] );
         Turn( frame, leg.mFoot, laid, PlaceOf( frame.mPoses[static_cast<size_t>( leg.mFoot )] ) );

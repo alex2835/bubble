@@ -3,6 +3,7 @@
 #include "bubble/data/json.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
+#include "bubble/types/matrix.hpp"
 
 namespace bubble
 {
@@ -203,7 +204,7 @@ expected<void, string> TryStates( const AnimationGraph& graph,
         if ( not fieldsMaybe )
             return Fail( member.mValue, format( "{} is an object, not {}", where, member.mValue.Describe() ) );
         if ( auto knownMaybe =
-                 TryKnown( *fieldsMaybe, where + ".", { "clip", "blend", "loop", "speed", "root_motion" } );
+                 TryKnown( *fieldsMaybe, where + ".", { "clip", "blend", "loop", "speed", "start", "root_motion" } );
              not knownMaybe )
             return knownMaybe;
         if ( const auto rootMaybe = member.mValue.TryFind( "root_motion" ) )
@@ -231,7 +232,7 @@ expected<void, string> TryStates( const AnimationGraph& graph,
             const auto blendFieldsMaybe = blendMaybe->TryAs<Json::Object>();
             if ( not blendFieldsMaybe )
                 return Fail( *blendMaybe, format( "{}.blend is an object, not {}", where, blendMaybe->Describe() ) );
-            if ( auto knownMaybe = TryKnown( *blendFieldsMaybe, where + ".blend.", { "param", "points" } );
+            if ( auto knownMaybe = TryKnown( *blendFieldsMaybe, where + ".blend.", { "param", "param_y", "points" } );
                  not knownMaybe )
                 return knownMaybe;
             const auto paramMaybe = blendMaybe->TryFind( "param" );
@@ -244,22 +245,45 @@ expected<void, string> TryStates( const AnimationGraph& graph,
             if ( not parameterMaybe )
                 return unexpected( parameterMaybe.error() );
             state.mBlendParameter = *parameterMaybe;
+            if ( const auto secondMaybe = blendMaybe->TryFind( "param_y" ) )
+            {
+                const auto secondNameMaybe = TryText( *secondMaybe, where + ".blend.param_y" );
+                if ( not secondNameMaybe )
+                    return unexpected( secondNameMaybe.error() );
+                const auto yMaybe = TryParameterOf( graph, *secondMaybe, *secondNameMaybe, where + ".blend.param_y" );
+                if ( not yMaybe )
+                    return unexpected( yMaybe.error() );
+                state.mBlendParameterY = *yMaybe;
+            }
+            const size_t values = state.mBlendParameterY ? 2 : 1;
             const auto pointsMaybe = blendMaybe->TryFind( "points" );
             const auto listMaybe = pointsMaybe ? pointsMaybe->TryAs<Json::Array>() : nullopt;
-            const string pointsWhat = format( "{}.blend.points is [ [clip, value], ... ]", where );
+            const string pointsWhat =
+                state.mBlendParameterY
+                    ? format( "{}.blend.points is [ [clip, value, value], ... ] with a param_y", where )
+                    : format( "{}.blend.points is [ [clip, value], ... ]", where );
             if ( not listMaybe or listMaybe->empty() )
                 return Fail( pointsMaybe ? *pointsMaybe : *blendMaybe, pointsWhat );
             for ( const Json& point : *listMaybe )
             {
                 const auto pairMaybe = point.TryAs<Json::Array>();
-                if ( not pairMaybe or pairMaybe->size() != 2 or not( *pairMaybe )[0].Is<string>() or
-                     not( *pairMaybe )[1].Is<f64>() )
+                if ( not pairMaybe or pairMaybe->size() != 1 + values or not( *pairMaybe )[0].Is<string>() or
+                     not( *pairMaybe )[1].Is<f64>() or not pairMaybe->back().Is<f64>() )
                     return Fail( point, pointsWhat );
+                if ( state.mBlendParameterY )
+                {
+                    state.mBlend.push_back(
+                        AnimationBlendPoint{ .mClip = *( *pairMaybe )[0].TryAs<string>(),
+                                             .mValue = static_cast<f32>( *( *pairMaybe )[1].TryAs<f64>() ),
+                                             .mValueY = static_cast<f32>( *( *pairMaybe )[2].TryAs<f64>() ) } );
+                    continue;
+                }
                 const f32 value = static_cast<f32>( *( *pairMaybe )[1].TryAs<f64>() );
                 const auto at = upper_bound( state.mBlend.begin(), state.mBlend.end(), value,
                                              []( f32 v, const AnimationBlendPoint& p ) { return v < p.mValue; } );
                 state.mBlend.insert(
-                    at, AnimationBlendPoint{ .mClip = *( *pairMaybe )[0].TryAs<string>(), .mValue = value } );
+                    at,
+                    AnimationBlendPoint{ .mClip = *( *pairMaybe )[0].TryAs<string>(), .mValue = value, .mValueY = 0 } );
             }
         }
         if ( const auto loopMaybe = member.mValue.TryFind( "loop" ) )
@@ -268,6 +292,15 @@ expected<void, string> TryStates( const AnimationGraph& graph,
             if ( not boolMaybe )
                 return unexpected( boolMaybe.error() );
             state.mLoop = *boolMaybe;
+        }
+        if ( const auto startMaybe = member.mValue.TryFind( "start" ) )
+        {
+            const auto numberMaybe = TryNumber( *startMaybe, where + ".start" );
+            if ( not numberMaybe )
+                return unexpected( numberMaybe.error() );
+            if ( not( *numberMaybe >= 0 and *numberMaybe < 1 ) )
+                return Fail( *startMaybe, format( "{}.start is a share of the clip, from 0 to less than 1", where ) );
+            state.mStart = *numberMaybe;
         }
         if ( const auto speedMaybe = member.mValue.TryFind( "speed" ) )
         {
@@ -547,13 +580,13 @@ void Crossed( const AnimationGraph& graph, string_view clip, const AnimationMach
         backwards( before, now );
 }
 
-void Enter( AnimationMachineState& state, i32 target, f32 easing )
+void Enter( const AnimationMachine& machine, AnimationMachineState& state, i32 target, f32 easing )
 {
     if ( target != state.mState )
         state.mPrevious = state.mState;
     state.mState = target;
-    state.mPhaseBefore = 0;
-    state.mPhase = 0;
+    state.mPhase = machine.mStates[static_cast<size_t>( target )].mStart;
+    state.mPhaseBefore = state.mPhase;
     state.mWrapped = false;
     state.mEasingLeft = easing;
     ++state.mEntered;
@@ -587,7 +620,7 @@ void StepMachine( const AnimationGraph& graph,
                   vector<string>& events )
 {
     if ( state.mState < 0 )
-        Enter( state, static_cast<i32>( machine.mEntry ), 0.0f );
+        Enter( machine, state, static_cast<i32>( machine.mEntry ), 0.0f );
     state.mEasingLeft = max( state.mEasingLeft - dt, 0.0f );
 
     // The state's clip goes on, at a rate its clips' lengths set: a blend
@@ -598,7 +631,7 @@ void StepMachine( const AnimationGraph& graph,
     if ( not playing.mBlend.empty() )
     {
         duration = 0;
-        for ( const AnimationWeight& weight : BlendWeights( playing.mBlend, parameters[playing.mBlendParameter] ) )
+        for ( const AnimationWeight& weight : BlendWeights( playing, parameters ) )
             duration += weight.mWeight * lengthOf( playing.mBlend[weight.mPoint].mClip );
     }
     const f32 rate = speed * ( playing.mSpeedParameter ? parameters[*playing.mSpeedParameter] : playing.mSpeed );
@@ -629,7 +662,7 @@ void StepMachine( const AnimationGraph& graph,
                  Holds( transition, state, parameters ) )
                 taken = &transition;
     if ( taken != nullptr )
-        Enter( state, taken->mTo ? static_cast<i32>( *taken->mTo ) : state.mPrevious, taken->mDuration );
+        Enter( machine, state, taken->mTo ? static_cast<i32>( *taken->mTo ) : state.mPrevious, taken->mDuration );
 }
 }
 
@@ -746,6 +779,49 @@ vector<AnimationWeight> BlendWeights( const vector<AnimationBlendPoint>& points,
     return { AnimationWeight{ low, 1.0f - t }, AnimationWeight{ high, t } };
 }
 
+vector<AnimationWeight> BlendWeights( const vector<AnimationBlendPoint>& points, vec2 at )
+{
+    if ( points.empty() )
+        return {};
+    if ( not isfinite( at.x ) or not isfinite( at.y ) )
+        return { AnimationWeight{ 0, 1.0f } };
+    // Gradient bands - Johansen, "Automated Semi-Procedural Animation for
+    // Character Locomotion" -: toward each other point a point's weight goes
+    // from one where it is to none where that is, and the least of those
+    // counts. No triangles to make, and nothing jumps.
+    vector<AnimationWeight> weights;
+    f32 sum = 0;
+    for ( size_t point = 0; point < points.size(); ++point )
+    {
+        const vec2 from( points[point].mValue, points[point].mValueY );
+        f32 weight = 1;
+        for ( size_t other = 0; other < points.size(); ++other )
+        {
+            const vec2 way = vec2( points[other].mValue, points[other].mValueY ) - from;
+            const f32 far = glm::dot( way, way );
+            // Two points at one place: the later one alone.
+            if ( far <= 0 and other > point )
+                weight = 0;
+            else if ( far > 0 )
+                weight = min( weight, clamp( 1.0f - glm::dot( at - from, way ) / far, 0.0f, 1.0f ) );
+        }
+        if ( weight <= 0 )
+            continue;
+        weights.push_back( AnimationWeight{ static_cast<u32>( point ), weight } );
+        sum += weight;
+    }
+    for ( AnimationWeight& weight : weights )
+        weight.mWeight /= sum;
+    return weights;
+}
+
+vector<AnimationWeight> BlendWeights( const AnimationState& state, const vector<f32>& parameters )
+{
+    const f32 value = parameters[state.mBlendParameter];
+    return state.mBlendParameterY ? BlendWeights( state.mBlend, vec2( value, parameters[*state.mBlendParameterY] ) )
+                                  : BlendWeights( state.mBlend, value );
+}
+
 AnimationGraphState StartAnimationGraph( const AnimationGraph& graph )
 {
     AnimationGraphState state;
@@ -771,7 +847,7 @@ string_view LeadingClip( const AnimationMachine& machine,
     const AnimationState& playing = machine.mStates[static_cast<size_t>( state.mState )];
     if ( playing.mBlend.empty() )
         return playing.mClip;
-    const vector<AnimationWeight> weights = BlendWeights( playing.mBlend, parameters[playing.mBlendParameter] );
+    const vector<AnimationWeight> weights = BlendWeights( playing, parameters );
     const auto heaviest = max_element( weights.begin(), weights.end(),
                                        []( const auto& a, const auto& b ) { return a.mWeight < b.mWeight; } );
     return playing.mBlend[heaviest->mPoint].mClip;

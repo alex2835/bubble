@@ -1067,14 +1067,14 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
         for ( size_t at = 0; at < count; ++at )
         {
             const auto pointMaybe = ( *listMaybe )[at].TryAs<Json::Array>();
-            if ( not pointMaybe or pointMaybe->size() != 2 )
+            if ( not pointMaybe or pointMaybe->size() < 2 or pointMaybe->size() > 3 )
                 continue;
             const string point = format( "{}.blend.points[{}]", base, at + 1 );
             ImGui::PushID( point.c_str() );
             RowLabel( format( "Point {}", at + 1 ).c_str() );
             string clip = ( *pointMaybe )[0].TryAs<string>() ? *( *pointMaybe )[0].TryAs<string>() : string();
             f32 value = ( *pointMaybe )[1].TryAs<f64>() ? static_cast<f32>( *( *pointMaybe )[1].TryAs<f64>() ) : 0.0f;
-            ImGui::SetNextItemWidth( ImGui::GetContentRegionAvail().x * 0.55f );
+            ImGui::SetNextItemWidth( ImGui::GetContentRegionAvail().x * ( pointMaybe->size() == 3 ? 0.4f : 0.55f ) );
             bool changed = ClipField( "##clip", clip );
             if ( changed )
                 DataSet( point + "[1]", TextValue( clip ) );
@@ -1087,6 +1087,19 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
                 DataSet( point + "[2]", Value( static_cast<f64>( value ) ) );
             Shown( point + "[2]" );
             Hold( changed );
+            // Along the second parameter of a blend along two.
+            if ( pointMaybe->size() == 3 )
+            {
+                f32 second =
+                    ( *pointMaybe )[2].TryAs<f64>() ? static_cast<f32>( *( *pointMaybe )[2].TryAs<f64>() ) : 0.0f;
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth( ImGui::GetFontSize() * 4.0f );
+                const bool moved = ImGui::DragFloat( "##at y", &second, 0.01f, 0, 0, "%.2f" );
+                if ( moved )
+                    DataSet( point + "[3]", Value( static_cast<f64>( second ) ) );
+                Shown( point + "[3]" );
+                Hold( moved );
+            }
             ImGui::SameLine();
             ImGui::BeginDisabled( count == 1 );
             if ( ImGui::SmallButton( "x" ) )
@@ -1098,12 +1111,14 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
         if ( ImGui::SmallButton( "Add Point" ) )
         {
             const f64 last = count > 0 and ( *listMaybe )[count - 1].TryAs<Json::Array>() and
-                                     ( *listMaybe )[count - 1].TryAs<Json::Array>()->size() == 2 and
+                                     ( *listMaybe )[count - 1].TryAs<Json::Array>()->size() >= 2 and
                                      ( *( *listMaybe )[count - 1].TryAs<Json::Array>() )[1].TryAs<f64>()
                                  ? *( *( *listMaybe )[count - 1].TryAs<Json::Array>() )[1].TryAs<f64>()
                                  : 0.0;
-            DataSet( format( "{}.blend.points[{}]", base, count + 1 ),
-                     Value( Value::List{ TextValue( "" ), Value( last + 1.0 ) } ) );
+            Value::List added{ TextValue( "" ), Value( last + 1.0 ) };
+            if ( TryMember( *blendMaybe, "param_y" ) )
+                added.push_back( Value( 0.0 ) );
+            DataSet( format( "{}.blend.points[{}]", base, count + 1 ), Value( std::move( added ) ) );
         }
     }
 

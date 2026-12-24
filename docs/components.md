@@ -359,6 +359,16 @@ Beside an animator: leans the body into a start, a stop, a turn.
 | `limit` | angle | 11.46° | The most it leans |
 | `time` | number | 0.15 | Seconds over which a change of speed is felt |
 
+### limb_ik
+
+On an entity under an animated one: pulls a hand or a foot of it here.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `bone` | text |  | The end of the limb, a bone of the model: LeftHand |
+| `weight` | number | 1 | 0 leaves the limb as the clips have it |
+| `turn` | on or off | off | The hand turned as this entity is, too, from how it is in the model at rest |
+
 ### bone_attachment
 
 Hangs the entity on a bone of its parent's animated model: a sword in a hand.

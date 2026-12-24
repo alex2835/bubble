@@ -1,6 +1,7 @@
 #pragma once
 #include "bubble/types/containers.hpp"
 #include "bubble/types/function.hpp"
+#include "bubble/types/math.hpp"
 #include "bubble/types/number.hpp"
 #include "bubble/types/string.hpp"
 #include "bubble/types/utility.hpp"
@@ -44,7 +45,15 @@ namespace bubble
 // rest pose). It loops unless "loop" is false; "speed" is a number or a
 // parameter. A blend plays the two points either side of the parameter's
 // value - the nearest end alone outside them - on one phase, so a walk and
-// a run half and half plant the same foot at the same moment. A state with
+// a run half and half plant the same foot at the same moment. A blend along
+// two parameters - a walk any way while facing one - names the second in
+// "param_y", and its points have two values:
+//
+//   "blend": { "param": "side", "param_y": "ahead",
+//              "points": [ ["idle", 0, 0], ["walk", 0, 1.5], ["walk_back", 0, -1.5], ["walk_left", 1, 0] ] }
+//
+// "start" is the share of its clip a state begins at: a jump's clip without
+// its crouch, for a character off the ground at once. A state with
 // "root_motion": true moves its entity as its clips' root went - a model
 // imported with "root_motion" plays its clips on the spot, their travel
 // kept apart -: the animator says how fast, and the script moves what it
@@ -128,15 +137,21 @@ struct AnimationBlendPoint
 {
     string mClip;
     f32 mValue = 0;
+    // Along the second parameter, when there is one.
+    f32 mValueY = 0;
 };
 
 struct AnimationState
 {
     string mName;
-    // A clip, a blend - its points in order of their values -, or neither.
+    // A clip, a blend - its points in order of their values, as the file has
+    // them along two parameters -, or neither.
     string mClip;
     vector<AnimationBlendPoint> mBlend;
     u32 mBlendParameter = 0;
+    opt<u32> mBlendParameterY;
+    // The share of its clip it begins at.
+    f32 mStart = 0;
     bool mLoop = true;
     f32 mSpeed = 1;
     // Read instead of mSpeed, when there is one.
@@ -221,6 +236,12 @@ expected<AnimationGraph, string> TryParseAnimationGraph( string_view text );
 // The one or two points of a blend that play when its parameter is `value`,
 // their weights adding up to one; nothing for an empty blend.
 vector<AnimationWeight> BlendWeights( const vector<AnimationBlendPoint>& points, f32 value );
+// The points of a blend along two parameters that play at a place, their
+// weights adding up to one: a point alone where it is, and from there to each
+// other point less and less of it.
+vector<AnimationWeight> BlendWeights( const vector<AnimationBlendPoint>& points, vec2 at );
+// The same of a state's blend, as the parameters are.
+vector<AnimationWeight> BlendWeights( const AnimationState& state, const vector<f32>& parameters );
 
 // Where one machine is in its states.
 struct AnimationMachineState

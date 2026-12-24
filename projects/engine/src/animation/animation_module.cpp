@@ -115,20 +115,23 @@ struct ClipSampler
 {
     explicit ClipSampler( const ozz::animation::Skeleton& skeleton )
     {
-        const auto soaJoints = static_cast<size_t>( skeleton.num_soa_joints() );
-        for ( size_t slot = 0; slot < mContexts.size(); ++slot )
-        {
-            mContexts[slot] = CreateScope<ozz::animation::SamplingJob::Context>( skeleton.num_joints() );
-            mSampled[slot].resize( soaJoints );
-        }
-        mLocals.resize( soaJoints );
+        mLocals.resize( static_cast<size_t>( skeleton.num_soa_joints() ) );
         mJoints.resize( static_cast<size_t>( skeleton.num_joints() ) );
     }
 
-    // A blend plays two clips at most; a context remembers where in its
-    // clip it sampled last.
-    array<Scope<ozz::animation::SamplingJob::Context>, 2> mContexts;
-    array<SoaPose, 2> mSampled;
+    // As many clips as play at once: two for a blend along one parameter. A
+    // context remembers where in its clip it sampled last.
+    void Room( const ozz::animation::Skeleton& skeleton, size_t clips )
+    {
+        while ( mContexts.size() < clips )
+        {
+            mContexts.push_back( CreateScope<ozz::animation::SamplingJob::Context>( skeleton.num_joints() ) );
+            mSampled.emplace_back( static_cast<size_t>( skeleton.num_soa_joints() ) );
+        }
+    }
+
+    vector<Scope<ozz::animation::SamplingJob::Context>> mContexts;
+    vector<SoaPose> mSampled;
     SoaPose mLocals;
     // The pose, a struct a joint.
     vector<JointPose> mJoints;
@@ -312,6 +315,7 @@ public:
             mWorld.GetScene().Remove<ParentOffset>( entity );
             mAttachmentLogged.erase( entity );
         } );
+        world.OnRemoved<LimbIk>( [this]( Entity entity ) { mAttachmentLogged.erase( entity ); } );
         world.AddStep( Phase::Physics, [this]( f32 dt ) { Step( dt ); } );
         world.AddStep( Phase::Animation, [this]( f32 dt ) { Pose( dt ); } );
         world.GetServices().Add<AnimationWorld>( *this );
@@ -777,7 +781,7 @@ private:
             return {};
         vector<AnimationWeight> weights{ AnimationWeight{ 0, 1.0f } };
         if ( not playing.mBlend.empty() )
-            weights = BlendWeights( playing.mBlend, state.mParameters[playing.mBlendParameter] );
+            weights = BlendWeights( playing, state.mParameters );
         vec3 travel( 0.0f );
         f32 turn = 0;
         const ClipsAsset& clips = *runtime.mClips.TryGet();
@@ -827,6 +831,11 @@ private:
         } );
         for ( const Entity entity : mPosing )
             CorrectBody( entity, scene.Get<AnimatorRuntime>( entity ), dt );
+        // What hangs on joints may be what a limb reaches for, and may hang
+        // on that limb.
+        Attach();
+        if ( ReachForTargets() )
+            Attach();
         for ( const Entity entity : mPosing )
         {
             const AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );
@@ -837,7 +846,54 @@ private:
             for ( size_t j = 0; j < model.mJoints.size(); ++j )
                 skin.mMatrices[j] = runtime.mPose->mModels[j] * model.mJoints[j].mInverseBind;
         }
-        Attach();
+    }
+
+    // Every limb_ik's joint brought to its entity; false when there is none.
+    bool ReachForTargets()
+    {
+        Scene& scene = mWorld.GetScene();
+        bool any = false;
+        for ( const Entity entity : scene.EntitiesWith<LimbIk>() )
+        {
+            const LimbIk& ik = scene.Get<LimbIk>( entity );
+            if ( ik.mWeight <= 0 or ik.mBone.empty() )
+                continue;
+            Entity body = ParentOf( scene, entity );
+            while ( scene.Alive( body ) and not scene.Has<AnimatorRuntime>( body ) )
+                body = ParentOf( scene, body );
+            const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( body );
+            if ( not runtimeMaybe or not runtimeMaybe->mReady or not runtimeMaybe->mPose )
+                continue;
+            const ModelAsset& model = *runtimeMaybe->mModel.TryGet();
+            const auto found = ranges::find( model.mJoints, ik.mBone, &ModelJoint::mName );
+            if ( found == model.mJoints.end() )
+            {
+                SayOnce( entity, format( "{}: limb_ik: {} has no joint {} (joints: {})", Describe( scene, entity ),
+                                         runtimeMaybe->mModel.Entry().Path().View(), ik.mBone, JointNames( model ) ) );
+                continue;
+            }
+            mAttachmentLogged.erase( entity );
+            BodyFrame frame{ .mJoints = model.mJoints,
+                             .mPoses = runtimeMaybe->mPose->mModels,
+                             .mWorld = ComputeWorldMatrix( scene, body ),
+                             .mDt = 0 };
+            if ( abs( glm::determinant( mat3( frame.mWorld ) ) ) < 1e-12f )
+                continue;
+            const mat4 target = glm::inverse( frame.mWorld ) * ComputeWorldMatrix( scene, entity );
+            const vec3 forward =
+                runtimeMaybe->mBodyJointsMaybe ? runtimeMaybe->mBodyJointsMaybe->mForward : vec3( 0.0f, 0.0f, 1.0f );
+            ReachForTarget( ik, static_cast<i32>( found - model.mJoints.begin() ), target, forward, frame );
+            any = true;
+        }
+        return any;
+    }
+
+    void SayOnce( Entity entity, string message )
+    {
+        if ( mAttachmentLogged[entity] == message )
+            return;
+        LogError( "{}", message );
+        mAttachmentLogged[entity] = std::move( message );
     }
 
     // One machine's state: its clips sampled at the phase between the last
@@ -853,8 +909,7 @@ private:
         const ozz::animation::Skeleton& skeleton = *runtime.mSkeleton.TryGet()->mSkeleton;
         const ClipsAsset& clips = *runtime.mClips.TryGet();
         // The clips that play, with their weights.
-        array<pair<u32, f32>, 2> playing{};
-        size_t count = 0;
+        vector<pair<u32, f32>> playing;
         f32 phase = 0;
         if ( state.mState >= 0 )
         {
@@ -871,20 +926,19 @@ private:
             if ( current.mBlend.empty() )
             {
                 if ( clipOf[s][0] )
-                    playing[count++] = { *clipOf[s][0], 1.0f };
+                    playing.emplace_back( *clipOf[s][0], 1.0f );
             }
             else
-                for ( const AnimationWeight& weight :
-                      BlendWeights( current.mBlend, runtime.mState.mParameters[current.mBlendParameter] ) )
+                for ( const AnimationWeight& weight : BlendWeights( current, runtime.mState.mParameters ) )
                     if ( clipOf[s][weight.mPoint] and weight.mWeight > 0 )
-                        playing[count++] = { *clipOf[s][weight.mPoint], weight.mWeight };
+                        playing.emplace_back( *clipOf[s][weight.mPoint], weight.mWeight );
         }
 
         const auto rest = skeleton.joint_rest_poses();
-        array<ozz::animation::BlendingJob::Layer, 2> layers{};
-        array<size_t, 2> slots{};
-        size_t sampled = 0;
-        for ( size_t at = 0; at < count; ++at )
+        vector<ozz::animation::BlendingJob::Layer> layers;
+        size_t only = 0;
+        sampler.Room( skeleton, playing.size() );
+        for ( size_t at = 0; at < playing.size(); ++at )
         {
             ozz::animation::SamplingJob sampling;
             sampling.animation = clips.mClips[playing[at].first].mAnimation.get();
@@ -894,17 +948,17 @@ private:
             if ( not sampling.Run() )
                 continue;
             const SoaPose& made = sampler.mSampled[at];
-            layers[sampled].weight = playing[at].second;
-            layers[sampled].transform = Span( made );
-            slots[sampled] = at;
-            ++sampled;
+            ozz::animation::BlendingJob::Layer& layer = layers.emplace_back();
+            layer.weight = playing[at].second;
+            layer.transform = Span( made );
+            only = at;
         }
-        if ( sampled == 1 )
-            sampler.mLocals = sampler.mSampled[slots[0]];
-        else if ( sampled == 2 )
+        if ( layers.size() == 1 )
+            sampler.mLocals = sampler.mSampled[only];
+        else if ( not layers.empty() )
         {
             ozz::animation::BlendingJob blending;
-            blending.layers = ozz::span<const ozz::animation::BlendingJob::Layer>( layers.data(), sampled );
+            blending.layers = ozz::span<const ozz::animation::BlendingJob::Layer>( layers.data(), layers.size() );
             blending.rest_pose = rest;
             blending.output = Span( sampler.mLocals );
             if ( not blending.Run() )
@@ -913,7 +967,7 @@ private:
         else
             copy_n( rest.begin(), rest.size(), sampler.mLocals.begin() );
         SoaToJoints( sampler.mLocals, sampler.mJoints );
-        return sampled > 0;
+        return not layers.empty();
     }
 
     // One animator's pose now: its state's, each layer laid on it, eased out
@@ -1078,13 +1132,8 @@ private:
             if ( not jointMaybe )
             {
                 scene.Remove<ParentOffset>( entity );
-                string message = format( "{}: bone_attachment: {} has no joint {}", Describe( scene, entity ),
-                                         runtimeMaybe->mModel.Entry().Path().View(), bone );
-                if ( mAttachmentLogged[entity] != message )
-                {
-                    LogError( "{}", message );
-                    mAttachmentLogged[entity] = std::move( message );
-                }
+                SayOnce( entity, format( "{}: bone_attachment: {} has no joint {}", Describe( scene, entity ),
+                                         runtimeMaybe->mModel.Entry().Path().View(), bone ) );
                 continue;
             }
             mAttachmentLogged.erase( entity );
@@ -1234,10 +1283,21 @@ ModuleType AnimationModule( AssetRegistry& assets )
                         { .mMin = 0, .mMax = 60, .mFlags = FieldInfo::Angle, .mTooltip = "The most it leans" } )
                     .Field<&Lean::mTime>(
                         "time", { .mMin = 0.01f, .mTooltip = "Seconds over which a change of speed is felt" } );
+                reflection.Type<LimbIk>( "limb_ik" )
+                    .Note( "On an entity under an animated one: pulls a hand or a foot of it here" )
+                    .Field<&LimbIk::mBone>( "bone",
+                                            { .mTooltip = "The end of the limb, a bone of the model: LeftHand" } )
+                    .Field<&LimbIk::mWeight>( "weight", { .mMin = 0,
+                                                          .mMax = 1,
+                                                          .mFlags = FieldInfo::Slider,
+                                                          .mTooltip = "0 leaves the limb as the clips have it" } )
+                    .Field<&LimbIk::mTurn>( "turn", { .mTooltip = "The hand turned as this entity is, too, from how it "
+                                                                  "is in the model at rest" } );
                 componentTypes.Add<Animator>( "animation" );
                 componentTypes.Add<FootIk>( "animation" );
                 componentTypes.Add<LookAt>( "animation" );
                 componentTypes.Add<Lean>( "animation" );
+                componentTypes.Add<LimbIk>( "animation" );
                 componentTypes.Add<BoneAttachment>( "animation" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Animation>( world, assets ); },

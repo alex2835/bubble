@@ -91,7 +91,9 @@ projects/engine/include/bubble/
                               AnimationWorld (a service: set, trigger, state, joints, root motion); scripts'
                               animator:set/trigger, animator.state, layer_state, root_velocity, root_turn; the graph's
                               "layers": machines of their own over the body's, by a mask of joints or additive -
-                              src/animation/pose_layers -; foot_ik, look_at, lean: the pose corrected each frame on the
+                              src/animation/pose_layers -; a blend along one parameter or two - param_y, gradient
+                              bands -; limb_ik: a hand or a foot brought to its entity, a descendant of the animated
+                              one, after bone_attachments are placed; foot_ik, look_at, lean: the pose corrected each frame on the
                               main thread, for the eye alone - src/animation/body_pose, the ground asked of PhysicsWorld -
     input/                    controls (Key by USB HID usage - SDL's scancodes -, mouse and gamepad buttons, axes; their
                               snake_case names), InputEvent (the engine's own: keys, mouse, touches as shares of the
