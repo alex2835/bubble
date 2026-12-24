@@ -10,6 +10,7 @@
 #include "bubble/import/animation_graph_importer.hpp"
 #include "bubble/import/import_cache.hpp"
 #include "bubble/import/script_importer.hpp"
+#include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_declarations.hpp"
@@ -296,6 +297,79 @@ TEST_CASE( "A transition eases the pose out of the state before rather than cutt
     CHECK( abs( AngleZ( *animation.TryJoint( strip, "upper" ) ) ) < 1e-4f );
 }
 
+TEST_CASE(
+    "A layer takes the joints of its mask as its clip has them in the model's space; its rest lets the body through" )
+{
+    AnimationFixture f;
+    const AssetId model = f.Strip();
+    const AssetId graph = f.Graph( "anims/layers.anim", R"({
+      "parameters": { "wave": "trigger", "much": 1 },
+      "states": { "leaning": { "clip": "lean", "loop": false } },
+      "layers": { "top": { "mask": { "upper": 1 }, "weight": "much",
+                           "states": { "none": {}, "waving": { "clip": "bend", "loop": false } },
+                           "transitions": [ { "from": "none", "to": "waving", "when": "wave", "duration": 0 },
+                                            { "from": "waving", "to": "none", "when": "wave", "duration": 0.2 } ] } } })" );
+    Scene scene;
+    const Entity strip = AnimationFixture::Animated( scene, model, graph );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    AnimationWorld& animation = world.Get<AnimationWorld>();
+    const auto degrees = [&]( string_view joint ) {
+        return glm::degrees( AngleZ( *animation.TryJoint( strip, joint ) ) );
+    };
+    f.Steps( world, 70 );
+    CHECK( *animation.TryLayerState( strip, "top" ) == "none"s );
+    CHECK( animation.TryLayerState( strip, "legs" ).error() == "no layer legs (layers: top)" );
+    CHECK( degrees( "lower" ) == doctest::Approx( -90.0f ).epsilon( 0.01 ) );
+    CHECK( degrees( "upper" ) == doctest::Approx( -90.0f ).epsilon( 0.01 ) );
+
+    // Bent over, the lower still leans; the upper goes where its clip took it
+    // from an upright lower.
+    REQUIRE( animation.TryTrigger( strip, "wave" ) );
+    f.Steps( world, 70 );
+    CHECK( *animation.TryLayerState( strip, "top" ) == "waving"s );
+    CHECK( degrees( "lower" ) == doctest::Approx( -90.0f ).epsilon( 0.01 ) );
+    CHECK( degrees( "upper" ) == doctest::Approx( 90.0f ).epsilon( 0.01 ) );
+    // Half of it, half way.
+    REQUIRE( animation.TrySet( strip, "much", 0.5f ) );
+    f.Steps( world, 1 );
+    CHECK( abs( degrees( "upper" ) ) < 1.0f );
+    REQUIRE( animation.TrySet( strip, "much", 1.0f ) );
+    f.Steps( world, 1 );
+
+    // Eased back to the body's.
+    REQUIRE( animation.TryTrigger( strip, "wave" ) );
+    f.Frames( world, 7 );
+    const f32 halfway = degrees( "upper" );
+    CHECK( halfway < 80.0f );
+    CHECK( halfway > -80.0f );
+    CHECK( degrees( "lower" ) == doctest::Approx( -90.0f ).epsilon( 0.01 ) );
+    f.Frames( world, 20 );
+    CHECK( degrees( "upper" ) == doctest::Approx( -90.0f ).epsilon( 0.01 ) );
+}
+
+TEST_CASE( "An additive layer lays on how far its clip went from its first frame; a mask's lost joint is said" )
+{
+    AnimationFixture f;
+    LogWatch log;
+    const AssetId model = f.Strip();
+    const AssetId graph = f.Graph( "anims/add.anim", R"({
+      "states": { "leaning": { "clip": "lean", "loop": false } },
+      "layers": { "more": { "additive": true, "weight": 0.5, "states": { "bent": { "clip": "bend", "loop": false } } },
+                  "tail": { "mask": { "Tail": 1 }, "states": { "bent": { "clip": "bend" } } } } })" );
+    Scene scene;
+    const Entity strip = AnimationFixture::Animated( scene, model, graph );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Steps( world, 70 );
+    const AnimationWorld& animation = world.Get<AnimationWorld>();
+    CHECK( glm::degrees( AngleZ( *animation.TryJoint( strip, "lower" ) ) ) ==
+           doctest::Approx( -90.0f ).epsilon( 0.01 ) );
+    CHECK( glm::degrees( AngleZ( *animation.TryJoint( strip, "upper" ) ) ) ==
+           doctest::Approx( -45.0f ).epsilon( 0.01 ) );
+    CHECK( log.Saw( LogLevel::Error, { "has no joint Tail for a layer's mask (joints: " } ) );
+}
+
 TEST_CASE( "A bone attachment hangs its entity on a joint of its parent's pose" )
 {
     LogWatch log;
@@ -455,14 +529,198 @@ TEST_CASE( "A Z-up rig's root turn comes out about the model's up, and its lean 
     CHECK( animation.RootMotion( turner ).mTurn == doctest::Approx( 0.0f ) );
 }
 
+namespace
+{
+// Somebody a meter and a half tall looking down +Z: hips, a back, a head, two
+// legs with feet, and the physics under them.
+struct BodyFixture : AnimationFixture
+{
+    AssetId mModel;
+    AssetId mGraph;
+
+    BodyFixture()
+    {
+        mApp.AddModule( PhysicsModule( mAssets ) );
+        mModel = ImportModel( "models/body.glb", RigGlb( { { "Hips", -1, vec3( 0, 0.9f, 0 ) },
+                                                           { "Spine", 0, vec3( 0, 0.2f, 0 ) },
+                                                           { "Head", 1, vec3( 0, 0.4f, 0 ) },
+                                                           { "LeftUpLeg", 0, vec3( 0.2f, 0, 0 ) },
+                                                           { "LeftLeg", 3, vec3( 0, -0.4f, 0.02f ) },
+                                                           { "LeftFoot", 4, vec3( 0, -0.4f, -0.02f ) },
+                                                           { "LeftToeBase", 5, vec3( 0, -0.05f, 0.15f ) },
+                                                           { "RightUpLeg", 0, vec3( -0.2f, 0, 0 ) },
+                                                           { "RightLeg", 7, vec3( 0, -0.4f, 0.02f ) },
+                                                           { "RightFoot", 8, vec3( 0, -0.4f, -0.02f ) },
+                                                           { "RightToeBase", 9, vec3( 0, -0.05f, 0.15f ) } } ) );
+        mGraph = Graph( "anims/stand.anim", R"({ "states": { "stand": { "clip": "stand" } } })" );
+    }
+
+    static void Ground( Scene& scene, string_view name, vec3 top, vec3 size, vec3 rotation = vec3( 0.0f ) )
+    {
+        const Entity ground =
+            Place( scene, name, Transform{ .mPosition = top - vec3( 0, size.y / 2, 0 ), .mRotation = rotation } );
+        scene.Add<BoxCollider>( ground, BoxCollider{ .mSize = size } );
+    }
+
+    static vec3 At( World& world, Entity body, string_view joint )
+    {
+        return vec3( ComputeWorldMatrix( world.GetScene(), body ) *
+                     world.Get<AnimationWorld>().TryJoint( body, joint ).value()[3] );
+    }
+};
+}
+
+TEST_CASE( "foot_ik sets each foot on the ground under it, the pelvis down for the lower" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph );
+    // The left foot over a step 20 cm down, the right on the level.
+    BodyFixture::Ground( scene, "low", vec3( 1.0f, -0.2f, 0 ), vec3( 2, 1, 4 ) );
+    BodyFixture::Ground( scene, "high", vec3( -1.0f, 0, 0 ), vec3( 2, 1, 4 ) );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 60 );
+    CHECK( BodyFixture::At( world, body, "LeftFoot" ).y == doctest::Approx( 0.1f ).epsilon( 0.01 ) );
+
+    world.GetScene().Add<FootIk>( body );
+    f.Frames( world, 90 );
+    const vec3 left = BodyFixture::At( world, body, "LeftFoot" );
+    const vec3 right = BodyFixture::At( world, body, "RightFoot" );
+    CHECK( left.y == doctest::Approx( -0.1f ).epsilon( 0.02 ) );
+    CHECK( right.y == doctest::Approx( 0.1f ).epsilon( 0.02 ) );
+    CHECK( abs( left.x - 0.2f ) < 0.005f );
+    CHECK( abs( left.z ) < 0.005f );
+    CHECK( abs( right.z ) < 0.005f );
+    CHECK( BodyFixture::At( world, body, "Hips" ).y == doctest::Approx( 0.7f ).epsilon( 0.02 ) );
+    // The bent knee goes forward, the leg as long as it was.
+    const vec3 knee = BodyFixture::At( world, body, "RightLeg" );
+    CHECK( knee.z > 0.1f );
+    CHECK( glm::length( right - knee ) == doctest::Approx( 0.4005f ).epsilon( 0.005 ) );
+    // The feet lie flat still.
+    CHECK( BodyFixture::At( world, body, "RightToeBase" ).y - right.y == doctest::Approx( -0.05f ).epsilon( 0.02 ) );
+
+    // Not asked for, as the clip has it.
+    world.GetScene().Get<FootIk>( body ).mWeight = 0;
+    f.Frames( world, 2 );
+    CHECK( BodyFixture::At( world, body, "LeftFoot" ).y == doctest::Approx( 0.1f ).epsilon( 0.01 ) );
+}
+
+TEST_CASE( "foot_ik lays the feet along a slope, and leaves them alone in the air" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph );
+    // Up toward -Z: the toes, before the heels, point down it.
+    const f32 slope = glm::radians( 20.0f );
+    BodyFixture::Ground( scene, "slope", vec3( 0, 0, 0 ), vec3( 6, 0.02f, 6 ), vec3( slope, 0, 0 ) );
+    scene.Add<FootIk>( body );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 90 );
+    const vec3 foot = BodyFixture::At( world, body, "LeftFoot" );
+    const vec3 toe = BodyFixture::At( world, body, "LeftToeBase" ) - foot;
+    // At rest they lie atan( 5 / 15 ) under the level.
+    CHECK( atan2( -toe.y, toe.z ) == doctest::Approx( atan2( 0.05f, 0.15f ) + slope ).epsilon( 0.03 ) );
+
+    // Nothing under it within reach.
+    world.GetScene().Get<Transform>( body ).mPosition.y = 3;
+    f.Frames( world, 90 );
+    CHECK( BodyFixture::At( world, body, "LeftFoot" ).y == doctest::Approx( 3.1f ).epsilon( 0.001 ) );
+}
+
+TEST_CASE( "Put up a step at once, foot_ik has the body come up after it rather than jump" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph, vec3( 0, 0, -1 ) );
+    BodyFixture::Ground( scene, "low", vec3( 0, 0, -2 ), vec3( 4, 1, 4 ) );
+    BodyFixture::Ground( scene, "high", vec3( 0, 0.2f, 2 ), vec3( 4, 1, 4 ) );
+    scene.Add<FootIk>( body );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 60 );
+    f32 last = BodyFixture::At( world, body, "Head" ).y;
+    CHECK( last == doctest::Approx( 1.5f ).epsilon( 0.01 ) );
+    world.GetScene().Get<Transform>( body ).mPosition = vec3( 0, 0.2f, 0.5f );
+    f32 fastest = 0;
+    for ( u32 frame = 0; frame < 60; ++frame )
+    {
+        f.Frames( world, 1 );
+        const f32 now = BodyFixture::At( world, body, "Head" ).y;
+        if ( abs( now - last ) > fastest )
+            fastest = abs( now - last );
+        last = now;
+    }
+    CHECK( fastest < 0.05f );
+    CHECK( last == doctest::Approx( 1.7f ).epsilon( 0.01 ) );
+}
+
+TEST_CASE( "look_at turns the head to its target within its limit, and lets go of one behind" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph );
+    const Entity target = AnimationFixture::Place( scene, "bird", Transform{ .mPosition = vec3( 3, 1.5f, 3 ) } );
+    scene.Add<LookAt>( body, LookAt{ .mTarget = EntityPath{ *Text::TryFrom( "../bird" ) } } );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 120 );
+    const auto facing = [&]( string_view joint ) {
+        return vec3( world.Get<AnimationWorld>().TryJoint( body, joint ).value()[2] );
+    };
+    const vec3 to = glm::normalize( vec3( 3, 1.5f, 3 ) - BodyFixture::At( world, body, "Head" ) );
+    CHECK( glm::dot( glm::normalize( facing( "Head" ) ), to ) > 0.999f );
+    // The back turned with it, less far; the hips not at all.
+    const auto yaw = [&]( string_view joint ) { return atan2( facing( joint ).x, facing( joint ).z ); };
+    CHECK( yaw( "Spine" ) > 0.1f );
+    CHECK( yaw( "Spine" ) < 0.5f );
+    CHECK( abs( yaw( "Hips" ) ) < 1e-4f );
+
+    world.GetScene().Get<Transform>( target ).mPosition = vec3( 0.1f, 1.5f, -3 );
+    f.Frames( world, 180 );
+    CHECK( abs( yaw( "Head" ) ) < 0.01f );
+}
+
+TEST_CASE( "lean tips the body into a start and has it upright again at an even pace" )
+{
+    BodyFixture f;
+    Scene scene;
+    const Entity body = AnimationFixture::Animated( scene, f.mModel, f.mGraph );
+    scene.Add<Lean>( body );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Frames( world, 10 );
+    const auto tipped = [&] {
+        const mat4 head = world.Get<AnimationWorld>().TryJoint( body, "Head" ).value();
+        return atan2( head[1].x, head[1].y );
+    };
+    const auto run = [&]( u32 frames ) {
+        for ( u32 frame = 0; frame < frames; ++frame )
+        {
+            world.GetScene().Get<Transform>( body ).mPosition.x += 4.0f / 60.0f;
+            f.Frames( world, 1 );
+        }
+    };
+    CHECK( abs( tipped() ) < 1e-3f );
+    run( 12 );
+    CHECK( tipped() > 0.1f );
+    CHECK( tipped() <= 0.2f );
+    run( 120 );
+    CHECK( abs( tipped() ) < 0.01f );
+    // Stopped dead, it leans back.
+    f.Frames( world, 12 );
+    CHECK( tipped() < -0.1f );
+}
+
 TEST_CASE( "What animation gives scripts is declared, and a typed script using it passes the strict check" )
 {
     AnimationFixture f;
     const string declarations = WriteScriptDeclarations( f.mApp );
     CHECK( declarations.find( "    function set(self, parameter: string, value: number | boolean): ()\n" ) !=
            string::npos );
-    CHECK( declarations.find( "    state: string?\n    root_velocity: vector\n    root_turn: number\n" ) !=
-           string::npos );
+    CHECK( declarations.find( "    function layer_state(self, layer: string): string?\n    state: string?\n    "
+                              "root_velocity: vector\n    root_turn: number\n" ) != string::npos );
     CHECK( declarations.find( "--     on_animation_event( self, name: string )\n" ) != string::npos );
 
     const Importer importer =

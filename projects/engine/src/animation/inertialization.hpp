@@ -34,16 +34,19 @@ class Inertializer
 public:
     // `previous` and `beforePrevious` are the poses of the last two frames
     // as they were shown, `dt` the time between them; `target` the new
-    // state's pose now. No duration, or no history, is a cut.
+    // state's pose now. No duration, or no history, is a cut. With `mask`, a
+    // weight a joint, only the joints with some begin anew: the others go on
+    // with what they were easing out of.
     void Begin( span<const JointPose> previous,
                 span<const JointPose> beforePrevious,
                 f32 dt,
                 span<const JointPose> target,
-                f32 duration );
+                f32 duration,
+                span<const f32> mask = {} );
     // Lays what is left of the offset on `pose` - the new state's, now - and
     // goes on by dt. Nothing once the transition has run out.
     void Apply( span<JointPose> pose, f32 dt );
-    bool Active() const { return mTime < mDuration; }
+    bool Active() const { return mLeft > 0; }
 
     // The quintic of one number.
     struct Curve
@@ -72,10 +75,12 @@ private:
         Curve mRotation;
         vec3 mScaleDirection{ 0.0f };
         Curve mScale;
+        f32 mTime = 0;
+        f32 mDuration = 0;
     };
 
     vector<Joint> mJoints;
-    f32 mTime = 0;
-    f32 mDuration = 0;
+    // Until the last joint has arrived, in seconds.
+    f32 mLeft = 0;
 };
 }

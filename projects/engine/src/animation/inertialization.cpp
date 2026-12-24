@@ -65,20 +65,30 @@ void Inertializer::Begin( span<const JointPose> previous,
                           span<const JointPose> beforePrevious,
                           f32 dt,
                           span<const JointPose> target,
-                          f32 duration )
+                          f32 duration,
+                          span<const f32> mask )
 {
-    mTime = 0;
-    mDuration = 0;
-    if ( duration <= cEpsilon or previous.size() != target.size() )
-        return;
+    if ( mJoints.size() != target.size() )
+        mJoints.assign( target.size(), Joint{} );
+    const bool cut = duration <= cEpsilon or previous.size() != target.size();
     // Without the frame before the last there is no speed: the offset still
     // dies away, from rest.
     const bool moving = beforePrevious.size() == target.size() and dt > cEpsilon;
     const auto speed = [&]( f32 x0, f32 xBefore ) { return moving ? ( x0 - xBefore ) / dt : 0.0f; };
-    mJoints.resize( target.size() );
+    mLeft = 0;
     for ( size_t j = 0; j < target.size(); ++j )
     {
         Joint& joint = mJoints[j];
+        if ( not mask.empty() and mask[j] <= 0 )
+        {
+            mLeft = max( mLeft, joint.mDuration - joint.mTime );
+            continue;
+        }
+        joint.mTime = 0;
+        joint.mDuration = cut ? 0.0f : duration;
+        mLeft = max( mLeft, joint.mDuration );
+        if ( cut )
+            continue;
         const JointPose& last = previous[j];
         const JointPose& before = moving ? beforePrevious[j] : last;
         const JointPose& to = target[j];
@@ -108,7 +118,6 @@ void Inertializer::Begin( span<const JointPose> previous,
             joint.mScale = Curve::Make( x0, speed( x0, xBefore ), duration );
         }
     }
-    mDuration = duration;
 }
 
 void Inertializer::Apply( span<JointPose> pose, f32 dt )
@@ -117,14 +126,17 @@ void Inertializer::Apply( span<JointPose> pose, f32 dt )
         return;
     for ( size_t j = 0; j < pose.size(); ++j )
     {
-        const Joint& joint = mJoints[j];
+        Joint& joint = mJoints[j];
+        if ( joint.mTime >= joint.mDuration )
+            continue;
         JointPose& p = pose[j];
-        p.mTranslation += joint.mTranslationDirection * joint.mTranslation.Evaluate( mTime );
-        p.mScale += joint.mScaleDirection * joint.mScale.Evaluate( mTime );
-        const f32 angle = joint.mRotation.Evaluate( mTime );
+        p.mTranslation += joint.mTranslationDirection * joint.mTranslation.Evaluate( joint.mTime );
+        p.mScale += joint.mScaleDirection * joint.mScale.Evaluate( joint.mTime );
+        const f32 angle = joint.mRotation.Evaluate( joint.mTime );
         if ( angle != 0 )
             p.mRotation = glm::normalize( glm::angleAxis( angle, joint.mRotationAxis ) * p.mRotation );
+        joint.mTime += dt;
     }
-    mTime += dt;
+    mLeft = max( mLeft - dt, 0.0f );
 }
 }

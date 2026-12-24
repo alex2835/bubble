@@ -89,7 +89,10 @@ projects/engine/include/bubble/
                               on Jobs' pool, transitions eased by inertialization, written as the model's SkinPose -,
                               bone_attachment (an entity hung on a joint of its parent's pose: ParentOffset);
                               AnimationWorld (a service: set, trigger, state, joints, root motion); scripts'
-                              animator:set/trigger, animator.state, root_velocity, root_turn
+                              animator:set/trigger, animator.state, layer_state, root_velocity, root_turn; the graph's
+                              "layers": machines of their own over the body's, by a mask of joints or additive -
+                              src/animation/pose_layers -; foot_ik, look_at, lean: the pose corrected each frame on the
+                              main thread, for the eye alone - src/animation/body_pose, the ground asked of PhysicsWorld -
     input/                    controls (Key by USB HID usage - SDL's scancodes -, mouse and gamepad buttons, axes; their
                               snake_case names), InputEvent (the engine's own: keys, mouse, touches as shares of the
                               window, gamepads), ActionMap (actions by name bound to keys, buttons, axes with a scale,

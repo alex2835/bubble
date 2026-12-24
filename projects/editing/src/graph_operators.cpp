@@ -56,11 +56,12 @@ OptRef<const Json::Array> TryTransitions( const DataDocument& document )
     return jsonMaybe ? jsonMaybe->TryAs<Json::Array>() : nullopt;
 }
 
-// Whether a transition's `key` - from or to - is `state`.
-bool Names( const Json& transition, string_view key, string_view state )
+// Whether an object's `key` - a transition's from or to, a state's speed - is
+// `name`.
+bool Names( const Json& object, string_view key, string_view name )
 {
-    const auto endMaybe = transition.TryFind( key );
-    return endMaybe and endMaybe->TryAs<string>() and *endMaybe->TryAs<string>() == state;
+    const auto textMaybe = object.TryFind( key );
+    return textMaybe and textMaybe->TryAs<string>() and *textMaybe->TryAs<string>() == name;
 }
 
 bool HasState( const DataDocument& document, string_view name )
@@ -235,6 +236,53 @@ string ConditionRenamed( const string& condition, string_view from, string_view 
     return condition.substr( 0, start ) + string( to ) + condition.substr( end );
 }
 
+// The parameter renamed wherever the states and transitions under `prefix` -
+// the graph's own, or "layers.upper." - read it.
+Result RenameReads( DataDocument& document, const string& prefix, const string& from, const string& to )
+{
+    const auto transitions = [&]() -> OptRef<const Json::Array> {
+        const auto jsonMaybe = document.TryAt( PathOf( prefix + "transitions" ) );
+        return jsonMaybe ? jsonMaybe->TryAs<Json::Array>() : nullopt;
+    };
+    // Each transition's conditions, one or a list.
+    const size_t count = transitions() ? transitions()->size() : 0;
+    for ( size_t at = 0; at < count; ++at )
+    {
+        const auto whenMaybe = ( *transitions() )[at].TryFind( "when" );
+        if ( not whenMaybe )
+            continue;
+        Json when = *whenMaybe;
+        if ( const auto textMaybe = when.TryAs<string>() )
+            when = Json( ConditionRenamed( *textMaybe, from, to ) );
+        else if ( const auto listMaybe = when.TryAs<Json::Array>() )
+            for ( Json& condition : *listMaybe )
+                if ( const auto textMaybe = condition.TryAs<string>() )
+                    condition = Json( ConditionRenamed( *textMaybe, from, to ) );
+        if ( when.Write() != whenMaybe->Write() )
+            if ( auto setMaybe =
+                     document.TrySet( PathOf( format( "{}transitions[{}].when", prefix, at + 1 ) ), when, "" );
+                 not setMaybe )
+                return setMaybe;
+    }
+    // A blend along it, a speed it sets.
+    if ( const auto statesMaybe = TryObjectAt( document, prefix + "states" ) )
+        for ( const Json::Member& state : Json::Object( *statesMaybe ) )
+        {
+            if ( const auto blendMaybe = state.mValue.TryFind( "blend" );
+                 blendMaybe and Names( *blendMaybe, "param", from ) )
+                if ( auto setMaybe = document.TrySet( PathOf( format( "{}states.{}.blend.param", prefix, state.mKey ) ),
+                                                      Json( to ), "" );
+                     not setMaybe )
+                    return setMaybe;
+            if ( Names( state.mValue, "speed", from ) )
+                if ( auto setMaybe =
+                         document.TrySet( PathOf( format( "{}states.{}.speed", prefix, state.mKey ) ), Json( to ), "" );
+                     not setMaybe )
+                    return setMaybe;
+        }
+    return {};
+}
+
 Result RunRenameParameter( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
@@ -267,42 +315,18 @@ Result RunRenameParameter( Workspace& workspace, const OperatorArgs& args )
                  document.TrySet( PathOf( "parameters" ), Renamed( *parametersMaybe, parameter, name ), "" );
              not setMaybe )
             return setMaybe;
-        // Each transition's conditions, one or a list.
-        const size_t count = TryTransitions( document ) ? TryTransitions( document )->size() : 0;
-        for ( size_t at = 0; at < count; ++at )
-        {
-            const auto whenMaybe = ( *TryTransitions( document ) )[at].TryFind( "when" );
-            if ( not whenMaybe )
-                continue;
-            Json when = *whenMaybe;
-            if ( const auto textMaybe = when.TryAs<string>() )
-                when = Json( ConditionRenamed( *textMaybe, parameter, name ) );
-            else if ( const auto listMaybe = when.TryAs<Json::Array>() )
-                for ( Json& condition : *listMaybe )
-                    if ( const auto textMaybe = condition.TryAs<string>() )
-                        condition = Json( ConditionRenamed( *textMaybe, parameter, name ) );
-            if ( when.Write() != whenMaybe->Write() )
-                if ( auto setMaybe = document.TrySet( PathOf( format( "transitions[{}].when", at + 1 ) ), when, "" );
-                     not setMaybe )
-                    return setMaybe;
-        }
-        // A blend along it, a speed it sets.
-        if ( const auto statesMaybe = TryObjectAt( document, "states" ) )
-            for ( const Json::Member& state : Json::Object( *statesMaybe ) )
+        if ( auto readMaybe = RenameReads( document, "", parameter, name ); not readMaybe )
+            return readMaybe;
+        // The layers read them too, and one's weight may be one.
+        if ( const auto layersMaybe = TryObjectAt( document, "layers" ) )
+            for ( const Json::Member& layer : Json::Object( *layersMaybe ) )
             {
-                const auto blendMaybe = state.mValue.TryFind( "blend" );
-                if ( const auto paramMaybe = blendMaybe ? blendMaybe->TryFind( "param" ) : nullopt;
-                     paramMaybe and paramMaybe->TryAs<string>() and *paramMaybe->TryAs<string>() == parameter )
-                    if ( auto setMaybe = document.TrySet( PathOf( format( "states.{}.blend.param", state.mKey ) ),
-                                                          Json( name ), "" );
-                         not setMaybe )
+                const string where = format( "layers.{}.", layer.mKey );
+                if ( Names( layer.mValue, "weight", parameter ) )
+                    if ( auto setMaybe = document.TrySet( PathOf( where + "weight" ), Json( name ), "" ); not setMaybe )
                         return setMaybe;
-                if ( const auto speedMaybe = state.mValue.TryFind( "speed" );
-                     speedMaybe and speedMaybe->TryAs<string>() and *speedMaybe->TryAs<string>() == parameter )
-                    if ( auto setMaybe =
-                             document.TrySet( PathOf( format( "states.{}.speed", state.mKey ) ), Json( name ), "" );
-                         not setMaybe )
-                        return setMaybe;
+                if ( auto readMaybe = RenameReads( document, where, parameter, name ); not readMaybe )
+                    return readMaybe;
             }
         return {};
     } );

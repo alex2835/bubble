@@ -1,3 +1,4 @@
+#include "body_pose.hpp"
 #include "bubble/animation/animation.hpp"
 #include "bubble/animation/animation_graph.hpp"
 #include "bubble/assets/asset_registry.hpp"
@@ -5,6 +6,7 @@
 #include "bubble/core/jobs.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/core/profile.hpp"
+#include "bubble/physics/physics.hpp"
 #include "bubble/scene/component_types.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
@@ -16,6 +18,7 @@
 #include "bubble/world/world.hpp"
 #include "inertialization.hpp"
 #include "ozz_assets.hpp"
+#include "pose_layers.hpp"
 #include <cstring>
 #include <ozz/animation/runtime/blending_job.h>
 #include <ozz/animation/runtime/local_to_model_job.h>
@@ -107,24 +110,19 @@ void JointsToSoa( const vector<JointPose>& joints, SoaPose& soa )
     }
 }
 
-// What a frame's pose is made in - ozz's buffers -, and the poses the last
-// frames showed, which an eased transition starts from.
-struct PoseBuffers
+// The clips of one machine's state sampled into one pose: ozz's buffers.
+struct ClipSampler
 {
-    explicit PoseBuffers( const ozz::animation::Skeleton& skeleton )
+    explicit ClipSampler( const ozz::animation::Skeleton& skeleton )
     {
         const auto soaJoints = static_cast<size_t>( skeleton.num_soa_joints() );
-        const auto joints = static_cast<size_t>( skeleton.num_joints() );
         for ( size_t slot = 0; slot < mContexts.size(); ++slot )
         {
             mContexts[slot] = CreateScope<ozz::animation::SamplingJob::Context>( skeleton.num_joints() );
             mSampled[slot].resize( soaJoints );
         }
         mLocals.resize( soaJoints );
-        mModels.resize( joints );
-        mJoints.resize( joints );
-        mPrevious.resize( joints );
-        mBeforePrevious.resize( joints );
+        mJoints.resize( static_cast<size_t>( skeleton.num_joints() ) );
     }
 
     // A blend plays two clips at most; a context remembers where in its
@@ -132,7 +130,45 @@ struct PoseBuffers
     array<Scope<ozz::animation::SamplingJob::Context>, 2> mContexts;
     array<SoaPose, 2> mSampled;
     SoaPose mLocals;
-    vector<ozz::math::Float4x4> mModels;
+    // The pose, a struct a joint.
+    vector<JointPose> mJoints;
+};
+
+// A layer's: its state's pose, what it is laid by, and the first frames its
+// clips are measured from when it is additive.
+struct LayerBuffers
+{
+    explicit LayerBuffers( const ozz::animation::Skeleton& skeleton ) : mSampler( skeleton ), mFirst( skeleton ) {}
+
+    ClipSampler mSampler;
+    ClipSampler mFirst;
+    vector<f32> mWeights;
+    u32 mSeenEntered = 0;
+};
+
+// What a frame's pose is made in, and the poses the last frames showed,
+// which an eased transition starts from.
+struct PoseBuffers
+{
+    PoseBuffers( const ozz::animation::Skeleton& skeleton, size_t layers ) : mBody( skeleton )
+    {
+        const auto joints = static_cast<size_t>( skeleton.num_joints() );
+        for ( size_t layer = 0; layer < layers; ++layer )
+            mLayers.emplace_back( skeleton );
+        mLocals.resize( static_cast<size_t>( skeleton.num_soa_joints() ) );
+        mOzzModels.resize( joints );
+        mModels.resize( joints );
+        mJoints.resize( joints );
+        mPrevious.resize( joints );
+        mBeforePrevious.resize( joints );
+    }
+
+    ClipSampler mBody;
+    vector<LayerBuffers> mLayers;
+    SoaPose mLocals;
+    vector<ozz::math::Float4x4> mOzzModels;
+    // Each joint in the model's space, as it is shown.
+    vector<mat4> mModels;
     vector<JointPose> mJoints;
     vector<JointPose> mPrevious;
     vector<JointPose> mBeforePrevious;
@@ -151,6 +187,13 @@ struct PendingSet
     bool mTrigger = false;
 };
 
+// The names of a machine's states, and its own: nothing for the graph's.
+struct MachineNames
+{
+    string mName;
+    vector<string> mStates;
+};
+
 // An animator's runtime: what it plays, and where it is.
 struct AnimatorRuntime
 {
@@ -166,18 +209,25 @@ struct AnimatorRuntime
     AnimationGraphState mState;
     // The names of the states and parameters of the graph it was made of:
     // a graph made again goes on by them. Empty before the first.
-    vector<string> mStateNames;
+    // The graph's own states first, then each layer's.
+    vector<MachineNames> mMachineNames;
     vector<string> mParameterNames;
     // Set before the graph came.
     vector<PendingSet> mPending;
-    // By state, the clip of each of its points - one for a clip -; nothing for
-    // one the model lacks.
-    vector<vector<opt<u32>>> mClipOf;
+    // The graph's own states first, then each layer's: by state, the clip of
+    // each of its points - one for a clip -; nothing for one the model lacks.
+    vector<vector<vector<opt<u32>>>> mClipOf;
     Scope<PoseBuffers> mPose;
     // What the last step's root motion asked for, in the world.
     AnimationRootMotion mRootMotion;
     // What was logged last, so it is not again and again.
     string mLogged;
+    // foot_ik's, look_at's and lean's: the joints they were told, and where
+    // they are.
+    array<string, 3> mBodyNames;
+    opt<BodyJoints> mBodyJointsMaybe;
+    BodyState mBody;
+    string mBodyLogged;
 };
 
 // One animator as a snapshot keeps it.
@@ -355,6 +405,29 @@ public:
         return graphMaybe->mStates[static_cast<size_t>( runtimeMaybe->mState.mState )].mName;
     }
 
+    expected<opt<string>, string> TryLayerState( Entity entity, string_view layer ) const override
+    {
+        const auto runtimeMaybe = mWorld.GetScene().TryGet<AnimatorRuntime>( entity );
+        const auto graphMaybe = runtimeMaybe ? runtimeMaybe->mGraph.TryGet() : nullopt;
+        if ( not graphMaybe )
+            return opt<string>();
+        const auto layerMaybe = graphMaybe->TryLayer( layer );
+        if ( not layerMaybe )
+        {
+            string names;
+            for ( const AnimationLayer& there : graphMaybe->mLayers )
+                names += ( names.empty() ? "" : ", " ) + there.mName;
+            return unexpected( format( "no layer {} (layers: {})", layer, names.empty() ? "none" : names ) );
+        }
+        if ( *layerMaybe >= runtimeMaybe->mState.mLayers.size() )
+            return opt<string>();
+        const vector<AnimationState>& states = graphMaybe->mLayers[*layerMaybe].mStates;
+        const i32 state = runtimeMaybe->mState.mLayers[*layerMaybe].mState;
+        if ( state < 0 or static_cast<size_t>( state ) >= states.size() )
+            return opt<string>();
+        return opt<string>( states[static_cast<size_t>( state )].mName );
+    }
+
     AnimationRootMotion RootMotion( Entity entity ) const override
     {
         const auto runtimeMaybe = mWorld.GetScene().TryGet<AnimatorRuntime>( entity );
@@ -370,7 +443,7 @@ public:
         const auto jointMaybe = TryJointOf( *runtimeMaybe->mSkeleton.TryGet()->mSkeleton, joint );
         if ( not jointMaybe )
             return nullopt;
-        return ToMat4( runtimeMaybe->mPose->mModels[*jointMaybe] );
+        return runtimeMaybe->mPose->mModels[*jointMaybe];
     }
 
 private:
@@ -429,18 +502,31 @@ private:
     void StartState( AnimatorRuntime& runtime, const AnimationGraph& graph )
     {
         const auto remember = [&] {
-            runtime.mStateNames.clear();
-            for ( const AnimationState& state : graph.mStates )
-                runtime.mStateNames.push_back( state.mName );
+            runtime.mMachineNames.clear();
+            const auto name = [&]( const AnimationMachine& machine, const string& called ) {
+                MachineNames& names =
+                    runtime.mMachineNames.emplace_back( MachineNames{ .mName = called, .mStates = {} } );
+                for ( const AnimationState& state : machine.mStates )
+                    names.mStates.push_back( state.mName );
+            };
+            name( graph, "" );
+            for ( const AnimationLayer& layer : graph.mLayers )
+                name( layer, layer.mName );
             runtime.mParameterNames.clear();
             for ( const AnimationParameter& parameter : graph.mParameters )
                 runtime.mParameterNames.push_back( parameter.mName );
         };
         AnimationGraphState& state = runtime.mState;
-        if ( runtime.mStateNames.empty() )
+        if ( runtime.mMachineNames.empty() )
         {
             if ( state.mParameters.size() == graph.mParameters.size() and
-                 state.mState < static_cast<i32>( graph.mStates.size() ) )
+                 state.mState < static_cast<i32>( graph.mStates.size() ) and
+                 state.mLayers.size() == graph.mLayers.size() and
+                 ranges::equal(
+                     state.mLayers, graph.mLayers,
+                     []( const auto& layer, const auto& made ) {
+                         return layer.mState < static_cast<i32>( made.mStates.size() );
+                     } ) )
             {
                 remember();
                 return;
@@ -454,38 +540,55 @@ private:
                 for ( size_t was = 0; was < runtime.mParameterNames.size() and was < state.mParameters.size(); ++was )
                     if ( runtime.mParameterNames[was] == graph.mParameters[at].mName )
                         parameters[at] = state.mParameters[was];
-            // A state of the graph before, as this one numbers it.
-            const auto renamed = [&]( i32 index ) -> opt<i32> {
-                if ( index < 0 or index >= static_cast<i32>( runtime.mStateNames.size() ) )
-                    return nullopt;
-                const auto foundMaybe = graph.TryState( runtime.mStateNames[static_cast<size_t>( index )] );
-                return foundMaybe ? opt<i32>( static_cast<i32>( *foundMaybe ) ) : nullopt;
-            };
-            const auto nowMaybe = renamed( state.mState );
-            // Not stepped yet, or its state still there: on from where it is.
-            if ( state.mState < 0 or nowMaybe )
-            {
+            // A machine whose states were `names`, its states numbered as
+            // `machine` has them: false when it lost the one it was in.
+            const auto goesOn = []( const AnimationMachine& machine, const vector<string>& names,
+                                    AnimationMachineState& at ) {
+                const auto renamed = [&]( i32 index ) -> opt<i32> {
+                    if ( index < 0 or index >= static_cast<i32>( names.size() ) )
+                        return nullopt;
+                    const auto foundMaybe = machine.TryState( names[static_cast<size_t>( index )] );
+                    return foundMaybe ? opt<i32>( static_cast<i32>( *foundMaybe ) ) : nullopt;
+                };
+                const auto nowMaybe = renamed( at.mState );
                 if ( nowMaybe )
                 {
-                    state.mState = *nowMaybe;
-                    state.mPrevious = renamed( state.mPrevious ).value_or( -1 );
-                    state.mPlayed = renamed( state.mPlayed ).value_or( *nowMaybe );
+                    at.mState = *nowMaybe;
+                    at.mPrevious = renamed( at.mPrevious ).value_or( -1 );
+                    at.mPlayed = renamed( at.mPlayed ).value_or( *nowMaybe );
                 }
-                state.mParameters = std::move( parameters );
-                remember();
-                return;
-            }
-            runtime.mState = StartAnimationGraph( graph );
-            runtime.mState.mParameters = std::move( parameters );
-            if ( runtime.mPose )
-                runtime.mPose->mSeenEntered = runtime.mState.mEntered;
+                // Not stepped yet, or its state still there: on from where it
+                // is.
+                return at.mState < 0 or nowMaybe.has_value();
+            };
+            AnimationGraphState made = StartAnimationGraph( graph );
+            made.mParameters = std::move( parameters );
+            if ( goesOn( graph, runtime.mMachineNames.front().mStates, state ) )
+                static_cast<AnimationMachineState&>( made ) = state;
+            for ( size_t l = 0; l < graph.mLayers.size(); ++l )
+                for ( size_t was = 1; was < runtime.mMachineNames.size() and was <= state.mLayers.size(); ++was )
+                    if ( runtime.mMachineNames[was].mName == graph.mLayers[l].mName )
+                        if ( AnimationMachineState at = state.mLayers[was - 1];
+                             goesOn( graph.mLayers[l], runtime.mMachineNames[was].mStates, at ) )
+                            made.mLayers[l] = at;
+            state = std::move( made );
+            SeeEntered( runtime );
             remember();
             return;
         }
         runtime.mState = StartAnimationGraph( graph );
-        if ( runtime.mPose )
-            runtime.mPose->mSeenEntered = runtime.mState.mEntered;
+        SeeEntered( runtime );
         remember();
+    }
+
+    // The pose takes the states as they are: nothing is eased into them.
+    static void SeeEntered( AnimatorRuntime& runtime )
+    {
+        if ( not runtime.mPose )
+            return;
+        runtime.mPose->mSeenEntered = runtime.mState.mEntered;
+        for ( size_t l = 0; l < runtime.mPose->mLayers.size() and l < runtime.mState.mLayers.size(); ++l )
+            runtime.mPose->mLayers[l].mSeenEntered = runtime.mState.mLayers[l].mEntered;
     }
 
     expected<void, string> TryApply( AnimatorRuntime& runtime,
@@ -568,31 +671,57 @@ private:
                 missing += ( missing.empty() ? "" : ", " ) + clip;
             return foundMaybe;
         };
-        for ( const AnimationState& state : graph.mStates )
+        const auto clipsOf = [&]( const AnimationMachine& machine ) {
+            vector<vector<opt<u32>>>& states = runtime.mClipOf.emplace_back();
+            for ( const AnimationState& state : machine.mStates )
+            {
+                vector<opt<u32>>& clipOf = states.emplace_back();
+                if ( state.mBlend.empty() )
+                    clipOf.push_back( find( state.mClip ) );
+                for ( const AnimationBlendPoint& point : state.mBlend )
+                    clipOf.push_back( find( point.mClip ) );
+            }
+        };
+        clipsOf( graph );
+        for ( const AnimationLayer& layer : graph.mLayers )
+            clipsOf( layer );
+
+        // The buffers again when the skeleton changed, or the layers'
+        // number.
+        if ( not runtime.mPose or versions[2] != runtime.mVersions[2] or not runtime.mReady or
+             runtime.mPose->mLayers.size() != graph.mLayers.size() )
         {
-            vector<opt<u32>>& clipOf = runtime.mClipOf.emplace_back();
-            if ( state.mBlend.empty() )
-                clipOf.push_back( find( state.mClip ) );
-            for ( const AnimationBlendPoint& point : state.mBlend )
-                clipOf.push_back( find( point.mClip ) );
+            runtime.mPose = CreateScope<PoseBuffers>( skeleton, graph.mLayers.size() );
+            SeeEntered( runtime );
         }
-        // Played still: a state of a clip the model lacks holds the rest pose.
+        vector<string> lacking;
+        for ( size_t l = 0; l < graph.mLayers.size(); ++l )
+            runtime.mPose->mLayers[l].mWeights = MaskWeights( graph.mLayers[l], model.mJoints, lacking );
+        runtime.mBodyJointsMaybe.reset();
+
+        // Played still: a state of a clip the model lacks holds the rest pose,
+        // and a layer takes the joints there are.
         if ( not missing.empty() )
             Report( entity, runtime,
                     format( "{} has no clip {} (clips: {})", runtime.mModel.Entry().Path().View(), missing,
                             clips.Names() ) );
+        else if ( not lacking.empty() )
+            Report( entity, runtime,
+                    format( "{} has no joint {} for a layer's mask (joints: {})", runtime.mModel.Entry().Path().View(),
+                            lacking.front(), JointNames( model ) ) );
         else
             runtime.mLogged.clear();
-
-        // Ozz's buffers again when the skeleton changed.
-        if ( not runtime.mPose or versions[2] != runtime.mVersions[2] or not runtime.mReady )
-        {
-            runtime.mPose = CreateScope<PoseBuffers>( skeleton );
-            runtime.mPose->mSeenEntered = runtime.mState.mEntered;
-        }
         runtime.mVersions = versions;
         runtime.mReady = true;
         return true;
+    }
+
+    static string JointNames( const ModelAsset& model )
+    {
+        string names;
+        for ( const ModelJoint& joint : model.mJoints )
+            names += ( names.empty() ? "" : ", " ) + joint.mName;
+        return names;
     }
 
     bool Unready( Entity entity, AnimatorRuntime& runtime, string message )
@@ -654,7 +783,7 @@ private:
         const ClipsAsset& clips = *runtime.mClips.TryGet();
         for ( const AnimationWeight& weight : weights )
         {
-            const opt<u32> clipMaybe = runtime.mClipOf[played][weight.mPoint];
+            const opt<u32> clipMaybe = runtime.mClipOf[0][played][weight.mPoint];
             if ( not clipMaybe or not clips.mClips[*clipMaybe].mRootTranslation )
                 continue;
             const auto [moved, turned] =
@@ -697,6 +826,8 @@ private:
             }
         } );
         for ( const Entity entity : mPosing )
+            CorrectBody( entity, scene.Get<AnimatorRuntime>( entity ), dt );
+        for ( const Entity entity : mPosing )
         {
             const AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );
             const ModelAsset& model = *runtime.mModel.TryGet();
@@ -704,21 +835,23 @@ private:
             SkinPose& skin = poseMaybe ? *poseMaybe : scene.Add<SkinPose>( entity );
             skin.mMatrices.resize( model.mJoints.size() );
             for ( size_t j = 0; j < model.mJoints.size(); ++j )
-                skin.mMatrices[j] = ToMat4( runtime.mPose->mModels[j] ) * model.mJoints[j].mInverseBind;
+                skin.mMatrices[j] = runtime.mPose->mModels[j] * model.mJoints[j].mInverseBind;
         }
         Attach();
     }
 
-    // One animator's pose now: its state's clips sampled at the phase
-    // between the last two steps and blended, eased out of the state before,
-    // and taken into the model's space.
-    static void Sample( const AnimatorRuntime& runtime, PoseBuffers& pose, f32 alpha, f32 dt )
+    // One machine's state: its clips sampled at the phase between the last
+    // two steps - or their first frames - and blended. False when it plays
+    // none: then the pose is the rest.
+    static bool SampleState( const AnimatorRuntime& runtime,
+                             const AnimationMachine& machine,
+                             const AnimationMachineState& state,
+                             const vector<vector<opt<u32>>>& clipOf,
+                             ClipSampler& sampler,
+                             opt<f32> alphaMaybe )
     {
-        const AnimationGraph& graph = *runtime.mGraph.TryGet();
         const ozz::animation::Skeleton& skeleton = *runtime.mSkeleton.TryGet()->mSkeleton;
         const ClipsAsset& clips = *runtime.mClips.TryGet();
-        const AnimationGraphState& state = runtime.mState;
-
         // The clips that play, with their weights.
         array<pair<u32, f32>, 2> playing{};
         size_t count = 0;
@@ -726,22 +859,25 @@ private:
         if ( state.mState >= 0 )
         {
             const auto s = static_cast<size_t>( state.mState );
-            const AnimationState& current = graph.mStates[s];
-            f32 delta = state.mPhase - state.mPhaseBefore;
-            if ( state.mWrapped )
-                delta += delta < 0 ? 1.0f : -1.0f;
-            phase = state.mPhaseBefore + delta * alpha;
-            phase = current.mLoop ? phase - floor( phase ) : clamp( phase, 0.0f, 1.0f );
+            const AnimationState& current = machine.mStates[s];
+            if ( alphaMaybe )
+            {
+                f32 delta = state.mPhase - state.mPhaseBefore;
+                if ( state.mWrapped )
+                    delta += delta < 0 ? 1.0f : -1.0f;
+                phase = state.mPhaseBefore + delta * *alphaMaybe;
+                phase = current.mLoop ? phase - floor( phase ) : clamp( phase, 0.0f, 1.0f );
+            }
             if ( current.mBlend.empty() )
             {
-                if ( runtime.mClipOf[s][0] )
-                    playing[count++] = { *runtime.mClipOf[s][0], 1.0f };
+                if ( clipOf[s][0] )
+                    playing[count++] = { *clipOf[s][0], 1.0f };
             }
             else
                 for ( const AnimationWeight& weight :
-                      BlendWeights( current.mBlend, state.mParameters[current.mBlendParameter] ) )
-                    if ( runtime.mClipOf[s][weight.mPoint] and weight.mWeight > 0 )
-                        playing[count++] = { *runtime.mClipOf[s][weight.mPoint], weight.mWeight };
+                      BlendWeights( current.mBlend, runtime.mState.mParameters[current.mBlendParameter] ) )
+                    if ( clipOf[s][weight.mPoint] and weight.mWeight > 0 )
+                        playing[count++] = { *clipOf[s][weight.mPoint], weight.mWeight };
         }
 
         const auto rest = skeleton.joint_rest_poses();
@@ -752,43 +888,76 @@ private:
         {
             ozz::animation::SamplingJob sampling;
             sampling.animation = clips.mClips[playing[at].first].mAnimation.get();
-            sampling.context = pose.mContexts[at].get();
+            sampling.context = sampler.mContexts[at].get();
             sampling.ratio = phase;
-            sampling.output = Span( pose.mSampled[at] );
+            sampling.output = Span( sampler.mSampled[at] );
             if ( not sampling.Run() )
                 continue;
-            const SoaPose& made = pose.mSampled[at];
+            const SoaPose& made = sampler.mSampled[at];
             layers[sampled].weight = playing[at].second;
             layers[sampled].transform = Span( made );
             slots[sampled] = at;
             ++sampled;
         }
         if ( sampled == 1 )
-            pose.mLocals = pose.mSampled[slots[0]];
+            sampler.mLocals = sampler.mSampled[slots[0]];
         else if ( sampled == 2 )
         {
             ozz::animation::BlendingJob blending;
             blending.layers = ozz::span<const ozz::animation::BlendingJob::Layer>( layers.data(), sampled );
             blending.rest_pose = rest;
-            blending.output = Span( pose.mLocals );
+            blending.output = Span( sampler.mLocals );
             if ( not blending.Run() )
-                copy_n( rest.begin(), rest.size(), pose.mLocals.begin() );
+                copy_n( rest.begin(), rest.size(), sampler.mLocals.begin() );
         }
         else
-            copy_n( rest.begin(), rest.size(), pose.mLocals.begin() );
+            copy_n( rest.begin(), rest.size(), sampler.mLocals.begin() );
+        SoaToJoints( sampler.mLocals, sampler.mJoints );
+        return sampled > 0;
+    }
 
-        // Eased from where the pose was when the state changed.
-        SoaToJoints( pose.mLocals, pose.mJoints );
-        if ( pose.mSeenEntered != state.mEntered )
+    // One animator's pose now: its state's, each layer laid on it, eased out
+    // of the state before, and taken into the model's space.
+    static void Sample( const AnimatorRuntime& runtime, PoseBuffers& pose, f32 alpha, f32 dt )
+    {
+        const AnimationGraph& graph = *runtime.mGraph.TryGet();
+        const ozz::animation::Skeleton& skeleton = *runtime.mSkeleton.TryGet()->mSkeleton;
+        const vector<ModelJoint>& joints = runtime.mModel.TryGet()->mJoints;
+        const AnimationGraphState& state = runtime.mState;
+        SampleState( runtime, graph, state, runtime.mClipOf[0], pose.mBody, alpha );
+        pose.mJoints = pose.mBody.mJoints;
+        for ( size_t l = 0; l < graph.mLayers.size(); ++l )
         {
-            pose.mSeenEntered = state.mEntered;
+            const AnimationLayer& layer = graph.mLayers[l];
+            LayerBuffers& buffers = pose.mLayers[l];
+            const f32 weight = LayerWeight( layer, state.mParameters );
+            if ( weight <= 0 or
+                 not SampleState( runtime, layer, state.mLayers[l], runtime.mClipOf[l + 1], buffers.mSampler, alpha ) )
+                continue;
+            if ( layer.mAdditive )
+            {
+                SampleState( runtime, layer, state.mLayers[l], runtime.mClipOf[l + 1], buffers.mFirst, nullopt );
+                LayOn( pose.mJoints, buffers.mFirst.mJoints, buffers.mSampler.mJoints, buffers.mWeights, weight );
+            }
+            else
+                LayOver( pose.mJoints, buffers.mSampler.mJoints, buffers.mWeights, weight, joints );
+        }
+
+        // Eased from where the pose was when a state changed: all of it for
+        // the body's, what a layer takes for the layer's.
+        const auto ease = [&]( const AnimationMachineState& entered, u32& seen, span<const f32> mask ) {
+            if ( seen == entered.mEntered )
+                return;
+            seen = entered.mEntered;
             if ( pose.mHistory >= 1 )
                 pose.mInertializer.Begin( pose.mPrevious,
                                           pose.mHistory >= 2 ? span<const JointPose>( pose.mBeforePrevious )
                                                              : span<const JointPose>(),
-                                          pose.mLastDt, pose.mJoints, state.mEnteredEasing );
-        }
-        const bool eased = pose.mInertializer.Active();
+                                          pose.mLastDt, pose.mJoints, entered.mEnteredEasing, mask );
+        };
+        ease( state, pose.mSeenEntered, {} );
+        for ( size_t l = 0; l < graph.mLayers.size(); ++l )
+            ease( state.mLayers[l], pose.mLayers[l].mSeenEntered, pose.mLayers[l].mWeights );
         pose.mInertializer.Apply( pose.mJoints, dt );
         // The pose shown is where the next easing starts; only a frame that
         // moved on measures its speed - a paused one would read as a pose
@@ -801,16 +970,92 @@ private:
         }
         pose.mPrevious = pose.mJoints;
         pose.mHistory = max( pose.mHistory, 1u );
-        if ( eased )
-            JointsToSoa( pose.mJoints, pose.mLocals );
+        JointsToSoa( pose.mJoints, pose.mLocals );
 
         const SoaPose& locals = pose.mLocals;
         ozz::animation::LocalToModelJob toModel;
         toModel.skeleton = &skeleton;
         toModel.input = Span( locals );
-        toModel.output = Span( pose.mModels );
+        toModel.output = Span( pose.mOzzModels );
         toModel.Run();
+        for ( size_t j = 0; j < pose.mModels.size(); ++j )
+            pose.mModels[j] = ToMat4( pose.mOzzModels[j] );
         pose.mSampledOnce = true;
+    }
+
+    // What an animator's foot_ik, look_at and lean do to its pose. On the
+    // main thread: they ask the physics and the scene.
+    void CorrectBody( Entity entity, AnimatorRuntime& runtime, f32 dt )
+    {
+        Scene& scene = mWorld.GetScene();
+        const auto feetMaybe = scene.TryGet<FootIk>( entity );
+        const auto lookMaybe = scene.TryGet<LookAt>( entity );
+        const auto leanMaybe = scene.TryGet<Lean>( entity );
+        const auto physicsMaybe = mWorld.GetServices().TryGet<PhysicsWorld>();
+        if ( not feetMaybe and not lookMaybe and not leanMaybe )
+        {
+            runtime.mBody = BodyState{};
+            return;
+        }
+        const vector<ModelJoint>& modelJoints = runtime.mModel.TryGet()->mJoints;
+        array<string, 3> names{ feetMaybe ? feetMaybe->mLeft : string(), feetMaybe ? feetMaybe->mRight : string(),
+                                lookMaybe ? lookMaybe->mHead : string() };
+        if ( not runtime.mBodyJointsMaybe or names != runtime.mBodyNames )
+        {
+            vector<string> missing;
+            runtime.mBodyJointsMaybe = FindBodyJoints( modelJoints, names[0], names[1], names[2], missing );
+            runtime.mBodyNames = std::move( names );
+            string message = missing.empty()
+                                 ? string()
+                                 : format( "{}: {} has no joint {} for its {} (joints: {})", Describe( scene, entity ),
+                                           runtime.mModel.Entry().Path().View(), missing.front(),
+                                           missing.front() == runtime.mBodyNames[2] ? "look_at" : "foot_ik",
+                                           JointNames( *runtime.mModel.TryGet() ) );
+            if ( not message.empty() and message != runtime.mBodyLogged )
+                LogError( "{}", message );
+            runtime.mBodyLogged = std::move( message );
+        }
+        const BodyJoints& joints = *runtime.mBodyJointsMaybe;
+        BodyFrame frame{ .mJoints = modelJoints,
+                         .mPoses = runtime.mPose->mModels,
+                         .mWorld = ComputeWorldMatrix( scene, entity ),
+                         .mDt = dt };
+        // An entity made flat has no space to pose in.
+        if ( abs( glm::determinant( mat3( frame.mWorld ) ) ) < 1e-12f )
+            return;
+        if ( feetMaybe )
+            mFeet = runtime.mPose->mModels;
+        if ( leanMaybe )
+            LeanBody( *leanMaybe, frame, runtime.mBody );
+        if ( feetMaybe and physicsMaybe )
+        {
+            BodyFooting footing;
+            for ( Entity at = entity; at != Entity::Null; at = ParentOf( scene, at ) )
+                if ( const auto characterMaybe = physicsMaybe->TryCharacter( at ) )
+                {
+                    footing = { .mOnGround = characterMaybe->mOnGround, .mRise = characterMaybe->mVelocity.y };
+                    break;
+                }
+            const FindGround findGround = [&]( vec3 at, f32 top, f32 bottom ) -> opt<Ground> {
+                const auto hitMaybe = physicsMaybe->TryRaycast( vec3( at.x, top, at.z ), vec3( at.x, bottom, at.z ),
+                                                                feetMaybe->mIgnores );
+                // One that begins in a body has found a wall, not the ground.
+                if ( not hitMaybe or hitMaybe->mDistance < 1e-4f )
+                    return nullopt;
+                return Ground{ .mHeight = hitMaybe->mPoint.y, .mNormal = hitMaybe->mNormal };
+            };
+            PlantFeet( *feetMaybe, joints, mFeet, footing, findGround, frame, runtime.mBody );
+        }
+        if ( lookMaybe )
+        {
+            opt<vec3> pointMaybe;
+            if ( not lookMaybe->mTarget.mPath.Empty() )
+                if ( const auto targetMaybe = TryResolve( scene, lookMaybe->mTarget, entity ) )
+                    pointMaybe = vec3( ComputeWorldMatrix( scene, *targetMaybe ) * vec4( lookMaybe->mOffset, 1.0f ) );
+            LookAtPoint( *lookMaybe, joints, pointMaybe, frame, runtime.mBody );
+        }
+        if ( dt > 0 )
+            runtime.mBody.mPlaceMaybe = vec3( frame.mWorld[3] );
     }
 
     // Each bone_attachment hung on its joint of its parent's pose; one whose
@@ -843,7 +1088,7 @@ private:
                 continue;
             }
             mAttachmentLogged.erase( entity );
-            const mat4 joint = ToMat4( runtimeMaybe->mPose->mModels[*jointMaybe] );
+            const mat4 joint = runtimeMaybe->mPose->mModels[*jointMaybe];
             if ( const auto offsetMaybe = scene.TryGet<ParentOffset>( entity ) )
                 offsetMaybe->mMatrix = joint;
             else
@@ -866,6 +1111,8 @@ private:
     vector<Held> mHeld;
     // Kept for its room: the animators posed this frame.
     vector<Entity> mPosing;
+    // The same: a pose before the body leans.
+    vector<mat4> mFeet;
     hmap<Entity, string> mAttachmentLogged;
 };
 
@@ -879,7 +1126,14 @@ void ScriptsOfAnimation( ScriptApi& api )
     api.ExtendComponent(
         Name::Declare( "animator" ),
         []( LuaTypeBuilder<ScriptComponent>& type, World& world ) {
-            type.Method( "set",
+            type.Method( "layer_state",
+                         [&world]( ScriptComponent& self, const string& layer ) {
+                             auto stateMaybe = AnimationOf( world ).TryLayerState( self.mEntity, layer );
+                             if ( not stateMaybe )
+                                 throw LuaError( "animator:layer_state: " + stateMaybe.error() );
+                             return *stateMaybe;
+                         } )
+                .Method( "set",
                          [&world]( ScriptComponent& self, const string& parameter, LuaValue value ) {
                              AnimationWorld& animation = AnimationOf( world );
                              expected<void, string> setMaybe;
@@ -912,6 +1166,7 @@ void ScriptsOfAnimation( ScriptApi& api )
         },
         "    function set(self, parameter: string, value: number | boolean): ()\n"
         "    function trigger(self, trigger: string): ()\n"
+        "    function layer_state(self, layer: string): string?\n"
         "    state: string?\n"
         "    root_velocity: vector\n"
         "    root_turn: number\n" );
@@ -934,7 +1189,55 @@ ModuleType AnimationModule( AssetRegistry& assets )
                 reflection.Type<BoneAttachment>( "bone_attachment" )
                     .Note( "Hangs the entity on a bone of its parent's animated model: a sword in a hand" )
                     .Field<&BoneAttachment::mBone>( "bone", { .mTooltip = "The bone's name in the model" } );
+                reflection.Type<FootIk>( "foot_ik" )
+                    .Note( "Beside an animator: sets the feet on slopes, steps and stones" )
+                    .Field<&FootIk::mWeight>( "weight", { .mMin = 0,
+                                                          .mMax = 1,
+                                                          .mFlags = FieldInfo::Slider,
+                                                          .mTooltip = "0 leaves the feet as the clips have them" } )
+                    .Field<&FootIk::mReach>(
+                        "reach", { .mMin = 0,
+                                   .mTooltip = "Meters over and under the entity that ground is looked for: "
+                                               "about a character's step_height" } )
+                    .Field<&FootIk::mLeft>( "left", { .mTooltip = "The left foot's bone" } )
+                    .Field<&FootIk::mRight>( "right", { .mTooltip = "The right foot's bone" } )
+                    .Field<&FootIk::mIgnores>( "ignores",
+                                               { .mTooltip = "Collision layers that are no ground: its own body's" } );
+                reflection.Type<LookAt>( "look_at" )
+                    .Note( "Beside an animator: turns the head to another entity, the neck and the back helping" )
+                    .Field<&LookAt::mTarget>( "target", { .mTooltip = "What it looks at; empty: nothing" } )
+                    .Field<&LookAt::mOffset>(
+                        "offset", { .mTooltip = "Meters from the target, in its own space: 0, 1.6, 0 for the "
+                                                "eyes of one who stands; 0, 0, -20 of a camera to look "
+                                                "where it looks" } )
+                    .Field<&LookAt::mWeight>( "weight", { .mMin = 0,
+                                                          .mMax = 1,
+                                                          .mFlags = FieldInfo::Slider,
+                                                          .mTooltip = "0 leaves the head as the clips have it" } )
+                    .Field<&LookAt::mHead>( "head", { .mTooltip = "The head's bone" } )
+                    .Field<&LookAt::mBody>( "body", { .mMin = 0,
+                                                      .mMax = 1,
+                                                      .mFlags = FieldInfo::Slider,
+                                                      .mTooltip = "The share of the turn the neck and the back take" } )
+                    .Field<&LookAt::mLimit>( "limit", { .mMin = 0,
+                                                        .mMax = 170,
+                                                        .mFlags = FieldInfo::Angle,
+                                                        .mTooltip = "How far it turns either way; well past it, it "
+                                                                    "gives up" } )
+                    .Field<&LookAt::mTime>( "time", { .mMin = 0, .mTooltip = "Seconds a turn takes, about" } );
+                reflection.Type<Lean>( "lean" )
+                    .Note( "Beside an animator: leans the body into a start, a stop, a turn" )
+                    .Field<&Lean::mAmount>(
+                        "amount", { .mTooltip = "1 as far as a body must to stay on its feet, 0 not at all" } )
+                    .Field<&Lean::mLimit>(
+                        "limit",
+                        { .mMin = 0, .mMax = 60, .mFlags = FieldInfo::Angle, .mTooltip = "The most it leans" } )
+                    .Field<&Lean::mTime>(
+                        "time", { .mMin = 0.01f, .mTooltip = "Seconds over which a change of speed is felt" } );
                 componentTypes.Add<Animator>( "animation" );
+                componentTypes.Add<FootIk>( "animation" );
+                componentTypes.Add<LookAt>( "animation" );
+                componentTypes.Add<Lean>( "animation" );
                 componentTypes.Add<BoneAttachment>( "animation" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Animation>( world, assets ); },

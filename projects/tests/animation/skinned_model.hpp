@@ -11,6 +11,7 @@
 // quarter about that up while leaning it 30 degrees about the armature's X.
 #include "bubble/types/containers.hpp"
 #include "bubble/types/format.hpp"
+#include "bubble/types/matrix.hpp"
 #include "bubble/types/number.hpp"
 #include "bubble/types/string.hpp"
 #include <cstring>
@@ -109,6 +110,117 @@ inline string SkinnedGlb( bool zUp = false )
     glb += text;
     put( static_cast<u32>( bin.size() ) );
     put( 0x004E4942 );
+    glb += bin;
+    return glb;
+}
+
+// A joint of a rig made in code, where it stands from its parent - one that
+// comes before it, or none.
+struct RigJoint
+{
+    string_view mName;
+    i32 mParent = -1;
+    vec3 mAt{ 0.0f };
+};
+
+// A model of those joints, a few small triangles hung on them, and a clip,
+// "stand", that holds them as they are.
+inline string RigGlb( const vector<RigJoint>& rig )
+{
+    string bin;
+    vector<string> views;
+    const auto block = [&]( const auto& values ) {
+        const size_t offset = bin.size();
+        const size_t bytes = sizeof( values[0] ) * values.size();
+        bin.resize( offset + bytes );
+        std::memcpy( bin.data() + offset, values.data(), bytes );
+        views.push_back( format( R"({{ "buffer": 0, "byteOffset": {}, "byteLength": {} }})", offset, bytes ) );
+    };
+    // A corner a joint: a bone that moves no vertex is not imported.
+    const size_t corners = ( rig.size() + 2 ) / 3 * 3;
+    vector<f32> positions;
+    vector<f32> normals;
+    vector<u16> bound;
+    vector<f32> weights;
+    vector<u16> indices;
+    for ( size_t corner = 0; corner < corners; ++corner )
+    {
+        positions.insert( positions.end(), { corner % 3 == 1 ? 0.1f : 0.0f, corner % 3 == 2 ? 0.1f : 0.0f,
+                                             0.01f * static_cast<f32>( corner ) } );
+        normals.insert( normals.end(), { 0.0f, 0.0f, 1.0f } );
+        bound.insert( bound.end(), { static_cast<u16>( corner % rig.size() ), 0, 0, 0 } );
+        weights.insert( weights.end(), { 1.0f, 0.0f, 0.0f, 0.0f } );
+        indices.push_back( static_cast<u16>( corner ) );
+    }
+    if ( indices.size() % 2 != 0 )
+        indices.push_back( 0 );
+    block( positions );
+    block( normals );
+    block( bound );
+    block( weights );
+    block( indices );
+    vector<f32> binds;
+    string nodes;
+    string joints;
+    vector<vec3> at;
+    for ( size_t j = 0; j < rig.size(); ++j )
+    {
+        const vec3 place =
+            ( rig[j].mParent >= 0 ? at[static_cast<size_t>( rig[j].mParent )] : vec3( 0.0f ) ) + rig[j].mAt;
+        at.push_back( place );
+        for ( const f32 value : { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, -place.x,
+                                  -place.y, -place.z, 1.0f } )
+            binds.push_back( value );
+        string children;
+        for ( size_t child = j + 1; child < rig.size(); ++child )
+            if ( rig[child].mParent == static_cast<i32>( j ) )
+                children += format( "{}{}", children.empty() ? "" : ", ", child );
+        nodes += format( R"({{ "name": "{}", "translation": [ {}, {}, {} ]{} }}, )", rig[j].mName, rig[j].mAt.x,
+                         rig[j].mAt.y, rig[j].mAt.z,
+                         children.empty() ? string() : format( R"(, "children": [ {} ])", children ) );
+        joints += format( "{}{}", j == 0 ? "" : ", ", j );
+    }
+    block( binds );
+    block( vector<f32>{ 0, 1 } );
+    block( vector<f32>{ rig[0].mAt.x, rig[0].mAt.y, rig[0].mAt.z, rig[0].mAt.x, rig[0].mAt.y, rig[0].mAt.z } );
+    string viewList;
+    for ( const string& view : views )
+        viewList += ( viewList.empty() ? "" : ", " ) + view;
+    string json = format( R"({{ "asset": {{ "version": "2.0" }}, "scene": 0, "scenes": [ {{ "nodes": [ 0, {1} ] }} ],
+  "nodes": [ {2}{{ "name": "skin", "mesh": 0, "skin": 0 }} ],
+  "meshes": [ {{ "primitives": [ {{ "attributes": {{ "POSITION": 0, "NORMAL": 1, "JOINTS_0": 2, "WEIGHTS_0": 3 }},
+                                   "indices": 4 }} ] }} ],
+  "skins": [ {{ "joints": [ {3} ], "inverseBindMatrices": 5 }} ],
+  "animations": [ {{ "name": "stand", "samplers": [ {{ "input": 6, "output": 7 }} ],
+                     "channels": [ {{ "sampler": 0, "target": {{ "node": 0, "path": "translation" }} }} ] }} ],
+  "buffers": [ {{ "byteLength": {4} }} ], "bufferViews": [ {5} ],
+  "accessors": [
+    {{ "bufferView": 0, "componentType": 5126, "type": "VEC3", "count": {0}, "min": [ 0, 0, 0 ], "max": [ 0.1, 0.1, 1 ] }},
+    {{ "bufferView": 1, "componentType": 5126, "type": "VEC3", "count": {0} }},
+    {{ "bufferView": 2, "componentType": 5123, "type": "VEC4", "count": {0} }},
+    {{ "bufferView": 3, "componentType": 5126, "type": "VEC4", "count": {0} }},
+    {{ "bufferView": 4, "componentType": 5123, "type": "SCALAR", "count": {0} }},
+    {{ "bufferView": 5, "componentType": 5126, "type": "MAT4", "count": {6} }},
+    {{ "bufferView": 6, "componentType": 5126, "type": "SCALAR", "count": 2, "min": [ 0 ], "max": [ 1 ] }},
+    {{ "bufferView": 7, "componentType": 5126, "type": "VEC3", "count": 2 }} ] }})",
+                          corners, rig.size(), nodes, joints, bin.size(), viewList, rig.size() );
+    while ( json.size() % 4 != 0 )
+        json += ' ';
+    while ( bin.size() % 4 != 0 )
+        bin += '\0';
+    string glb;
+    const auto word = [&]( size_t value ) {
+        const u32 bytes = static_cast<u32>( value );
+        glb.append( reinterpret_cast<const char*>( &bytes ), sizeof( bytes ) );
+    };
+    word( 0x46546C67 );
+    word( 2 );
+    word( 12 + 8 + json.size() + 8 + bin.size() );
+    word( json.size() );
+    word( 0x4E4F534A );
+    glb += json;
+    word( bin.size() );
+    word( 0x004E4942 );
     glb += bin;
     return glb;
 }

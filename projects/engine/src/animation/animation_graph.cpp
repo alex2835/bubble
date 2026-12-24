@@ -64,10 +64,10 @@ string ParameterNames( const AnimationGraph& graph )
     return names.empty() ? "none" : names;
 }
 
-string StateNames( const AnimationGraph& graph )
+string StateNames( const AnimationMachine& machine )
 {
     string names;
-    for ( const AnimationState& state : graph.mStates )
+    for ( const AnimationState& state : machine.mStates )
         names += ( names.empty() ? "" : ", " ) + state.mName;
     return names;
 }
@@ -79,11 +79,11 @@ expected<u32, string> TryParameterOf( const AnimationGraph& graph, const Json& a
     return Fail( at, format( "{}: no parameter {} (parameters: {})", what, name, ParameterNames( graph ) ) );
 }
 
-expected<u32, string> TryStateOf( const AnimationGraph& graph, const Json& at, string_view name, string_view what )
+expected<u32, string> TryStateOf( const AnimationMachine& machine, const Json& at, string_view name, string_view what )
 {
-    if ( const auto stateMaybe = graph.TryState( name ) )
+    if ( const auto stateMaybe = machine.TryState( name ) )
         return *stateMaybe;
-    return Fail( at, format( "{}: no state {} (states: {})", what, name, StateNames( graph ) ) );
+    return Fail( at, format( "{}: no state {} (states: {})", what, name, StateNames( machine ) ) );
 }
 
 // "speed > 1.5", "grounded", "!grounded", "grounded == false".
@@ -172,27 +172,33 @@ expected<void, string> TryParameters( AnimationGraph& graph, const Json& json )
     return {};
 }
 
-expected<void, string> TryStates( AnimationGraph& graph, const Json& json )
+// `prefix` is where the machine is in the file, for messages: nothing for
+// the graph's own, "layers.upper." for a layer's - which moves no entity.
+expected<void, string> TryStates( const AnimationGraph& graph,
+                                  AnimationMachine& machine,
+                                  const Json& json,
+                                  const string& prefix )
 {
     const auto objectMaybe = json.TryAs<Json::Object>();
     if ( not objectMaybe or objectMaybe->empty() )
-        return Fail( json, "states is an object with a state at least" );
+        return Fail( json, format( "{}states is an object with a state at least", prefix ) );
     // The names first: a transition may name any of them.
     for ( const Json::Member& member : *objectMaybe )
     {
         if ( not detail::NameValid( member.mKey ) )
-            return Fail( member.mValue, format( "states.{}: {}", member.mKey, cNotAName ) );
+            return Fail( member.mValue, format( "{}states.{}: {}", prefix, member.mKey, cNotAName ) );
         if ( member.mKey == "return" )
-            return Fail( member.mValue, "states.return: return is where a transition goes back to, not a state" );
+            return Fail( member.mValue,
+                         format( "{}states.return: return is where a transition goes back to, not a state", prefix ) );
         AnimationState state;
         state.mName = member.mKey;
-        graph.mStates.push_back( std::move( state ) );
+        machine.mStates.push_back( std::move( state ) );
     }
     for ( size_t s = 0; s < objectMaybe->size(); ++s )
     {
         const Json::Member& member = ( *objectMaybe )[s];
-        AnimationState& state = graph.mStates[s];
-        const string where = format( "states.{}", member.mKey );
+        AnimationState& state = machine.mStates[s];
+        const string where = format( "{}states.{}", prefix, member.mKey );
         const auto fieldsMaybe = member.mValue.TryAs<Json::Object>();
         if ( not fieldsMaybe )
             return Fail( member.mValue, format( "{} is an object, not {}", where, member.mValue.Describe() ) );
@@ -205,6 +211,10 @@ expected<void, string> TryStates( AnimationGraph& graph, const Json& json )
             const auto boolMaybe = TryBool( *rootMaybe, format( "{}.root_motion", where ) );
             if ( not boolMaybe )
                 return unexpected( boolMaybe.error() );
+            if ( *boolMaybe and not prefix.empty() )
+                return Fail( *rootMaybe, format( "{}: a layer moves no entity: root_motion is for the graph's own "
+                                                 "states",
+                                                 where ) );
             state.mRootMotion = *boolMaybe;
         }
         if ( const auto clipMaybe = member.mValue.TryFind( "clip" ) )
@@ -278,15 +288,18 @@ expected<void, string> TryStates( AnimationGraph& graph, const Json& json )
     return {};
 }
 
-expected<void, string> TryTransitions( AnimationGraph& graph, const Json& json )
+expected<void, string> TryTransitions( const AnimationGraph& graph,
+                                       AnimationMachine& machine,
+                                       const Json& json,
+                                       const string& prefix )
 {
     const auto listMaybe = json.TryAs<Json::Array>();
     if ( not listMaybe )
-        return Fail( json, format( "transitions is a list, not {}", json.Describe() ) );
+        return Fail( json, format( "{}transitions is a list, not {}", prefix, json.Describe() ) );
     for ( size_t t = 0; t < listMaybe->size(); ++t )
     {
         const Json& value = ( *listMaybe )[t];
-        const string where = format( "transitions[{}]", t );
+        const string where = format( "{}transitions[{}]", prefix, t );
         const auto fieldsMaybe = value.TryAs<Json::Object>();
         if ( not fieldsMaybe )
             return Fail( value, format( "{} is an object, not {}", where, value.Describe() ) );
@@ -307,14 +320,14 @@ expected<void, string> TryTransitions( AnimationGraph& graph, const Json& json )
             return unexpected( toNameMaybe.error() );
         if ( *fromNameMaybe != "*" )
         {
-            const auto stateMaybe = TryStateOf( graph, *fromMaybe, *fromNameMaybe, where + ".from" );
+            const auto stateMaybe = TryStateOf( machine, *fromMaybe, *fromNameMaybe, where + ".from" );
             if ( not stateMaybe )
                 return unexpected( stateMaybe.error() );
             transition.mFrom = *stateMaybe;
         }
         if ( *toNameMaybe != "return" )
         {
-            const auto stateMaybe = TryStateOf( graph, *toMaybe, *toNameMaybe, where + ".to" );
+            const auto stateMaybe = TryStateOf( machine, *toMaybe, *toNameMaybe, where + ".to" );
             if ( not stateMaybe )
                 return unexpected( stateMaybe.error() );
             transition.mTo = *stateMaybe;
@@ -360,7 +373,98 @@ expected<void, string> TryTransitions( AnimationGraph& graph, const Json& json )
                 return unexpected( boolMaybe.error() );
             transition.mInterrupt = *boolMaybe;
         }
-        graph.mTransitions.push_back( std::move( transition ) );
+        machine.mTransitions.push_back( std::move( transition ) );
+    }
+    return {};
+}
+
+// A machine's states, where it enters and its transitions, out of the object
+// that has them.
+expected<void, string> TryMachine( const AnimationGraph& graph,
+                                   AnimationMachine& machine,
+                                   const Json& json,
+                                   const string& prefix )
+{
+    const auto statesMaybe = json.TryFind( "states" );
+    if ( not statesMaybe )
+        return Fail( json,
+                     prefix.empty() ? "an animation graph has states"s : format( "{}states: it has none", prefix ) );
+    if ( auto readMaybe = TryStates( graph, machine, *statesMaybe, prefix ); not readMaybe )
+        return readMaybe;
+    if ( const auto entryMaybe = json.TryFind( "entry" ) )
+    {
+        const auto nameMaybe = TryText( *entryMaybe, prefix + "entry" );
+        if ( not nameMaybe )
+            return unexpected( nameMaybe.error() );
+        const auto stateMaybe = TryStateOf( machine, *entryMaybe, *nameMaybe, prefix + "entry" );
+        if ( not stateMaybe )
+            return unexpected( stateMaybe.error() );
+        machine.mEntry = *stateMaybe;
+    }
+    if ( const auto transitionsMaybe = json.TryFind( "transitions" ) )
+        return TryTransitions( graph, machine, *transitionsMaybe, prefix );
+    return {};
+}
+
+expected<void, string> TryLayers( AnimationGraph& graph, const Json& json )
+{
+    const auto objectMaybe = json.TryAs<Json::Object>();
+    if ( not objectMaybe )
+        return Fail( json, format( "layers is an object of name: layer, not {}", json.Describe() ) );
+    for ( const Json::Member& member : *objectMaybe )
+    {
+        const string where = format( "layers.{}", member.mKey );
+        if ( not detail::NameValid( member.mKey ) )
+            return Fail( member.mValue, format( "{}: {}", where, cNotAName ) );
+        const auto fieldsMaybe = member.mValue.TryAs<Json::Object>();
+        if ( not fieldsMaybe )
+            return Fail( member.mValue, format( "{} is an object, not {}", where, member.mValue.Describe() ) );
+        if ( auto knownMaybe = TryKnown( *fieldsMaybe, where + ".",
+                                         { "mask", "additive", "weight", "entry", "states", "transitions" } );
+             not knownMaybe )
+            return knownMaybe;
+        AnimationLayer layer;
+        layer.mName = member.mKey;
+        if ( const auto maskMaybe = member.mValue.TryFind( "mask" ) )
+        {
+            const auto jointsMaybe = maskMaybe->TryAs<Json::Object>();
+            if ( not jointsMaybe )
+                return Fail( *maskMaybe,
+                             format( "{}.mask is an object of joint: weight, not {}", where, maskMaybe->Describe() ) );
+            for ( const Json::Member& joint : *jointsMaybe )
+            {
+                const auto weightMaybe = TryNumber( joint.mValue, format( "{}.mask.{}", where, joint.mKey ) );
+                if ( not weightMaybe )
+                    return unexpected( weightMaybe.error() );
+                layer.mMask.push_back(
+                    AnimationMaskJoint{ .mJoint = joint.mKey, .mWeight = clamp( *weightMaybe, 0.0f, 1.0f ) } );
+            }
+        }
+        if ( const auto additiveMaybe = member.mValue.TryFind( "additive" ) )
+        {
+            const auto boolMaybe = TryBool( *additiveMaybe, where + ".additive" );
+            if ( not boolMaybe )
+                return unexpected( boolMaybe.error() );
+            layer.mAdditive = *boolMaybe;
+        }
+        if ( const auto weightMaybe = member.mValue.TryFind( "weight" ) )
+        {
+            if ( const auto numberMaybe = weightMaybe->TryAs<f64>() )
+                layer.mWeight = static_cast<f32>( *numberMaybe );
+            else if ( const auto nameMaybe = weightMaybe->TryAs<string>() )
+            {
+                const auto parameterMaybe = TryParameterOf( graph, *weightMaybe, *nameMaybe, where + ".weight" );
+                if ( not parameterMaybe )
+                    return unexpected( parameterMaybe.error() );
+                layer.mWeightParameter = *parameterMaybe;
+            }
+            else
+                return Fail( *weightMaybe,
+                             format( "{}.weight is a number or a parameter, not {}", where, weightMaybe->Describe() ) );
+        }
+        if ( auto readMaybe = TryMachine( graph, layer, member.mValue, where + "." ); not readMaybe )
+            return readMaybe;
+        graph.mLayers.push_back( std::move( layer ) );
     }
     return {};
 }
@@ -398,7 +502,7 @@ expected<void, string> TryEvents( AnimationGraph& graph, const Json& json )
 // Whether a share of the clip was reached or passed in the step, around the
 // loop's seam too. A state entered at its exit time or past it - 0 - is
 // past it at once.
-bool Passed( f32 exit, const AnimationGraphState& state )
+bool Passed( f32 exit, const AnimationMachineState& state )
 {
     const f32 before = state.mPhaseBefore;
     const f32 now = state.mPhase;
@@ -409,7 +513,7 @@ bool Passed( f32 exit, const AnimationGraphState& state )
 
 // The events of `clip` between two phases, in the order they were passed:
 // forwards, backwards, or around the seam either way.
-void Crossed( const AnimationGraph& graph, string_view clip, const AnimationGraphState& state, vector<string>& out )
+void Crossed( const AnimationGraph& graph, string_view clip, const AnimationMachineState& state, vector<string>& out )
 {
     const auto found = graph.mEvents.find( clip );
     const f32 before = state.mPhaseBefore;
@@ -443,7 +547,7 @@ void Crossed( const AnimationGraph& graph, string_view clip, const AnimationGrap
         backwards( before, now );
 }
 
-void Enter( AnimationGraphState& state, i32 target, f32 easing )
+void Enter( AnimationMachineState& state, i32 target, f32 easing )
 {
     if ( target != state.mState )
         state.mPrevious = state.mState;
@@ -456,7 +560,7 @@ void Enter( AnimationGraphState& state, i32 target, f32 easing )
     state.mEnteredEasing = easing;
 }
 
-bool Holds( const AnimationGraph& graph, const AnimationTransition& transition, const AnimationGraphState& state )
+bool Holds( const AnimationTransition& transition, const AnimationMachineState& state, const vector<f32>& parameters )
 {
     const i32 target = transition.mTo ? static_cast<i32>( *transition.mTo ) : state.mPrevious;
     if ( target < 0 or target == state.mState )
@@ -467,9 +571,65 @@ bool Holds( const AnimationGraph& graph, const AnimationTransition& transition, 
         return false;
     if ( transition.mExitTime and not Passed( *transition.mExitTime, state ) )
         return false;
-    (void)graph;
     return all_of( transition.mConditions.begin(), transition.mConditions.end(),
-                   [&]( const AnimationCondition& condition ) { return condition.Holds( state.mParameters ); } );
+                   [&]( const AnimationCondition& condition ) { return condition.Holds( parameters ); } );
+}
+
+// One fixed step of one machine: its clip goes on, the first transition
+// that holds is taken.
+void StepMachine( const AnimationGraph& graph,
+                  const AnimationMachine& machine,
+                  AnimationMachineState& state,
+                  const vector<f32>& parameters,
+                  f32 dt,
+                  f32 speed,
+                  const function<opt<f32>( string_view clip )>& durationOf,
+                  vector<string>& events )
+{
+    if ( state.mState < 0 )
+        Enter( state, static_cast<i32>( machine.mEntry ), 0.0f );
+    state.mEasingLeft = max( state.mEasingLeft - dt, 0.0f );
+
+    // The state's clip goes on, at a rate its clips' lengths set: a blend
+    // mostly of the run cycles about as fast as the run does.
+    const AnimationState& playing = machine.mStates[static_cast<size_t>( state.mState )];
+    const auto lengthOf = [&]( string_view clip ) { return clip.empty() ? 1.0f : durationOf( clip ).value_or( 1.0f ); };
+    f32 duration = lengthOf( playing.mClip );
+    if ( not playing.mBlend.empty() )
+    {
+        duration = 0;
+        for ( const AnimationWeight& weight : BlendWeights( playing.mBlend, parameters[playing.mBlendParameter] ) )
+            duration += weight.mWeight * lengthOf( playing.mBlend[weight.mPoint].mClip );
+    }
+    const f32 rate = speed * ( playing.mSpeedParameter ? parameters[*playing.mSpeedParameter] : playing.mSpeed );
+    state.mPhaseBefore = state.mPhase;
+    state.mWrapped = false;
+    f32 phase = state.mPhase + dt * rate / max( duration, 1e-4f );
+    if ( not isfinite( phase ) )
+        phase = state.mPhase;
+    if ( playing.mLoop )
+    {
+        state.mWrapped = phase >= 1.0f or phase < 0.0f;
+        phase -= floor( phase );
+    }
+    else
+        phase = clamp( phase, 0.0f, 1.0f );
+    state.mPhase = phase;
+    state.mPlayed = state.mState;
+    state.mPlayedFrom = state.mPhaseBefore;
+    state.mPlayedTo = state.mPhase;
+    state.mPlayedWrapped = state.mWrapped;
+    Crossed( graph, LeadingClip( machine, state, parameters ), state, events );
+
+    // From any state first, then the state's own.
+    const AnimationTransition* taken = nullptr;
+    for ( const bool fromAny : { true, false } )
+        for ( const AnimationTransition& transition : machine.mTransitions )
+            if ( taken == nullptr and transition.mFrom.has_value() != fromAny and
+                 Holds( transition, state, parameters ) )
+                taken = &transition;
+    if ( taken != nullptr )
+        Enter( state, taken->mTo ? static_cast<i32>( *taken->mTo ) : state.mPrevious, taken->mDuration );
 }
 }
 
@@ -498,7 +658,15 @@ opt<u32> AnimationGraph::TryParameter( string_view name ) const
     return nullopt;
 }
 
-opt<u32> AnimationGraph::TryState( string_view name ) const
+opt<u32> AnimationGraph::TryLayer( string_view name ) const
+{
+    for ( u32 l = 0; l < mLayers.size(); ++l )
+        if ( mLayers[l].mName == name )
+            return l;
+    return nullopt;
+}
+
+opt<u32> AnimationMachine::TryState( string_view name ) const
 {
     for ( u32 s = 0; s < mStates.size(); ++s )
         if ( mStates[s].mName == name )
@@ -513,12 +681,17 @@ vector<string> AnimationGraph::Clips() const
         if ( not clip.empty() and find( clips.begin(), clips.end(), clip ) == clips.end() )
             clips.push_back( clip );
     };
-    for ( const AnimationState& state : mStates )
-    {
-        add( state.mClip );
-        for ( const AnimationBlendPoint& point : state.mBlend )
-            add( point.mClip );
-    }
+    const auto addOf = [&]( const AnimationMachine& machine ) {
+        for ( const AnimationState& state : machine.mStates )
+        {
+            add( state.mClip );
+            for ( const AnimationBlendPoint& point : state.mBlend )
+                add( point.mClip );
+        }
+    };
+    addOf( *this );
+    for ( const AnimationLayer& layer : mLayers )
+        addOf( layer );
     return clips;
 }
 
@@ -531,8 +704,8 @@ expected<AnimationGraph, string> TryParseAnimationGraph( string_view text )
     const auto objectMaybe = json.TryAs<Json::Object>();
     if ( not objectMaybe )
         return Fail( json, format( "an animation graph is a JSON object, not {}", json.Describe() ) );
-    if ( auto knownMaybe =
-             TryKnown( *objectMaybe, "", { "parameters", "entry", "states", "transitions", "events", "editor" } );
+    if ( auto knownMaybe = TryKnown( *objectMaybe, "",
+                                     { "parameters", "entry", "states", "transitions", "layers", "events", "editor" } );
          not knownMaybe )
         return unexpected( knownMaybe.error() );
 
@@ -540,23 +713,10 @@ expected<AnimationGraph, string> TryParseAnimationGraph( string_view text )
     if ( const auto parametersMaybe = json.TryFind( "parameters" ) )
         if ( auto readMaybe = TryParameters( graph, *parametersMaybe ); not readMaybe )
             return unexpected( readMaybe.error() );
-    const auto statesMaybe = json.TryFind( "states" );
-    if ( not statesMaybe )
-        return Fail( json, "an animation graph has states" );
-    if ( auto readMaybe = TryStates( graph, *statesMaybe ); not readMaybe )
+    if ( auto readMaybe = TryMachine( graph, graph, json, "" ); not readMaybe )
         return unexpected( readMaybe.error() );
-    if ( const auto entryMaybe = json.TryFind( "entry" ) )
-    {
-        const auto nameMaybe = TryText( *entryMaybe, "entry" );
-        if ( not nameMaybe )
-            return unexpected( nameMaybe.error() );
-        const auto stateMaybe = TryStateOf( graph, *entryMaybe, *nameMaybe, "entry" );
-        if ( not stateMaybe )
-            return unexpected( stateMaybe.error() );
-        graph.mEntry = *stateMaybe;
-    }
-    if ( const auto transitionsMaybe = json.TryFind( "transitions" ) )
-        if ( auto readMaybe = TryTransitions( graph, *transitionsMaybe ); not readMaybe )
+    if ( const auto layersMaybe = json.TryFind( "layers" ) )
+        if ( auto readMaybe = TryLayers( graph, *layersMaybe ); not readMaybe )
             return unexpected( readMaybe.error() );
     if ( const auto eventsMaybe = json.TryFind( "events" ) )
         if ( auto readMaybe = TryEvents( graph, *eventsMaybe ); not readMaybe )
@@ -591,17 +751,27 @@ AnimationGraphState StartAnimationGraph( const AnimationGraph& graph )
     AnimationGraphState state;
     for ( const AnimationParameter& parameter : graph.mParameters )
         state.mParameters.push_back( parameter.mKind == AnimationParameterKind::Trigger ? 0.0f : parameter.mDefault );
+    state.mLayers.resize( graph.mLayers.size() );
     return state;
 }
 
-string_view LeadingClip( const AnimationGraph& graph, const AnimationGraphState& state )
+f32 LayerWeight( const AnimationLayer& layer, const vector<f32>& parameters )
+{
+    const f32 weight = layer.mWeightParameter ? parameters[*layer.mWeightParameter] : layer.mWeight;
+    // NaN - a script's 0/0 - is none.
+    return weight > 0 ? min( weight, 1.0f ) : 0.0f;
+}
+
+string_view LeadingClip( const AnimationMachine& machine,
+                         const AnimationMachineState& state,
+                         const vector<f32>& parameters )
 {
     if ( state.mState < 0 )
         return {};
-    const AnimationState& playing = graph.mStates[static_cast<size_t>( state.mState )];
+    const AnimationState& playing = machine.mStates[static_cast<size_t>( state.mState )];
     if ( playing.mBlend.empty() )
         return playing.mClip;
-    const vector<AnimationWeight> weights = BlendWeights( playing.mBlend, state.mParameters[playing.mBlendParameter] );
+    const vector<AnimationWeight> weights = BlendWeights( playing.mBlend, parameters[playing.mBlendParameter] );
     const auto heaviest = max_element( weights.begin(), weights.end(),
                                        []( const auto& a, const auto& b ) { return a.mWeight < b.mWeight; } );
     return playing.mBlend[heaviest->mPoint].mClip;
@@ -614,55 +784,10 @@ void StepAnimationGraph( const AnimationGraph& graph,
                          const function<opt<f32>( string_view clip )>& durationOf,
                          vector<string>& events )
 {
-    if ( state.mState < 0 )
-        Enter( state, static_cast<i32>( graph.mEntry ), 0.0f );
-    state.mEasingLeft = max( state.mEasingLeft - dt, 0.0f );
-
-    // The state's clip goes on, at a rate its clips' lengths set: a blend
-    // mostly of the run cycles about as fast as the run does.
-    const AnimationState& playing = graph.mStates[static_cast<size_t>( state.mState )];
-    const auto lengthOf = [&]( string_view clip ) { return clip.empty() ? 1.0f : durationOf( clip ).value_or( 1.0f ); };
-    f32 duration = lengthOf( playing.mClip );
-    if ( not playing.mBlend.empty() )
-    {
-        duration = 0;
-        for ( const AnimationWeight& weight :
-              BlendWeights( playing.mBlend, state.mParameters[playing.mBlendParameter] ) )
-            duration += weight.mWeight * lengthOf( playing.mBlend[weight.mPoint].mClip );
-    }
-    const f32 rate = speed * ( playing.mSpeedParameter ? state.mParameters[*playing.mSpeedParameter] : playing.mSpeed );
-    state.mPhaseBefore = state.mPhase;
-    state.mWrapped = false;
-    f32 phase = state.mPhase + dt * rate / max( duration, 1e-4f );
-    if ( not isfinite( phase ) )
-        phase = state.mPhase;
-    if ( playing.mLoop )
-    {
-        state.mWrapped = phase >= 1.0f or phase < 0.0f;
-        phase -= floor( phase );
-    }
-    else
-        phase = clamp( phase, 0.0f, 1.0f );
-    state.mPhase = phase;
-    state.mPlayed = state.mState;
-    state.mPlayedFrom = state.mPhaseBefore;
-    state.mPlayedTo = state.mPhase;
-    state.mPlayedWrapped = state.mWrapped;
-    Crossed( graph, LeadingClip( graph, state ), state, events );
-
-    // From any state first, then the state's own.
-    const AnimationTransition* taken = nullptr;
-    for ( const bool fromAny : { true, false } )
-        for ( const AnimationTransition& transition : graph.mTransitions )
-            if ( taken == nullptr and transition.mFrom.has_value() != fromAny and Holds( graph, transition, state ) )
-                taken = &transition;
-    if ( taken != nullptr )
-    {
-        for ( const AnimationCondition& condition : taken->mConditions )
-            if ( graph.mParameters[condition.mParameter].mKind == AnimationParameterKind::Trigger )
-                state.mParameters[condition.mParameter] = 0;
-        Enter( state, taken->mTo ? static_cast<i32>( *taken->mTo ) : state.mPrevious, taken->mDuration );
-    }
+    StepMachine( graph, graph, state, state.mParameters, dt, speed, durationOf, events );
+    for ( size_t l = 0; l < graph.mLayers.size(); ++l )
+        StepMachine( graph, graph.mLayers[l], state.mLayers[l], state.mParameters, dt, speed, durationOf, events );
+    // The body and each layer saw them alike.
     for ( u32 p = 0; p < graph.mParameters.size(); ++p )
         if ( graph.mParameters[p].mKind == AnimationParameterKind::Trigger )
             state.mParameters[p] = 0;

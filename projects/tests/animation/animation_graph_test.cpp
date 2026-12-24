@@ -95,8 +95,8 @@ TEST_CASE( "An animation graph that is wrong says where and what" )
         return graphMaybe.error();
     };
     CHECK( error( "[]" ) == "1:1: an animation graph is a JSON object, not an array of 0" );
-    CHECK( error( R"({ "layers": [] })" ) ==
-           "1:13: layers: not a field (fields: parameters, entry, states, transitions, events, editor)" );
+    CHECK( error( R"({ "blends": [] })" ) ==
+           "1:13: blends: not a field (fields: parameters, entry, states, transitions, layers, events, editor)" );
     CHECK( error( R"({ "parameters": {} })" ) == "1:1: an animation graph has states" );
     CHECK( error( R"({ "states": { "a": { "clip": "x", "blend": { "param": "p", "points": [ ["y", 0] ] } } } })" )
                .ends_with( "states.a: a clip or a blend, not both" ) );
@@ -125,6 +125,17 @@ TEST_CASE( "An animation graph that is wrong says where and what" )
                .ends_with( "states.run fast: a name is snake_case - a "
                            "lowercase letter, then lowercase letters, digits "
                            "and _" ) );
+    CHECK( error( R"({ "states": { "a": {} }, "layers": { "arm": { "mask": [ "Arm" ], "states": { "a": {} } } } })" )
+               .ends_with( "layers.arm.mask is an object of joint: weight, not an array of 1" ) );
+    CHECK( error( R"({ "states": { "a": {} }, "layers": { "arm": {} } })" )
+               .ends_with( "layers.arm.states: it has none" ) );
+    CHECK( error( R"({ "states": { "a": {} }, "layers": { "arm": { "states": { "b": {} }, "entry": "a" } } })" )
+               .ends_with( "layers.arm.entry: no state a (states: b)" ) );
+    CHECK(
+        error( R"({ "states": { "a": {} }, "layers": { "arm": { "states": { "b": { "root_motion": true } } } } })" )
+            .ends_with( "layers.arm.states.b: a layer moves no entity: root_motion is for the graph's own states" ) );
+    CHECK( error( R"({ "states": { "a": {} }, "layers": { "arm": { "weight": "w", "states": { "b": {} } } } })" )
+               .ends_with( "layers.arm.weight: no parameter w (parameters: none)" ) );
     CHECK( error( R"({ "states": { "return": {} } })" ) ==
            "1:25: states.return: return is where a transition goes back to, not a state" );
 }
@@ -226,10 +237,46 @@ TEST_CASE( "While a transition eases only one that interrupts is taken; from any
     CHECK( player.State() == "idle" );
 }
 
+TEST_CASE( "A layer has states of its own on the graph's parameters, a trigger seen by both" )
+{
+    Player player( R"({
+      "parameters": { "hit": "trigger", "much": 0.4 },
+      "states": { "idle": { "clip": "idle" }, "stagger": { "clip": "idle" } },
+      "transitions": [ { "from": "idle", "to": "stagger", "when": "hit", "duration": 0 } ],
+      "layers": { "upper": { "mask": { "Spine": 1, "Head": 0 }, "weight": "much",
+                             "states": { "none": {}, "swing": { "clip": "hit", "loop": false } },
+                             "transitions": [ { "from": "none", "to": "swing", "when": "hit", "duration": 0 },
+                                              { "from": "swing", "to": "none", "exit_time": 1, "duration": 0 } ] } },
+      "events": { "hit": [ [0.5, "lands"] ] } })" );
+    const AnimationLayer& upper = player.mGraph.mLayers.at( 0 );
+    CHECK( upper.mName == "upper" );
+    REQUIRE( upper.mMask.size() == 2 );
+    CHECK( upper.mMask[1].mJoint == "Head" );
+    CHECK( upper.mMask[1].mWeight == 0.0f );
+    CHECK( player.mGraph.Clips() == vector<string>{ "idle", "hit" } );
+    CHECK( LayerWeight( upper, player.mState.mParameters ) == doctest::Approx( 0.4f ) );
+    player.Set( "much", 3 );
+    CHECK( LayerWeight( upper, player.mState.mParameters ) == 1.0f );
+
+    const auto layer = [&] { return upper.mStates[static_cast<size_t>( player.mState.mLayers[0].mState )].mName; };
+    player.Steps( 1 );
+    CHECK( player.State() == "idle" );
+    CHECK( layer() == "none" );
+    player.Set( "hit", 1 );
+    player.Steps( 1 );
+    CHECK( player.State() == "stagger" );
+    CHECK( layer() == "swing" );
+    // Half a second long: heard halfway, over at its end.
+    player.Steps( 3 );
+    CHECK( player.mEvents == vector<string>{ "lands" } );
+    player.Steps( 3 );
+    CHECK( layer() == "none" );
+}
+
 TEST_CASE( "A state's length comes from its clips; one the model lacks lasts a second" )
 {
     Player player( R"({ "states": { "a": { "clip": "missing", "speed": 2 } } })" );
     player.Steps( 2 );
     CHECK( player.mState.mPhase == doctest::Approx( 0.4f ) );
-    CHECK( string( LeadingClip( player.mGraph, player.mState ) ) == "missing" );
+    CHECK( string( LeadingClip( player.mGraph, player.mState, player.mState.mParameters ) ) == "missing" );
 }

@@ -65,6 +65,26 @@ namespace bubble
 // passed - a footstep, the frame a swing lands. In a blend, the clip with
 // the most weight is the one heard.
 //
+// "layers" play over that, each a graph of its own on the same parameters:
+//
+//   "layers": {
+//     "upper": { "mask": { "Spine": 1 }, "entry": "none",
+//                "states": { "none": {}, "swing": { "clip": "sword", "loop": false } },
+//                "transitions": [ { "from": "*", "to": "swing", "when": "attack", "duration": 0.1 },
+//                                 { "from": "swing", "to": "none", "exit_time": 0.9 } ] },
+//     "flinch": { "additive": true, "weight": "pain", "states": { ... } }
+//   }
+//
+// one after another as the file has them. A layer's state that plays nothing
+// lets what is under it through. "mask" is the joints it takes and how much
+// of each, with everything that hangs from them - a joint nearer says its
+// own, 0 for left alone -; none is the whole body. What it takes stands as
+// its clip has it in the model's space: a swing goes where it goes though
+// the hips under it run. An "additive" layer lays on how far its clip goes
+// from its first frame instead. "weight" is how much of the layer there is,
+// a number or a parameter. A trigger is seen by the body and by every layer;
+// root motion is the body's alone.
+//
 // "editor" holds what the graph's editor keeps - where it drew each state -
 // and nothing here reads it.
 
@@ -150,17 +170,44 @@ struct AnimationWeight
     f32 mWeight = 0;
 };
 
-struct AnimationGraph
+// States and the ways between them: the graph's own, and each layer's.
+struct AnimationMachine
 {
-    vector<AnimationParameter> mParameters;
     vector<AnimationState> mStates;
     vector<AnimationTransition> mTransitions;
     u32 mEntry = 0;
+
+    opt<u32> TryState( string_view name ) const;
+};
+
+// A joint a layer takes with all that hangs from it, and how much of them.
+struct AnimationMaskJoint
+{
+    string mJoint;
+    f32 mWeight = 1;
+};
+
+struct AnimationLayer : AnimationMachine
+{
+    string mName;
+    // Empty: the whole body.
+    vector<AnimationMaskJoint> mMask;
+    bool mAdditive = false;
+    f32 mWeight = 1;
+    // Read instead of mWeight, when there is one.
+    opt<u32> mWeightParameter;
+};
+
+struct AnimationGraph : AnimationMachine
+{
+    vector<AnimationParameter> mParameters;
     // By clip, each clip's in order of their times.
     hmap<string, vector<AnimationEvent>> mEvents;
+    // Over the graph's own states, in the order they are laid on.
+    vector<AnimationLayer> mLayers;
 
     opt<u32> TryParameter( string_view name ) const;
-    opt<u32> TryState( string_view name ) const;
+    opt<u32> TryLayer( string_view name ) const;
     // Every clip the states name, each once, in the order they first come.
     vector<string> Clips() const;
 };
@@ -175,12 +222,9 @@ expected<AnimationGraph, string> TryParseAnimationGraph( string_view text );
 // their weights adding up to one; nothing for an empty blend.
 vector<AnimationWeight> BlendWeights( const vector<AnimationBlendPoint>& points, f32 value );
 
-// Where one animator is in its graph: what a fixed step changes, plain data
-// a snapshot copies.
-struct AnimationGraphState
+// Where one machine is in its states.
+struct AnimationMachineState
 {
-    // By the graph's parameters; a bool or a trigger 0 or 1.
-    vector<f32> mParameters;
     // -1 before the first step.
     i32 mState = -1;
     // The state the current one was entered from - where "return" goes.
@@ -204,17 +248,33 @@ struct AnimationGraphState
     bool mPlayedWrapped = false;
 };
 
+// Where one animator is in its graph: what a fixed step changes, plain data
+// a snapshot copies.
+struct AnimationGraphState : AnimationMachineState
+{
+    // By the graph's parameters; a bool or a trigger 0 or 1.
+    vector<f32> mParameters;
+    // By the graph's layers.
+    vector<AnimationMachineState> mLayers;
+};
+
 // Before the first step: every parameter at its default.
 AnimationGraphState StartAnimationGraph( const AnimationGraph& graph );
 
+// How much of a layer there is now, 0 to 1.
+f32 LayerWeight( const AnimationLayer& layer, const vector<f32>& parameters );
+
 // The clip of a state with the most weight now: what its events are of.
 // Empty for a state that plays nothing.
-string_view LeadingClip( const AnimationGraph& graph, const AnimationGraphState& state );
+string_view LeadingClip( const AnimationMachine& machine,
+                         const AnimationMachineState& state,
+                         const vector<f32>& parameters );
 
 // One fixed step of `dt` at the animator's `speed`: the state's clip goes on
 // - its length, or its blend's, from `durationOf` (a clip it cannot find
 // lasts a second) -, the events it passes are appended to `events`, then the
-// first transition that holds is taken, and the triggers are cleared.
+// first transition that holds is taken; each layer's likewise, and the
+// triggers are cleared.
 void StepAnimationGraph( const AnimationGraph& graph,
                          AnimationGraphState& state,
                          f32 dt,

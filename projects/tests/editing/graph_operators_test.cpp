@@ -208,6 +208,17 @@ TEST_CASE( "A parameter renamed is renamed where it stands and wherever the grap
 
     REQUIRE( f.Run( "edit.undo" ) );
     CHECK( f.At( "states.fall.speed" ) == R"("speed")" );
+
+    // The layers read them too.
+    REQUIRE( f.Run( "data.set", R"({ "path": "layers", "value": { "arms": { "weight": "speed",
+        "states": { "none": {}, "wave": { "speed": "speed" } },
+        "transitions": [ { "from": "none", "to": "wave", "when": "speed > 2" } ] } } })" ) );
+    REQUIRE( f.Run( "graph.rename_parameter", R"({ "parameter": "speed", "name": "pace" })" ) );
+    CHECK( f.At( "layers.arms.weight" ) == R"("pace")" );
+    CHECK( f.At( "layers.arms.states.wave.speed" ) == R"("pace")" );
+    CHECK( f.At( "layers.arms.transitions[1].when" ) == R"("pace>2")" );
+    CHECK( f.States() == vector<string>{ "idle", "fall", "land" } );
+    REQUIRE( f.Run( "edit.undo" ) );
     CHECK( f.Why( "graph.rename_parameter", R"({ "parameter": "jump", "name": "hop" })" ) ==
            "parameter: no parameter jump (parameters: on_ground, speed)" );
     CHECK( f.Why( "graph.rename_parameter", R"({ "parameter": "speed", "name": "on_ground" })" ) ==

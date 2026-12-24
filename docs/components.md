@@ -317,10 +317,47 @@ In scripts besides:
 ```
 function set(self, parameter: string, value: number | boolean): ()
 function trigger(self, trigger: string): ()
+function layer_state(self, layer: string): string?
 state: string?
 root_velocity: vector
 root_turn: number
 ```
+
+### foot_ik
+
+Beside an animator: sets the feet on slopes, steps and stones.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `weight` | number | 1 | 0 leaves the feet as the clips have them |
+| `reach` | number | 0.4 | Meters over and under the entity that ground is looked for: about a character's step_height |
+| `left` | text | `LeftFoot` | The left foot's bone |
+| `right` | text | `RightFoot` | The right foot's bone |
+| `ignores` | list, each a name |  | Collision layers that are no ground: its own body's |
+
+### look_at
+
+Beside an animator: turns the head to another entity, the neck and the back helping.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `target` | entity |  | What it looks at; empty: nothing |
+| `offset` | vector | 0, 0, 0 | Meters from the target, in its own space: 0, 1.6, 0 for the eyes of one who stands; 0, 0, -20 of a camera to look where it looks |
+| `weight` | number | 1 | 0 leaves the head as the clips have it |
+| `head` | text | `Head` | The head's bone |
+| `body` | number | 0.4 | The share of the turn the neck and the back take |
+| `limit` | angle | 68.75° | How far it turns either way; well past it, it gives up |
+| `time` | number | 0.15 | Seconds a turn takes, about |
+
+### lean
+
+Beside an animator: leans the body into a start, a stop, a turn.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `amount` | number | 1 | 1 as far as a body must to stay on its feet, 0 not at all |
+| `limit` | angle | 11.46° | The most it leans |
+| `time` | number | 0.15 | Seconds over which a change of speed is felt |
 
 ### bone_attachment
 
