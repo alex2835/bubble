@@ -7,6 +7,7 @@
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 #include "bubble/types/matrix.hpp"
+#include "model_names.hpp"
 #include <assimp/Importer.hpp>
 #include <assimp/config.h>
 #include <assimp/postprocess.h>
@@ -39,6 +40,8 @@ struct ModelSettings
     f32 mScale = 1;
     // The joint whose travel across the ground comes out of the clips.
     string mRootMotion;
+    // The project's materials by what the file calls them.
+    hmap<string, AssetId> mMaterials;
 };
 
 expected<ModelSettings, string> TryReadSettings( const Json& json )
@@ -47,7 +50,11 @@ expected<ModelSettings, string> TryReadSettings( const Json& json )
     const ValueType type =
         ValueType::RecordOf( { { Name::Declare( "lods" ), ValueType::ListOf( number ) },
                                { Name::Declare( "scale" ), number },
-                               { Name::Declare( "root_motion" ), ValueType::Of( ValueKind::Text ) } } );
+                               { Name::Declare( "root_motion" ), ValueType::Of( ValueKind::Text ) },
+                               { Name::Declare( "materials" ),
+                                 ValueType::ListOf( ValueType::RecordOf(
+                                     { { Name::Declare( "name" ), ValueType::Of( ValueKind::Text ) },
+                                       { Name::Declare( "material" ), ValueType::Of( ValueKind::Asset ) } } ) ) } } );
     const AssetCatalog none;
     auto valueMaybe = TryValueFromJson( json, type, "settings", none );
     if ( not valueMaybe )
@@ -63,6 +70,21 @@ expected<ModelSettings, string> TryReadSettings( const Json& json )
         if ( field.mName == "root_motion"_n )
         {
             settings.mRootMotion = field.mValue.TryAs<Text>()->String();
+            continue;
+        }
+        if ( field.mName == "materials"_n )
+        {
+            for ( const Value& link : *field.mValue.TryAs<Value::List>() )
+            {
+                string name;
+                AssetId material;
+                for ( const ValueField& part : *link.TryAs<Value::Record>() )
+                    if ( const auto textMaybe = part.mValue.TryAs<Text>() )
+                        name = textMaybe->String();
+                    else if ( const auto idMaybe = part.mValue.TryAs<AssetId>() )
+                        material = *idMaybe;
+                settings.mMaterials.insert_or_assign( std::move( name ), material );
+            }
             continue;
         }
         settings.mLods.clear();
@@ -135,7 +157,7 @@ struct RawMesh
 RawMesh ReadMesh( const aiMesh& source, const aiScene& scene, const mat4& transform, f32 scale )
 {
     RawMesh mesh;
-    mesh.mMaterial = scene.mMaterials[source.mMaterialIndex]->GetName().C_Str();
+    mesh.mMaterial = MaterialNameOf( scene, source.mMaterialIndex );
     const mat3 turn = glm::transpose( glm::inverse( mat3( transform ) ) );
     mesh.mVertices.resize( source.mNumVertices );
     for ( u32 i = 0; i < source.mNumVertices; ++i )
@@ -686,7 +708,11 @@ expected<ImportedAsset, string> TryImportModel( string_view source, const Json& 
     }
     ModelAsset model;
     for ( RawMesh& raw : raws )
-        model.mMeshes.push_back( Optimize( std::move( raw ), settings ) );
+    {
+        ModelMesh& mesh = model.mMeshes.emplace_back( Optimize( std::move( raw ), settings ) );
+        if ( const auto found = settings.mMaterials.find( mesh.mMaterial ); found != settings.mMaterials.end() )
+            mesh.mMaterialId = found->second;
+    }
     if ( model.mMeshes.empty() and not rigMaybe )
         return unexpected( format( "{}: no triangles in it", path.View() ) );
 
@@ -753,7 +779,7 @@ vector<Importer> ModelImporters()
             .mExtension = string( extension ),
             .mKind = string( cModelKind ),
             .mMoreKinds = { string( cSkeletonKind ), string( cClipsKind ) },
-            .mVersion = 4,
+            .mVersion = 5,
             .mImport = &TryImportModel,
             .mSettings = {
                 ImportSetting{ .mName = "scale",

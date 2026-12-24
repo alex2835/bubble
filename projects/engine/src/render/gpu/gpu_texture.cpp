@@ -47,6 +47,7 @@ GpuTexture::GpuTexture( const Gpu& gpu, const GpuTextureOptions& options )
         WGPUExtent3D{ static_cast<u32>( mSize.x ), static_cast<u32>( mSize.y ), options.mCube ? 6u : options.mLayers };
     descriptor.format = mFormat;
     descriptor.mipLevelCount = mMips;
+    descriptor.sampleCount = options.mSamples;
     mTexture = GpuTextureHandle( wgpuDeviceCreateTexture( gpu.Device(), &descriptor ) );
     WGPUTextureViewDescriptor view = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     view.dimension = options.mCube         ? WGPUTextureViewDimension_Cube

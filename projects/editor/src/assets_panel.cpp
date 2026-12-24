@@ -11,6 +11,9 @@
 #include "bubble/core/utf8.hpp"
 #include "bubble/editor/editor_icons.hpp"
 #include "bubble/editor/editor_style.hpp"
+#include "bubble/editor/scene_panel.hpp"
+#include "bubble/import/model_materials.hpp"
+#include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_asset.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
@@ -112,6 +115,11 @@ expected<void, string> TryPlaceAsset( EditorProject& project,
         return ValueField{ .mName = *Name::TryFrom( name ), .mValue = std::move( value ) };
     };
     const Text stem = *Text::TryFrom( path.Stem() );
+    // Placed for the first time, it brings its file's materials: files of the
+    // project, so not a part of the step. Without them it is placed all the same.
+    if ( model and not HasMaterials( project.GetFiles(), path ) )
+        project.Run( "asset.extract_materials",
+                     Json( Json::Object{ Json::Member{ .mKey = "path", .mValue = Json( path.String() ) } } ) );
 
     History& history = document.GetHistory();
     history.BeginGroup( format( "Place {}", path.Stem() ) );
@@ -295,9 +303,36 @@ void AssetsPanel::Show()
         if ( ImGui::BeginChild( "files" ) )
             Files();
         ImGui::EndChild();
+        TakeDrop( mFolder );
         ImGui::EndTable();
     }
     DeleteDialog();
+}
+
+void AssetsPanel::TakeDrop( const string& folder )
+{
+    if ( not ImGui::BeginDragDropTarget() )
+        return;
+    if ( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( cAssetPayload ) )
+    {
+        const string path( static_cast<const char*>( payload->Data ), static_cast<size_t>( payload->DataSize ) );
+        if ( FolderOf( path ) != folder )
+            Run( "asset.rename", Args( { Member( "path", path ), Member( "to", Joined( folder, NameOf( path ) ) ) } ) );
+    }
+    const auto documentMaybe = mProject.GetWorkspace().TryActive();
+    if ( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( cEntitiesPayload ); payload and documentMaybe )
+    {
+        const Entity* dragged = static_cast<const Entity*>( payload->Data );
+        const Scene& scene = documentMaybe->GetScene();
+        // The last of what was dragged alone: made an instance, it is another
+        // entity, and the rest may have been under it.
+        const Entity entity = dragged[static_cast<size_t>( payload->DataSize ) / sizeof( Entity ) - 1];
+        if ( scene.Alive( entity ) )
+            Run( "prefab.create",
+                 Args( { Member( "entity", PathOf( scene, entity ).mPath.String() ),
+                         Member( "path", NewPrefabPath( mProject.GetFiles(), scene, entity, folder ).String() ) } ) );
+    }
+    ImGui::EndDragDropTarget();
 }
 
 void AssetsPanel::FolderRow( const string& folder )
@@ -317,18 +352,7 @@ void AssetsPanel::FolderRow( const string& folder )
     const bool open = ImGui::TreeNodeEx( ( label + "##" + folder ).c_str(), flags );
     if ( ImGui::IsItemClicked() and not ImGui::IsItemToggledOpen() )
         mFolder = folder;
-    // A file dropped on a folder moves there.
-    if ( ImGui::BeginDragDropTarget() )
-    {
-        if ( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( cAssetPayload ) )
-        {
-            const string path( static_cast<const char*>( payload->Data ), static_cast<size_t>( payload->DataSize ) );
-            if ( FolderOf( path ) != folder )
-                Run( "asset.rename",
-                     Args( { Member( "path", path ), Member( "to", Joined( folder, NameOf( path ) ) ) } ) );
-        }
-        ImGui::EndDragDropTarget();
-    }
+    TakeDrop( folder );
     if ( open )
     {
         for ( const string& child : children )
@@ -453,18 +477,7 @@ void AssetsPanel::FolderTile( const string& folder )
         mFolder = folder;
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s/", folder.c_str() );
-    // A file dropped on a folder moves there.
-    if ( ImGui::BeginDragDropTarget() )
-    {
-        if ( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( cAssetPayload ) )
-        {
-            const string path( static_cast<const char*>( payload->Data ), static_cast<size_t>( payload->DataSize ) );
-            if ( FolderOf( path ) != folder )
-                Run( "asset.rename",
-                     Args( { Member( "path", path ), Member( "to", Joined( folder, NameOf( path ) ) ) } ) );
-        }
-        ImGui::EndDragDropTarget();
-    }
+    TakeDrop( folder );
     ImDrawList& draw = *ImGui::GetWindowDrawList();
     const f32 inset = mTileSize * 0.1f;
     DrawIcon( draw, Icon::cFolder, mTileSize * 0.5f, ImVec2( low.x + inset, low.y + inset ),
@@ -639,6 +652,16 @@ void AssetsPanel::FileMenu( const string& path )
     }
     if ( ImGui::MenuItem( "Delete" ) )
         mDeleting = path;
+    if ( mProject.Makes( *AssetPath::TryFrom( path ), cModelKind ) )
+    {
+        ImGui::Separator();
+        if ( ImGui::MenuItem( "Extract Materials" ) )
+            Run( "asset.extract_materials",
+                 Json( Json::Object{ Json::Member{ .mKey = "path", .mValue = Json( path ) } } ) );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "A .mat for each material in the file, its textures beside; the ones made before stay "
+                               "as they are" );
+    }
     if ( const auto rootMaybe = mProject.TryRoot(); rootMaybe and ImGui::MenuItem( "Show in Folder" ) )
         mOpen( *rootMaybe / PathFromUtf8( FolderOf( path ) ) );
 }

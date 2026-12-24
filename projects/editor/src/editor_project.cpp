@@ -3,8 +3,10 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/utf8.hpp"
 #include "bubble/editor/play_session.hpp"
+#include "bubble/import/game_build.hpp"
 #include "bubble/import/project_setup.hpp"
 #include "bubble/import/script_importer.hpp"
+#include "bubble/platform/platform.hpp"
 #include "bubble/scene/engine_file.hpp"
 #include "bubble/scripts/script_declarations.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -15,24 +17,15 @@ void EditorProject::Report( const ProjectRefresh& refresh )
 {
     for ( const string& warning : refresh.mWarnings )
         LogWarning( "{}", warning );
-    for ( const AssetPath& path : refresh.mImported )
-        mErrors.erase( path.String() );
-    // Each error says its file first: "scripts/player.luau:3: ...".
     for ( const string& error : refresh.mErrors )
-    {
         LogError( "{}", error );
-        const size_t colon = error.find( ':' );
-        if ( colon != string::npos )
-            mErrors.insert_or_assign( error.substr( 0, colon ), error.substr( colon + 1 ) );
-    }
     for ( const auto& [path, assetId] : refresh.mOrphans )
         LogWarning( "{}: an .import whose source is gone", path.View() );
 }
 
 OptRef<const string> EditorProject::TryErrorOf( const AssetPath& path ) const
 {
-    const auto found = mErrors.find( path.View() );
-    return found != mErrors.end() ? OptRef<const string>( found->second ) : nullopt;
+    return mProject.TryErrorOf( path );
 }
 
 OptRef<const OsPath> EditorProject::TryRoot() const
@@ -104,6 +97,7 @@ expected<void, string> EditorProject::TryStart( AudioDevice& audio )
     RegisterEngineLoaders( mAssets );
     AddBuiltinOperators( mOperators );
     AddPlayOperators();
+    AddBuildOperator();
 
     const auto refreshMaybe = mProject.TryRefresh();
     if ( not refreshMaybe )
@@ -275,6 +269,42 @@ void EditorProject::AddPlayOperators()
                                   mPlay->GetWorld().Step();
                                   return {};
                               } } );
+}
+
+void EditorProject::AddBuildOperator()
+{
+    using Result = expected<void, string>;
+    mOperators.Add( Operator{
+        .mId = "project.build",
+        .mLabel = "Build Game",
+        .mArgs = { OperatorArg{ .mName = *Name::TryFrom( "folder" ), .mType = ValueType::Of( ValueKind::Text ) } },
+        .mEdits = false,
+        .mTryPoll = [this]( const Workspace& workspace, const OperatorArgs& ) -> Result {
+            if ( not mRootMaybe )
+                return unexpected( "the project has no folder on disk"s );
+            // A game is made of the files, so of what is saved.
+            for ( const Scope<Document>& document : workspace.All() )
+                if ( document->IsDirty() and not document->IsPlayed() )
+                    return unexpected( format( "{} is not saved: the game is built from the files",
+                                               document->TryPath() ? document->TryPath()->View() : "a new level" ) );
+            for ( const Scope<DataDocument>& document : workspace.AllData() )
+                if ( document->IsDirty() )
+                    return unexpected(
+                        format( "{} is not saved: the game is built from the files", document->GetPath().View() ) );
+            return {};
+        },
+        .mTryRun = [this]( Workspace&, const OperatorArgs& args ) -> Result {
+            const auto folderMaybe = args.TryGet<Text>( *Name::TryFrom( "folder" ) );
+            const auto buildMaybe =
+                TryBuildGame( mProject, mApp.GetComponentTypes(), Platform::ExecutableFolder(),
+                              folderMaybe ? PathFromUtf8( folderMaybe->View() ) : GameFolderOf( *mRootMaybe ) );
+            if ( not buildMaybe )
+                return unexpected( buildMaybe.error() );
+            LogInfo( "{}", buildMaybe->Describe() );
+            for ( const string& warning : buildMaybe->mWarnings )
+                LogWarning( "{}", warning );
+            return {};
+        } } );
 }
 
 OptRef<const Importer> EditorProject::TryImporterOf( const AssetPath& path ) const

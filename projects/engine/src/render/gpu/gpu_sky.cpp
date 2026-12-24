@@ -4,6 +4,7 @@
 #include "bubble/render/gpu/gpu_binding.hpp"
 #include "bubble/render/gpu/gpu_pipeline.hpp"
 #include "bubble/render/gpu/shaders.hpp"
+#include "bubble/types/format.hpp"
 #include "gpu_materials.hpp"
 
 namespace bubble
@@ -17,6 +18,8 @@ struct GpuSky::Uniforms
     alignas( 16 ) vec3 mGround{ 0.0f };
     alignas( 16 ) vec3 mToSun{ 0.0f };
     alignas( 16 ) vec3 mSunRadiance{ 0.0f };
+    f32 mEyeHeight = 0;
+    FogData mFog;
 };
 
 namespace
@@ -46,12 +49,14 @@ WGPUBindGroupLayoutEntry CubeEntry( u32 binding )
 }
 }
 
-GpuSky::GpuSky( Gpu& gpu ) : mGpu( gpu )
+GpuSky::GpuSky( Gpu& gpu, u32 samples ) : mGpu( gpu )
 {
-    static_assert( sizeof( Uniforms ) == 144 );
+    static_assert( sizeof( Uniforms ) == 176 );
     static_assert( offsetof( Uniforms, mHorizon ) == 80 );
     static_assert( offsetof( Uniforms, mSunRadiance ) == 128 );
-    mShader = CreateShader( gpu, EngineShader( "sky.wgsl" ), "sky.wgsl" );
+    static_assert( offsetof( Uniforms, mFog ) == 144 );
+    mShader =
+        CreateShader( gpu, format( "{}\n{}", EngineShader( "sky.wgsl" ), EngineShader( "fog.wgsl" ) ), "sky.wgsl" );
     mLayout = CreateLayout(
         gpu, "sky",
         vector<WGPUBindGroupLayoutEntry>{ BufferEntry( 0, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform ) } );
@@ -59,7 +64,7 @@ GpuSky::GpuSky( Gpu& gpu ) : mGpu( gpu )
         CreateLayout( gpu, "sky light",
                       vector<WGPUBindGroupLayoutEntry>{ CubeEntry( 0 ), CubeEntry( 1 ),
                                                         SamplerEntry( 2, WGPUSamplerBindingType_Filtering ) } );
-    const auto pipeline = [&]( string_view fragment, opt<GpuDepthOptions> depth ) {
+    const auto pipeline = [&]( string_view fragment, opt<GpuDepthOptions> depth, u32 ofPixel ) {
         return CreateRenderPipeline( gpu, GpuPipelineOptions{ .mLabel = string( fragment ),
                                                               .mShader = mShader.Get(),
                                                               .mVertexEntry = "vs_main",
@@ -70,16 +75,19 @@ GpuSky::GpuSky( Gpu& gpu ) : mGpu( gpu )
                                                               .mDepth = depth,
                                                               .mTopology = WGPUPrimitiveTopology_TriangleList,
                                                               .mCullMode = WGPUCullMode_None,
-                                                              .mBlend = false } );
+                                                              .mBlend = false,
+                                                              .mSamples = ofPixel } );
     };
     // Drawn first, it leaves the depth clear for the surfaces.
-    mBackground = pipeline( "fs_background", GpuDepthOptions{ .mFormat = cDepthFormat,
-                                                              .mCompare = WGPUCompareFunction_Always,
-                                                              .mWrite = false,
-                                                              .mBias = 0,
-                                                              .mBiasSlopeScale = 0 } );
-    mSpecular = pipeline( "fs_specular", nullopt );
-    mDiffuse = pipeline( "fs_diffuse", nullopt );
+    mBackground = pipeline( "fs_background",
+                            GpuDepthOptions{ .mFormat = cDepthFormat,
+                                             .mCompare = WGPUCompareFunction_Always,
+                                             .mWrite = false,
+                                             .mBias = 0,
+                                             .mBiasSlopeScale = 0 },
+                            samples );
+    mSpecular = pipeline( "fs_specular", nullopt, 1 );
+    mDiffuse = pipeline( "fs_diffuse", nullopt, 1 );
 
     WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
     sampler.label = ToGpuString( "sky" );
@@ -95,6 +103,8 @@ void GpuSky::Prepare( WGPUCommandEncoder encoder,
                       RenderView::SkyLight& light,
                       const RenderSky& sky,
                       const mat4& screenToDirection,
+                      const FogData& fog,
+                      f32 eyeHeight,
                       OptRef<const RenderLight> sunMaybe )
 {
     Uniforms uniforms{ .mScreenToDirection = screenToDirection,
@@ -103,7 +113,9 @@ void GpuSky::Prepare( WGPUCommandEncoder encoder,
                        .mHorizon = sky.mHorizon,
                        .mGround = sky.mGround,
                        .mToSun = vec3( 0.0f ),
-                       .mSunRadiance = vec3( 0.0f ) };
+                       .mSunRadiance = vec3( 0.0f ),
+                       .mEyeHeight = eyeHeight,
+                       .mFog = fog };
     if ( sunMaybe )
     {
         uniforms.mSunSize = sky.mSunSize;

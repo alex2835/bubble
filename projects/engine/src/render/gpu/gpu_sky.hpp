@@ -1,6 +1,7 @@
 #pragma once
 #include "bubble/render/gpu/gpu_buffer.hpp"
 #include "bubble/render/gpu/renderer.hpp"
+#include "gpu_fog.hpp"
 
 namespace bubble
 {
@@ -10,19 +11,22 @@ namespace bubble
 class GpuSky
 {
 public:
-    // The Gpu outlives it.
-    explicit GpuSky( Gpu& gpu );
+    // The Gpu outlives it; `samples` are of a pixel, in the pass Draw is in.
+    GpuSky( Gpu& gpu, u32 samples );
 
     // The bind group a lit surface reads the cube maps from: lit.wgsl's
     // group 3.
     WGPUBindGroupLayout LightLayout() const { return mLightLayout.Get(); }
 
     // Before the frame's passes: what they need of `sky`, seen through a
-    // camera `screenToDirection` undoes, with the sun when there is one.
+    // camera `screenToDirection` undoes, with the sun when there is one, and
+    // through the fog from the eye's height.
     void Prepare( WGPUCommandEncoder encoder,
                   RenderView::SkyLight& light,
                   const RenderSky& sky,
                   const mat4& screenToDirection,
+                  const FogData& fog,
+                  f32 eyeHeight,
                   OptRef<const RenderLight> sunMaybe );
     // In a pass with color and depth, before the surfaces.
     void Draw( WGPURenderPassEncoder pass ) const;

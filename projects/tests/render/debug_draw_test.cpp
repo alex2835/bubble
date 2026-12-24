@@ -147,7 +147,8 @@ TEST_CASE( "The debug drawing's lines show over the sky" )
     const vec3 sky = test::ColorAt( pixels, cSize, onLine.x, onLine.y + 4 );
     CAPTURE( line.r );
     CAPTURE( line.b );
-    CHECK( line.r > line.b + 0.2f );
+    // Between two rows of pixels, it has half of each.
+    CHECK( line.r - line.b > sky.r - sky.b + 0.2f );
     CHECK( sky.b > sky.r );
 }
 #endif

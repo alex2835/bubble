@@ -24,6 +24,8 @@ void ScriptsOfGame( ScriptApi& api )
             game["paused"] = [&world]() { return world.Paused(); };
             game["lock_cursor"] = [&world]( bool locked ) { world.Get<Game>().LockCursor( locked ); };
             game["cursor_locked"] = [&world]() { return world.Get<Game>().CursorLocked(); };
+            game["set_fullscreen"] = [&world]( bool on ) { world.Get<Game>().SetFullscreen( on ); };
+            game["fullscreen"] = [&world]() { return world.Get<Game>().FullscreenAsked().value_or( false ); };
             game["load_level"] = [&world]( const AssetId& levelId ) {
                 if ( not levelId )
                     throw LuaError( "game.load_level: no level - an asset() prop the scene has not set" );
@@ -37,6 +39,8 @@ void ScriptsOfGame( ScriptApi& api )
         "    paused: () -> boolean,\n"
         "    lock_cursor: (locked: boolean) -> (),\n"
         "    cursor_locked: () -> boolean,\n"
+        "    set_fullscreen: (on: boolean) -> (),\n"
+        "    fullscreen: () -> boolean,\n"
         "    load_level: (level: asset) -> (),\n"
         "    quit: () -> (),\n"
         "}\n" );

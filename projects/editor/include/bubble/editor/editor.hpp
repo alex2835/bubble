@@ -90,6 +90,8 @@ private:
     void Layout( u32 dockSpace );
     void Menu();
     void MenuItem( const char* label, const char* keys, string_view op );
+    // "Build Game", the folder it made opened.
+    void BuildItem();
     // Play, Pause, Step, Stop: buttons on the menu's bar.
     void PlayButtons();
     // Whether the game has the input from now on: playing, shown, not taken
@@ -123,6 +125,8 @@ private:
     Renderer& mRenderer;
     ScenePanel mScene;
     Inspector mInspector;
+    // A file or a folder handed to the system.
+    function<void( const OsPath& )> mOpen;
     AssetsPanel mAssets;
     Viewport mViewport;
     PreferencesPanel mPreferencesPanel;

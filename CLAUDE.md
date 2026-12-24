@@ -66,7 +66,7 @@ projects/engine/include/bubble/
                               Set: an asset made in memory under an id of its own, a load of the id finds it);
                               TextureAsset (RGBA8 mip levels, its bytes "BTEX", RegisterTextureLoader), ModelAsset
                               (meshes: vertices, a skin's joints and weights beside them, LOD levels sharing them,
-                              the box; the joints - name, rest, inverse bind -; "BMDL", RegisterModelLoader;
+                              the material each has of its own - mMaterialId, from the .import -, the box; the joints - name, rest, inverse bind -; "BMDL", RegisterModelLoader;
                               SkinPose: a skinned model's matrices this frame, runtime); FontAsset (an MSDF atlas -
                               a TextureAsset of data -, metrics, glyphs, kerning; "BFNT", RegisterFontLoader);
                               MakeBox/MakePlane/MakeSphere (models made in code); ShaderAsset (a material's WGSL),
@@ -155,16 +155,25 @@ projects/engine/include/bubble/
                               views - a matrix, a layer of its kind's map: the sun's, the spot lights', the point
                               lights' - a light has a run of: the first shadowed directional light its cascades, the
                               nearest lamps with shadows on one or six - ChooseShadows -, the maps grown as needed;
-                              PCF 3x3), RenderView (one
+                              PCF 3x3; surfaces drawn with 4 samples a pixel - RendererOptions::mSamples -, made one
+                              in src/render/gpu/gpu_post, a bright sample weighing less, then its bloom and
+                              tonemapping), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
-                              at a pixel, back when the GPU has drawn that frame -, Stats), EngineShader (the WGSL of
+                              at a pixel, back when the GPU has drawn that frame -, SetOutlined - a line around
+                              entities through what stands before them, gpu_outline -, Stats), EngineShader (the WGSL of
                               projects/engine/shaders, built in by cmake/embed_shaders.cmake); WGPU types stop here
     render/                   render_scene: camera, directional_light, point_light, spot_light, sky (colors overhead, at the
                               horizon and below, the first directional light its sun; a world's first, the renderer's
                               own with none; light: how much of it reaches surfaces), sky_zone (a room's box the sky's light
                               does not fill: light - its share -, color, fade; by pixel, a wall's outer side left as it is,
-                              a smaller zone over a larger), model (asset,
-                              materials by mesh, tint, casts_shadows); RenderModule gathers them each frame into RenderScene (items,
+                              a smaller zone over a larger), fog (a level's: color, density, thinner over its height,
+                              start, share of the sky), particles (particles.hpp, src/render/particles.cpp: born by rate and
+                              burst along +Y, sized and colored over a life, a sheet of pictures, glow, lit; simulated on
+                              the CPU each frame for the eye alone, in the editor too; ParticleWorld, a service: Emit,
+                              Count - scripts' particles:emit( n ), .count -, drawn by src/render/gpu/gpu_particles),
+                              post_process (a level's: exposure in stops, bloom and its
+                              threshold, contrast, saturation, vignette), model (asset,
+                              materials by mesh - an empty slot the model's own -, tint, casts_shadows); RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
                               into slices out to the light's shadow_distance, each view moved by whole texels -,
@@ -231,13 +240,18 @@ projects/engine/include/bubble/
                               TransformModule: WorldTransform each frame, through an entity's ParentOffset (a joint
                               it hangs on) when it has one; ProjectSettings (project.bubble: name, start level,
                               actions; TryReadProjectSettings); Game (a service: what scripts ask of whatever runs
-                              the world - game.pause/paused, lock_cursor/cursor_locked, load_level - the loop makes a world of the
+                              the world - game.pause/paused, lock_cursor/cursor_locked, set_fullscreen/fullscreen, load_level - the loop makes a world of the
                               level, scripts anew, their progress lasting -, quit -, GameModule)
+    game/                     what plays a project, shared by a built game, the runner and the editor: engine_setup
+                              (AddEngineModules, RegisterEngineLoaders), LevelLoader (a level by id, its prefabs), GamePlayer
+                              (the window, the frame loop, the Game service's asks; --frames, --screenshot), GamePak
+                              (a built game's data in one file), GameManifest (its catalog and the scripts' aliases)
 projects/engine/src/...       same tree; ScriptRuntime's .cpp is spread over src/scripts/runtime/
 projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gives, the vertex stage - vs_skinned for
                               a skin -, PBR lighting, the shadow; built after a material's own), standard_material,
                               sky (behind everything, and the cube maps it lights with), shadow, pick (each with a
-                              skinned vertex stage too), tonemap, ui (images and MSDF glyphs)
+                              skinned vertex stage too), post (samples into pixels, bloom, exposure,
+                              tonemapping), fog (its share, for lit, sky and particles), particles, outline, ui (images and MSDF glyphs)
 projects/import/include/bubble/import/
                               bubble_import, on the engine and never included by it: ProjectFiles (the project's
                               files: read, list with stamps, a save replaces the file whole, remove, move), ImportFile
@@ -265,11 +279,15 @@ projects/import/include/bubble/import/
                               the joint over it, root motion out of the clips as "root_motion" says - our own, the turn
                               about the model's up by swing-twist, whichever way the file stands up -; not on the web
                               - BUBBLE_IMPORT_MODELS);
+                              model_materials (TryExtractMaterials: a model's materials as .mat files in
+                              <model>_materials beside it, packed textures unpacked, linked by name in the model's
+                              .import - "materials" -; files there before are kept);
                               ProjectAssets (the editor's project kept
                               in step: TryRefresh polls the stamps, scans and imports what changed - a prefab, its id
                               inside, with no .import -, says what the registry reloads); project_setup (what
-                              bubble_runner and the editor set up alike: AddEngineModules, AddEngineImporters,
-                              RegisterEngineLoaders)
+                              bubble_runner and the editor set up alike: AddEngineImporters); game_build (TryBuildGame:
+                              a folder with bubble_game under the game's name, game.pak, Microsoft's runtime, the
+                              licenses; refused, everything wrong listed, while anything does not import or load)
 projects/editing/include/bubble/editing/
                               bubble_editing, on the engine and import, never included by them: Document (a scene, its
                               History with nested groups, dirty by position, its Selection, the editor's view of it -
@@ -281,7 +299,7 @@ projects/editing/include/bubble/editing/
                               the only way the editor acts ("entity.rename", JSON args, one step each, built-ins in
                               builtin_operators.cpp, prefab_operators.cpp, asset_operators.cpp - asset.create from
                               a kind's template, rename with its .import, delete, set_import - a setting of its
-                              .import -); DataDocument (a .mat or .anim
+                              .import -, extract_materials); DataDocument (a .mat or .anim
                               open as its JSON with a history of its own, active instead of any scene - what is
                               taken out comes back in its place -; data.set, data.remove in data_operators.cpp;
                               graph.add_state, remove_state, rename_state - what names it follows -,
@@ -345,7 +363,7 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               picture's -, outlined when selected, dragged by its left and top -, a
                               rectangle drawn selects what it covers - InRectangle -, the gizmo on ImGuizmo moves,
                               turns and scales the active entity and the rest selected with it - MovedTogether; W,
-                              E, R, X; one history group a drag -, the selection's boxes, colliders, joints, lights' reach and cameras' views as
+                              E, R, X; one history group a drag -, the selection outlined, its colliders, joints, lights' reach and cameras' views as
                               the world's debug lines; every light and camera marked - Icons -, and
                               what the picture does not show by its icon on a disc - MarkersOf, a click or a
                               rectangle selecting it, TryMarkerAt -; the scene's UI over
@@ -354,7 +372,7 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               editor's camera - Free Camera, ShowsGame -; Decompose),
                               ScenePanel (the tree - each row with its entity's icon, a prefab's root a row of its own, RootLabel -: clicks with
                               ctrl and shift, the arrows, F2, drag to move, a menu and keys - ClickCall and TryDropCall say what
-                              they ask; operators run after the rows are walked; an entity made active elsewhere is
+                              they ask; operators run after the rows are walked; Create Prefab, NewPrefabPath; an entity made active elsewhere is
                               shown), Inspector (the active entity: its name, its components' fields as Values by
                               kind - FieldInfo's angle, slider, colour, mAssetKind for the asset picker, mChoices for
                               a name's list -, what an instance has otherwise than its prefab told apart - Marked -,
@@ -374,8 +392,10 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               TakePicked - the file a click picked, for the inspector -; a texture's picture small
                               beside its name - SetThumbnail, the editor's GPU copies -; new folders - MakeFolder,
                               the panel's until a file goes in -; new assets from templates,
-                              rename, delete; TryPlaceAsset: a prefab or a model into the scene, one step), Editor
-                              (the dock space, the menu - New Level, Save As -, the scene's tree and the viewport
+                              rename, delete; an entity dropped in from the tree a prefab there;
+                              TryPlaceAsset: a prefab or a model - its materials taken out the first time - into the
+                              scene, one step), Editor
+                              (the dock space, the menu - New Level, Save As, Build Game: project.build, .bubble/game -, the scene's tree and the viewport
                               with a tab a level or a prefab - the scene active last, Workspace::TryShownScene -, a
                               window of its own for each material - its preview - and graph - its canvas -, docked
                               beside the viewport the first time; the inspector, undo and save follow the document
@@ -410,7 +430,10 @@ projects/demo/                bubble_demo, on the engine alone (never import or 
                               a pad chimes and lights up when it is reached (progress, the autosave slot in
                               Platform::TrySaveFolder); a touch or click picking what it lands on;
                               `--frames N` quits after N frames, exit code 0
-projects/runner/              bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only], on the
+projects/game/                bubble_game, on the engine alone: a built game's executable, playing the game.pak beside it;
+                              errors in a box, log.txt beside the saves; --frames, --screenshot
+projects/runner/              bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only]
+                              [--build [folder]], on the
                               engine and import, the desktop alone: a project's game run from its folder - project.bubble's
                               start level and actions, its sources imported into .bubble/imported as it starts and
                               again as they change, the scripts checked against .bubble/bubble.d.luau (written there
@@ -424,7 +447,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               failing one goes beside the tests' binary); import/docs_test.cpp (docs/ against the
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
-                              descriptions, and guides in Russian by task (lighting, physics, triggers, scripts,
+                              descriptions, and guides in Russian by task (lighting, particles, physics, triggers, scripts,
                               animation, ui) with recipes
 ```
 

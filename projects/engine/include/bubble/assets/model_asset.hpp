@@ -1,4 +1,5 @@
 #pragma once
+#include "bubble/assets/asset_id.hpp"
 #include "bubble/types/containers.hpp"
 #include "bubble/types/math.hpp"
 #include "bubble/types/matrix.hpp"
@@ -45,7 +46,11 @@ struct ModelLod
 // none, and its vertices lie in the model's space.
 struct ModelMesh
 {
+    // What the file calls its material, and the project's own for it, if
+    // the .import names one: what it is drawn with where nothing else is
+    // chosen.
     string mMaterial;
+    AssetId mMaterialId = {};
     vector<ModelVertex> mVertices;
     vector<ModelSkinVertex> mSkin = {};
     vector<ModelLod> mLods;

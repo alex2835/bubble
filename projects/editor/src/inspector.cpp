@@ -1,5 +1,7 @@
 #include "bubble/editor/inspector.hpp"
 #include "bubble/animation/animation_graph.hpp"
+#include "bubble/assets/material_asset.hpp"
+#include "bubble/assets/model_asset.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/data/value_json.hpp"
 #include "bubble/editor/assets_panel.hpp"
@@ -306,6 +308,7 @@ void Inspector::Show()
 {
     mWhere.clear();
     mMarked.clear();
+    mMixed.clear();
     if ( not mInspected.empty() and DocumentKey() == mInspectedOver )
     {
         ImportSettings( mInspected );
@@ -338,6 +341,8 @@ void Inspector::Show()
     }
     PrefabOverrides( document, entity );
     NameRow( document, entity );
+    mOthers = selection.All();
+    erase_if( mOthers, [&]( Entity other ) { return other == entity or not scene.Alive( other ); } );
     if ( const size_t count = selection.All().size(); count > 1 )
         ImGui::TextDisabled( "%zu selected: an edit goes to each that has the field", count );
     for ( const ComponentTypes::Type& type : document.GetComponentTypes().All() )
@@ -565,7 +570,58 @@ void Inspector::ImportSettings( const string& path )
     for ( const struct ImportSetting& setting : importerMaybe->mSettings )
         ImportSetting( path, setting, fileMaybe->mSettings.TryFind( setting.mName ) );
     ImGui::EndTable();
+    if ( mProject.Makes( *assetMaybe, cModelKind ) )
+        ModelMaterials( path, fileMaybe->mSettings );
     RunPending();
+}
+
+void Inspector::ModelMaterials( const string& path, const Json& settings )
+{
+    ImGui::SeparatorText( "Materials" );
+    const ValueType type = ValueType::ListOf(
+        ValueType::RecordOf( { { Name::Declare( "name" ), ValueType::Of( ValueKind::Text ) },
+                               { Name::Declare( "material" ), ValueType::Of( ValueKind::Asset ) } } ) );
+    const auto ownMaybe = settings.TryFind( "materials" );
+    auto linksMaybe = ownMaybe ? TryValueFromJson( *ownMaybe, type, "materials", mProject.GetCatalog() )
+                               : expected<Value, string>( Value( Value::List{} ) );
+    // One that does not read is the importer's to say.
+    if ( linksMaybe and not linksMaybe->TryAs<Value::List>()->empty() and TableOfFields( "materials" ) )
+    {
+        size_t at = 0;
+        for ( Value& link : *linksMaybe->TryAs<Value::List>() )
+        {
+            string name;
+            for ( ValueField& part : *link.TryAs<Value::Record>() )
+            {
+                if ( const auto textMaybe = part.mValue.TryAs<Text>() )
+                    name = textMaybe->String();
+                const auto materialMaybe = part.mValue.TryAs<AssetId>();
+                if ( not materialMaybe )
+                    continue;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted( name.c_str() );
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth( -1.0f );
+                AssetId material = *materialMaybe;
+                if ( AssetPicker( format( "materials.{}", at ), material, cMaterialKind.data() ) )
+                {
+                    part.mValue = Value( material );
+                    Run( "asset.set_import",
+                         Args( { ValueField{ .mName = "path"_n, .mValue = TextValue( path ) },
+                                 ValueField{ .mName = "setting"_n, .mValue = TextValue( "materials" ) },
+                                 ValueField{ .mName = "value"_n, .mValue = *linksMaybe } } ) );
+                }
+                Shown( format( "import.materials.{}", at ) );
+            }
+            ++at;
+        }
+        ImGui::EndTable();
+    }
+    if ( ImGui::Button( "Extract Materials", ImVec2( -1.0f, 0.0f ) ) )
+        Run( "asset.extract_materials", Args( { ValueField{ .mName = "path"_n, .mValue = TextValue( path ) } } ) );
+    Explain( "A .mat for each material in the file, its textures beside; the ones made before stay as they are" );
 }
 
 void Inspector::ImportSetting( const string& path, const struct ImportSetting& setting, OptRef<const Json> ownMaybe )
@@ -1421,11 +1477,59 @@ void Inspector::ReflectedFields( const Scene& scene, Name component, const MetaA
                              .mPath = path,
                              .mComponent = component,
                              .mSet = Overridden( component, path ),
-                             .mProp = false },
+                             .mProp = false,
+                             .mMixed = Differs( scene, component, path, *valueOfMaybe ) },
                         *valueOfMaybe, *typeMaybe, info ) )
             Set( component, path, std::move( *valueOfMaybe ) );
         ImGui::EndDisabled();
     } );
+}
+
+bool Inspector::Differs( const Scene& scene, Name component, const string& path, const Value& value ) const
+{
+    if ( mOthers.empty() )
+        return false;
+    const Reflection& reflection = mProject.GetApp().GetReflection();
+    const auto typeMaybe = mProject.GetApp().GetComponentTypes().TryFind( component );
+    const auto pathMaybe = FieldPath::TryParse( path );
+    if ( not typeMaybe or not pathMaybe )
+        return false;
+    return ranges::any_of( mOthers, [&]( Entity other ) {
+        const MetaAny owner = typeMaybe->mGet( scene, other );
+        if ( not owner )
+            return false;
+        const auto fieldMaybe = reflection.TryGetField( owner, *pathMaybe );
+        const auto otherMaybe = fieldMaybe ? reflection.TryToValue( *fieldMaybe ) : unexpected( string() );
+        return otherMaybe and not( *otherMaybe == value );
+    } );
+}
+
+bool Inspector::PropDiffers( const Scene& scene,
+                             const AssetId& scriptId,
+                             const ScriptProp& prop,
+                             const Value& value ) const
+{
+    return ranges::any_of( mOthers, [&]( Entity other ) {
+        const auto scriptMaybe = scene.TryGet<Script>( other );
+        if ( not scriptMaybe or scriptMaybe->mAsset != scriptId )
+            return false;
+        const auto setMaybe = scriptMaybe->mProps.TryAs<Value::Record>();
+        if ( setMaybe )
+            if ( const auto found = ranges::find( *setMaybe, prop.mName, &ValueField::mName );
+                 found != setMaybe->end() )
+                return not( found->mValue == value );
+        return not( prop.mDefault == value );
+    } );
+}
+
+void Inspector::MixedMark( const Row& row )
+{
+    if ( not row.mMixed )
+        return;
+    mMixed.insert( format( "{}.{}", row.mComponent.ToString(), row.mPath ) );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "(mixed)" );
+    Explain( "The others selected have another value; an edit gives this one to them all" );
 }
 
 void Inspector::ScriptProps( const Scene& scene, const Value& overrides, const AssetId& scriptId )
@@ -1449,7 +1553,8 @@ void Inspector::ScriptProps( const Scene& scene, const Value& overrides, const A
                        .mPath = format( "props.{}", prop.mName.ToString() ),
                        .mComponent = "script"_n,
                        .mSet = found != set.end(),
-                       .mProp = true };
+                       .mProp = true,
+                       .mMixed = PropDiffers( scene, scriptId, prop, value ) };
         if ( ValueRows( scene, row, value, prop.mType, info ) )
         {
             // The props the scene sets, this one among them now.
@@ -1480,6 +1585,7 @@ void Inspector::Label( const Scene& scene, const Row& row, const FieldInfo& info
     if ( row.mSet )
         ImGui::PopStyleColor();
     Explain( info.mTooltip );
+    MixedMark( row );
     if ( ImGui::BeginPopupContextItem( row.mPath.c_str() ) )
     {
         if ( row.mProp and ImGui::MenuItem( "Reset to Default", nullptr, false, row.mSet ) )
@@ -1527,6 +1633,7 @@ bool Inspector::ValueRows( const Scene& scene,
     const bool open = ImGui::TreeNodeEx( ( row.mLabel + "##" + row.mPath ).c_str(), ImGuiTreeNodeFlags_SpanFullWidth );
     if ( row.mSet )
         ImGui::PopStyleColor();
+    MixedMark( row );
     ImGui::TableNextColumn();
     bool changed = false;
     if ( kind == ValueKind::List )

@@ -2,6 +2,7 @@
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/assets/material_asset.hpp"
 #include "bubble/assets/model_asset.hpp"
+#include "bubble/assets/texture_asset.hpp"
 #include "bubble/core/color.hpp"
 #include "bubble/render/debug_draw.hpp"
 #include "bubble/scene/entity.hpp"
@@ -90,10 +91,44 @@ struct SkyZone
     f32 mFade = 0.5f;
 };
 
+// Fog over a whole level: the farther a thing is, the more of the fog's
+// color it has. As thick as its density says up to its height, thinner over
+// it. A world's first counts; one with none is clear.
+struct Fog
+{
+    Color mColor{ .mR = 0.68f, .mG = 0.76f, .mB = 0.84f, .mA = 1.0f };
+    // A meter of it hides about this share of what is behind.
+    f32 mDensity = 0.02f;
+    f32 mHeight = 0.0f;
+    // How quickly it thins over its height, a share a meter; 0 does not.
+    f32 mFalloff = 0.1f;
+    // Meters from the camera without it.
+    f32 mStart = 0.0f;
+    // How much of it the sky is seen through.
+    f32 mSky = 1.0f;
+};
+
+// What a world's picture goes through before the screen: a world's first
+// counts; one with none shows it as it was drawn.
+struct PostProcess
+{
+    // In stops: each one more is twice as bright.
+    f32 mExposure = 0.0f;
+    // How bright a glow is around what is brighter than the threshold, 1
+    // being white, once exposed.
+    f32 mBloom = 0.3f;
+    f32 mBloomThreshold = 1.0f;
+    f32 mContrast = 1.0f;
+    f32 mSaturation = 1.0f;
+    // How dark the corners are.
+    f32 mVignette = 0.0f;
+};
+
 // A model drawn where its entity is: each of its meshes with the material
-// in its slot - a mesh past the list, or with none, in the standard one -
-// its color times `tint`, which changes this one alone and keeps it drawn
-// with the others that share its material.
+// in its slot - a mesh past the list, or with none, in the model's own, as
+// its .import names it, or the standard one -, its color times `tint`,
+// which changes this one alone and keeps it drawn with the others that
+// share its material.
 struct Model
 {
     AssetId mAsset;
@@ -179,6 +214,35 @@ struct RenderItem
     bool mCastsShadows = true;
 };
 
+// One particle to draw, facing the camera (particles.hpp).
+struct RenderParticle
+{
+    vec3 mPosition{ 0.0f };
+    f32 mSize = 0;
+    // In linear light.
+    vec4 mColor{ 1.0f };
+    // Drawn out along this; none, a square turned by mTurn.
+    vec3 mStretch{ 0.0f };
+    f32 mTurn = 0;
+    // Its picture in its texture: the top left, the bottom right.
+    vec4 mUv{ 0.0f, 0.0f, 1.0f, 1.0f };
+};
+
+// One entity's particles: mCount of the scene's from mFirst.
+struct RenderParticleGroup
+{
+    Entity mEntity;
+    // None is a soft round spot.
+    AssetRef<TextureAsset> mTexture;
+    u32 mFirst = 0;
+    u32 mCount = 0;
+    bool mGlow = false;
+    bool mLit = false;
+    // The box they are in, in the world.
+    vec3 mMin{ 0.0f };
+    vec3 mMax{ 0.0f };
+};
+
 // What there is to draw in a world, as the render module gathers it once a
 // frame (Phase::Render): no entities to walk, no components - Bevy's
 // extract, Unreal's render proxies. A world's service; the renderer draws
@@ -191,6 +255,10 @@ struct RenderScene
     vector<RenderLight> mLights;
     opt<RenderSky> mSkyMaybe;
     vector<RenderSkyZone> mSkyZones;
+    opt<Fog> mFogMaybe;
+    opt<PostProcess> mPostMaybe;
+    vector<RenderParticle> mParticles;
+    vector<RenderParticleGroup> mParticleGroups;
     // In the order their components lie; the game looks through the first.
     vector<RenderCamera> mCameras;
     // The world's time in seconds, its fixed steps' and the part of the

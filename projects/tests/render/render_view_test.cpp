@@ -134,4 +134,47 @@ TEST_CASE( "Three views in one frame - two of one world, one of another - each d
     CHECK( sampled.r > 2.0f * sampled.g + 0.05f );
     CHECK( editor.Stats().mVisible == 2 );
 }
+
+TEST_CASE( "What a view outlines has a line around it, seen through what stands before it, and only in that view" )
+{
+    RenderFixture f( 64 );
+    const AssetId box = f.ImportModel( "models/box.glb", MakeBox( vec3( 1.0f ) ) );
+    Scene scene;
+    const Entity eye = Add( scene, "eye", Transform{} );
+    scene.Add<Camera>( eye );
+    const Entity crate = Add( scene, "crate", Transform{ .mPosition = { 0.0f, 0.0f, -3.0f } } );
+    scene.Add<Model>( crate, Model{ .mAsset = box, .mMaterials = {}, .mTint = {} } );
+    // A wall between them, whose edges are out of the picture.
+    const Entity wall =
+        Add( scene, "wall", Transform{ .mPosition = { 0.0f, 0.0f, -1.5f }, .mScale = { 9.0f, 9.0f, 0.1f } } );
+    scene.Add<Model>( wall, Model{ .mAsset = box, .mMaterials = {}, .mTint = {} } );
+    World world( f.mApp, std::move( scene ) );
+    const auto greens = [&] {
+        const vector<u8> pixels = f.Draw( world );
+        vector<ivec2> found;
+        for ( i32 y = 0; y < 64; ++y )
+            for ( i32 x = 0; x < 64; ++x )
+                if ( const vec3 color = ColorAt( pixels, 64, x, y ); color.g > 0.8f and color.r < 0.3f )
+                    found.emplace_back( x, y );
+        return found;
+    };
+    CHECK( greens().empty() );
+    f.mView.SetOutlined( { crate }, Color{ .mR = 0.0f, .mG = 1.0f, .mB = 0.0f, .mA = 1.0f } );
+    const vector<ivec2> line = greens();
+    CHECK( line.size() > 40 );
+    // Around it: the middle is as it was, and it reaches as far on each side.
+    ivec2 low( 64 );
+    ivec2 high( 0 );
+    for ( const ivec2 pixel : line )
+    {
+        CHECK( pixel != ivec2( 32, 32 ) );
+        low = glm::min( low, pixel );
+        high = glm::max( high, pixel );
+    }
+    CHECK( abs( low.x + high.x - 63 ) <= 1 );
+    CHECK( high.x - low.x > 16 );
+    CHECK( high.x - low.x < 40 );
+    f.mView.SetOutlined( {}, Color() );
+    CHECK( greens().empty() );
+}
 #endif

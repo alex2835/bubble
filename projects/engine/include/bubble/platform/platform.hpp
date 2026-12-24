@@ -60,6 +60,13 @@ public:
     // it is not there. The error says why the system gives none.
     expected<OsPath, string> TrySaveFolder( string_view game ) const;
 
+    // Where the program running is: what it ships beside itself is there.
+    static OsPath ExecutableFolder();
+    // A box of the system's saying what went wrong, until it is closed: for
+    // a player, who sees no log. Before a Platform starts, or after it
+    // failed to, too.
+    static void ShowError( const string& title, const string& text );
+
     // What happened since the call before, in order: input in the engine's
     // terms - for the UI first, then Input - while gamepads coming and
     // going are opened and closed here, and a request to quit is kept.

@@ -10,7 +10,9 @@
 #include "bubble/editor/editor_style.hpp"
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/inspector.hpp"
+#include "bubble/editor/scene_panel.hpp"
 #include "bubble/import/import_file.hpp"
+#include "bubble/render/render_scene.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scene/prefab_link.hpp"
 #include "bubble/scripts/script_module.hpp"
@@ -242,6 +244,93 @@ TEST_CASE( "A prefab placed in a scene is its instance where it was put, one ste
     CHECK( scene.Count() == before );
     CHECK( not document.IsDirty() );
 }
+
+TEST_CASE( "A new prefab goes by its entity's name, tidied for a file, numbered when that is taken" )
+{
+    Ui ui;
+    Document& document = ui.GetDocument();
+    const auto path = [&]( string_view folder ) {
+        return NewPrefabPath( ui.mProject->GetFiles(), document.GetScene(), document.GetSelection().Active(), folder )
+            .String();
+    };
+    REQUIRE( ui.mProject->Run( "entity.create", *Json::TryParse( R"({ "name": "Big: door?" })" ) ) );
+    CHECK( path( "props" ) == "props/Big_ door_.prefab" );
+    REQUIRE( ui.mProject->Run( "entity.create", *Json::TryParse( R"({ "name": "door" })" ) ) );
+    CHECK( path( "" ) == "door_2.prefab" );
+}
+
+TEST_CASE( "An entity dropped into the assets panel becomes a prefab in the folder shown, itself its instance" )
+{
+    Ui ui;
+    ui.mAssets->SetFolder( "" );
+    REQUIRE( ui.mProject->Run( "selection.set", *Json::TryParse( R"({ "entities": [ "/lamp" ] })" ) ) );
+    const Entity lamp = ui.GetDocument().GetSelection().Active();
+    // The tree's drag, from a window of the test's own over the inspector's.
+    const auto frame = [&] {
+        ui.mProject->GetApp().GetJobs().RunMainQueue();
+        ImGui::GetIO().DeltaTime = 1.0f / 60;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos( ImVec2( 0, 0 ) );
+        ImGui::SetNextWindowSize( ImVec2( 450, 600 ) );
+        ImGui::Begin( "Assets" );
+        ui.mAssets->Show();
+        ImGui::End();
+        ImGui::SetNextWindowPos( ImVec2( 450, 0 ) );
+        ImGui::SetNextWindowSize( ImVec2( 450, 600 ) );
+        ImGui::Begin( "Tree" );
+        ImGui::Button( "lamp", ImVec2( 200, 200 ) );
+        if ( ImGui::BeginDragDropSource() )
+        {
+            ImGui::SetDragDropPayload( cEntitiesPayload, &lamp, sizeof( lamp ) );
+            ImGui::EndDragDropSource();
+        }
+        ImGui::End();
+        ImGui::Render();
+    };
+    const auto moveTo = [&]( vec2 at ) {
+        ImGui::GetIO().AddMousePosEvent( at.x, at.y );
+        frame();
+    };
+    frame();
+    moveTo( vec2( 550, 120 ) );
+    ImGui::GetIO().AddMouseButtonEvent( 0, true );
+    frame();
+    for ( int step = 1; step <= 8; ++step )
+        moveTo( vec2( 550 - 20 * step, 120 + 55 * step ) );
+    ImGui::GetIO().AddMouseButtonEvent( 0, false );
+    frame();
+    frame();
+    CHECK( ui.mFiles.contains( "lamp.prefab" ) );
+    const Scene& scene = ui.GetDocument().GetScene();
+    CHECK( scene.Has<PrefabInstance>( *TryResolve( scene, EntityPath{ *Text::TryFrom( "/lamp" ) } ) ) );
+}
+
+#ifdef BUBBLE_IMPORT_MODELS
+TEST_CASE( "A model placed for the first time brings its file's materials, chosen in its import settings" )
+{
+    Ui ui;
+    ui.mFiles["tile.obj"] = "mtllib tile.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl clay\nf 1 2 3\n";
+    ui.mFiles["tile.mtl"] = "newmtl clay\nKd 1 0.5 0.25\n";
+    ui.mProject->Refresh();
+    const auto placedMaybe =
+        TryPlaceAsset( *ui.mProject, *AssetPath::TryFrom( "tile.obj" ), EntityPath{ *Text::TryFrom( "/" ) } );
+    REQUIRE_MESSAGE( placedMaybe, placedMaybe.error() );
+    REQUIRE( ui.mFiles.contains( "tile_materials/clay.mat" ) );
+    ui.mProject->Refresh();
+    // The component chose none: the model has its own.
+    const Scene& scene = ui.GetDocument().GetScene();
+    const Model& placed = scene.Get<Model>( ui.GetDocument().GetSelection().Active() );
+    CHECK( placed.mMaterials.empty() );
+    const AssetId clay = *ui.mProject->GetCatalog().TryIdOf( *AssetPath::TryFrom( "tile_materials/clay.mat" ) );
+    const auto model = ui.mProject->GetAssets().LoadNow<ModelAsset>( placed.mAsset );
+    REQUIRE( model.TryGet() );
+    CHECK( model.TryGet()->mMeshes[0].mMaterialId == clay );
+
+    ui.mInspector->Inspect( "tile.obj" );
+    ui.Frame();
+    CHECK( ui.mInspector->TryWhere( "import.materials.0" ) );
+}
+#endif
 
 TEST_CASE( "A file picked in the assets panel shows how it imports; a setting changed is written to its .import" )
 {

@@ -155,7 +155,8 @@ expected<OsPath, string> TryCreateProject( const OsPath& parent, string_view nam
       {{
         "name": "sky",
         "components": {{
-          "sky": {{}}
+          "sky": {{}},
+          "post_process": {{}}
         }}
       }},
       {{

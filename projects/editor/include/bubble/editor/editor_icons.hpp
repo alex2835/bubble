@@ -10,6 +10,9 @@ namespace bubble
 namespace Icon
 {
 inline constexpr const char* cSun = "\xEE\x85\xB8";        // sun
+inline constexpr const char* cCloudFog = "\xEE\x88\x94";   // cloud-fog
+inline constexpr const char* cFlame = "\xEE\x83\x92";      // flame
+inline constexpr const char* cSparkles = "\xEE\x90\x92";   // sparkles
 inline constexpr const char* cCloudSun = "\xEE\x88\x96";   // cloud-sun
 inline constexpr const char* cCloudOff = "\xEE\x82\x8D";   // cloud-off
 inline constexpr const char* cLightbulb = "\xEE\x87\x82";  // lightbulb

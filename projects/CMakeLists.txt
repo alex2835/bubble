@@ -3,6 +3,7 @@ add_subdirectory( import )
 add_subdirectory( editing )
 add_subdirectory( editor )
 add_subdirectory( demo )
+add_subdirectory( game )
 add_subdirectory( runner )
 
 if( BUBBLE_BUILD_TESTS )

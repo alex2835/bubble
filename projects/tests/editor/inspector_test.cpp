@@ -286,6 +286,29 @@ TEST_CASE( "A name field that says the names it takes offers them" )
     CHECK( ui.GetScene().Get<UiText>( ui.At( "/caption" ) ).mAlign == "center"_n );
 }
 
+TEST_CASE( "Of several selected, the fields they have different values of are marked, until an edit gives one to all" )
+{
+    Ui ui;
+    const auto run = [&]( string_view op, string_view args ) {
+        REQUIRE_MESSAGE( ui.mProject->Run( op, *Json::TryParse( args ) ), op );
+    };
+    for ( const string_view name : { "left", "right" } )
+    {
+        run( "entity.create", format( R"({{ "name": "{}", "parent": "/" }})", name ) );
+        run( "component.add", R"({ "component": "point_light" })" );
+    }
+    run( "property.set", R"({ "component": "point_light", "path": "range", "value": 3 })" );
+    ui.Frame();
+    CHECK_FALSE( ui.mInspector->Mixed( "point_light.range" ) );
+    run( "selection.set", R"({ "entities": [ "/left", "/right" ] })" );
+    ui.Frame();
+    CHECK( ui.mInspector->Mixed( "point_light.range" ) );
+    CHECK_FALSE( ui.mInspector->Mixed( "point_light.intensity" ) );
+    run( "property.set", R"({ "component": "point_light", "path": "range", "value": 5 })" );
+    ui.Frame();
+    CHECK_FALSE( ui.mInspector->Mixed( "point_light.range" ) );
+}
+
 TEST_CASE( "Components to add come by category, without what the entity has, a filter finding a name or a category" )
 {
     Ui ui;
@@ -296,7 +319,8 @@ TEST_CASE( "Components to add come by category, without what the entity has, a f
         const auto found = ranges::find( groups, category, &ComponentGroup::mCategory );
         return found == groups.end() ? vector<Name>{} : found->mTypes;
     };
-    CHECK( group( all, "lighting" ) == vector<Name>{ "directional_light"_n, "spot_light"_n, "sky"_n, "sky_zone"_n } );
+    CHECK( group( all, "lighting" ) ==
+           vector<Name>{ "directional_light"_n, "spot_light"_n, "sky"_n, "sky_zone"_n, "fog"_n } );
     CHECK( ranges::contains( group( all, "colliders" ), "box_collider"_n ) );
     CHECK( ranges::contains( group( all, "physics" ), "rigid_body"_n ) );
     // The lamp has a transform and a script: nothing is left of theirs.

@@ -19,6 +19,9 @@ struct Sky
     ground: vec3f,
     to_sun: vec3f,
     sun_radiance: vec3f,
+    // The eye's, for the fog (fog.wgsl) it looks through.
+    eye_height: f32,
+    fog: Fog,
 }
 
 @group( 0 ) @binding( 0 ) var<uniform> sky: Sky;
@@ -81,7 +84,10 @@ fn fs_background( in: Varyings ) -> @location( 0 ) vec4f
 {
     let point = sky.screen_to_direction * vec4f( in.ndc, 1.0, 1.0 );
     let direction = normalize( point.xyz / point.w );
-    return vec4f( sky_color( direction ) + sun_color( direction ), 1.0 );
+    // As far as fog goes: past it, one that thins with height shows the
+    // sky overhead, one that does not hides it all.
+    let hidden = fog_share( sky.fog, sky.eye_height, direction, 10000.0 ) * sky.fog.sky;
+    return vec4f( mix( sky_color( direction ) + sun_color( direction ), sky.fog.color, hidden ), 1.0 );
 }
 
 // The way a cube map's face looks at a point of it, -1 to 1 with v down.

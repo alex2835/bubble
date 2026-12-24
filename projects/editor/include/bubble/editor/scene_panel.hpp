@@ -44,6 +44,12 @@ enum class DropPlace : u8
 // Nothing when it cannot land there - on one of them, or under one.
 opt<OperatorCall> TryDropCall( const Scene& scene, span<const Entity> dragged, Entity target, DropPlace place );
 
+// Where the tree's menu puts a prefab made of an entity.
+constexpr const char* cPrefabFolder = "prefabs";
+// Where `entity` goes as a new prefab: a .prefab by its name in `folder` -
+// "" for the project's own -, numbered when that is taken.
+AssetPath NewPrefabPath( const ProjectFiles& files, const Scene& scene, Entity entity, string_view folder );
+
 // The panel of the active document's tree: the selection by clicks - ctrl
 // and shift as a file manager has them -, renaming in place (F2), moving by
 // dragging, a menu of what the operators do to entities, and their keys

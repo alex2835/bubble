@@ -1,5 +1,8 @@
 #include "bubble/core/profile.hpp"
+#include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/scripts/script_api.hpp"
+#include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
 #include "bubble/world/world.hpp"
 
@@ -12,21 +15,29 @@ namespace
 struct ModelRuntime
 {
     AssetRef<ModelAsset> mModel;
+    // By mesh: what the component chose, and the model's own where it chose
+    // none.
     vector<AssetRef<MaterialAsset>> mMaterials;
+    // The version of the model its own materials were taken from.
+    opt<u32> mTakenMaybe = {};
 };
 
 class Render final : public Module
 {
 public:
-    Render( World& world, AssetRegistry& assets ) : mWorld( world ), mAssets( assets )
+    Render( World& world, AssetRegistry& assets ) : mWorld( world ), mAssets( assets ), mParticles( world, assets )
     {
         world.OnAdded<Model>( [this]( Entity entity ) { Build( entity ); } );
         world.OnChanged<Model>( "asset"_n, [this]( Entity entity ) { Build( entity ); } );
         world.OnChanged<Model>( "materials"_n, [this]( Entity entity ) { Build( entity ); } );
         world.OnRemoved<Model>( [this]( Entity entity ) { mWorld.GetScene().Remove<ModelRuntime>( entity ); } );
-        world.AddStep( Phase::Render, [this]( f32 ) { Gather(); } );
+        world.AddStep( Phase::Render, [this]( f32 dt ) {
+            Gather();
+            mParticles.Advance( dt, mScene );
+        } );
         world.GetServices().Add( mScene );
         world.GetServices().Add( mDebug );
+        world.GetServices().Add( mParticles );
     }
 
 private:
@@ -35,7 +46,7 @@ private:
         Scene& scene = mWorld.GetScene();
         const Model& model = scene.Get<Model>( entity );
         // None chosen yet - a model just added in the editor - draws nothing,
-        // and an empty slot draws the standard material.
+        // and an empty slot draws the model's own material, once it is in.
         ModelRuntime runtime{ .mModel =
                                   model.mAsset ? mAssets.Load<ModelAsset>( model.mAsset ) : AssetRef<ModelAsset>(),
                               .mMaterials = {} };
@@ -43,6 +54,24 @@ private:
             runtime.mMaterials.push_back( materialId ? mAssets.Load<MaterialAsset>( materialId )
                                                      : AssetRef<MaterialAsset>() );
         scene.Add<ModelRuntime>( entity, std::move( runtime ) );
+    }
+
+    // The model's own materials into the slots the component leaves empty,
+    // when the model is in and each time it is made again.
+    void TakeOwnMaterials( ModelRuntime& runtime, const Model& chosen )
+    {
+        const auto modelMaybe = runtime.mModel.TryGet();
+        if ( not modelMaybe or runtime.mTakenMaybe == runtime.mModel.Entry().Version() )
+            return;
+        runtime.mTakenMaybe = runtime.mModel.Entry().Version();
+        runtime.mMaterials.resize( max( modelMaybe->mMeshes.size(), chosen.mMaterials.size() ) );
+        for ( size_t mesh = 0; mesh < modelMaybe->mMeshes.size(); ++mesh )
+        {
+            if ( mesh < chosen.mMaterials.size() and chosen.mMaterials[mesh] )
+                continue;
+            const AssetId& own = modelMaybe->mMeshes[mesh].mMaterialId;
+            runtime.mMaterials[mesh] = own ? mAssets.Load<MaterialAsset>( own ) : AssetRef<MaterialAsset>();
+        }
     }
 
     mat4 WorldOf( Entity entity ) const
@@ -68,9 +97,14 @@ private:
         mScene.mCameras.clear();
         mScene.mSkyMaybe.reset();
         mScene.mSkyZones.clear();
+        mScene.mFogMaybe.reset();
+        mScene.mPostMaybe.reset();
+        mScene.mParticles.clear();
+        mScene.mParticleGroups.clear();
         mScene.mLines = mDebug.Take();
         mScene.mTime = static_cast<f32>( static_cast<f64>( mWorld.Steps() ) + mWorld.Alpha() ) * mWorld.FixedDt();
-        scene.ForEach<ModelRuntime, Model>( [&]( Entity entity, const ModelRuntime& runtime, const Model& model ) {
+        scene.ForEach<ModelRuntime, Model>( [&]( Entity entity, ModelRuntime& runtime, const Model& model ) {
+            TakeOwnMaterials( runtime, model );
             RenderItem& item = mScene.mItems.emplace_back( RenderItem{ .mEntity = entity,
                                                                        .mModel = runtime.mModel,
                                                                        .mMaterials = runtime.mMaterials,
@@ -127,6 +161,14 @@ private:
             if ( not mScene.mSkyMaybe )
                 mScene.mSkyMaybe = ToRenderSky( sky );
         } );
+        scene.ForEach<Fog>( [&]( Entity, const Fog& fog ) {
+            if ( not mScene.mFogMaybe )
+                mScene.mFogMaybe = fog;
+        } );
+        scene.ForEach<PostProcess>( [&]( Entity, const PostProcess& post ) {
+            if ( not mScene.mPostMaybe )
+                mScene.mPostMaybe = post;
+        } );
         scene.ForEach<SkyZone>( [&]( Entity entity, const SkyZone& zone ) {
             mScene.mSkyZones.push_back( RenderSkyZone{ .mWorld = WorldOf( entity ),
                                                        .mSize = zone.mSize,
@@ -144,7 +186,23 @@ private:
     AssetRegistry& mAssets;
     RenderScene mScene;
     DebugDraw mDebug;
+    ParticleWorld mParticles;
 };
+
+void ScriptsOfRender( ScriptApi& api )
+{
+    api.ExtendComponent(
+        Name::Declare( "particles" ),
+        []( LuaTypeBuilder<ScriptComponent>& type, World& world ) {
+            type.Method( "emit", [&world]( ScriptComponent& self,
+                                           u32 count ) { world.Get<ParticleWorld>().Emit( self.mEntity, count ); } )
+                .Property( "count", [&world]( ScriptComponent& self ) {
+                    return world.Get<ParticleWorld>().Count( self.mEntity );
+                } );
+        },
+        "    function emit(self, count: number): ()\n"
+        "    count: number\n" );
+}
 }
 
 RenderSky ToRenderSky( const Sky& sky )
@@ -244,14 +302,159 @@ ModuleType RenderModule( AssetRegistry& assets )
                         "fade", { .mMin = 0,
                                   .mMax = 100,
                                   .mTooltip = "How far outside the box, in meters, the sky is back in full" } );
+                reflection.Type<Fog>( "fog" )
+                    .Note( "Fog over the whole level: what is far takes its color. The level's first counts" )
+                    .Field<&Fog::mColor>( "color",
+                                          { .mFlags = FieldInfo::Color,
+                                            .mTooltip = "What is far away turns into it; near the sky's horizon looks "
+                                                        "natural" } )
+                    .Field<&Fog::mDensity>( "density", { .mMin = 0,
+                                                         .mMax = 1,
+                                                         .mTooltip = "How much a meter of it hides: 0.01 leaves a "
+                                                                     "third of what is 100 meters away, 0.1 of "
+                                                                     "what is 10 away" } )
+                    .Field<&Fog::mHeight>( "height", { .mTooltip = "Up to this height, in meters along Y, it is as "
+                                                                   "thick as density says; thinner over it" } )
+                    .Field<&Fog::mFalloff>( "falloff", { .mMin = 0,
+                                                         .mMax = 10,
+                                                         .mTooltip = "How quickly it thins over its height, a share "
+                                                                     "a meter; 0 is as thick everywhere" } )
+                    .Field<&Fog::mStart>( "start", { .mMin = 0, .mTooltip = "Meters from the camera that stay clear" } )
+                    .Field<&Fog::mSky>( "sky", { .mMin = 0,
+                                                 .mMax = 1,
+                                                 .mFlags = FieldInfo::Slider,
+                                                 .mTooltip = "How much of it covers the sky: 0 leaves it clear" } );
+                reflection.Type<PostProcess>( "post_process" )
+                    .Note( "What the picture goes through before the screen: exposure, the glow of bright things, "
+                           "colors. The level's first counts, and with none the picture is as it was drawn" )
+                    .Field<&PostProcess::mExposure>(
+                        "exposure",
+                        { .mMin = -10, .mMax = 10, .mTooltip = "In stops: 1 is twice as bright, -1 half as bright" } )
+                    .Field<&PostProcess::mBloom>( "bloom", { .mMin = 0,
+                                                             .mMax = 4,
+                                                             .mTooltip = "How strong the glow around bright things "
+                                                                         "is; 0 none, which is cheaper" } )
+                    .Field<&PostProcess::mBloomThreshold>(
+                        "bloom_threshold", { .mMin = 0,
+                                             .mMax = 100,
+                                             .mTooltip = "How bright a thing glows from: 1 is a white wall in full "
+                                                         "light, 0 makes everything glow" } )
+                    .Field<&PostProcess::mContrast>(
+                        "contrast", { .mMin = 0,
+                                      .mMax = 2,
+                                      .mFlags = FieldInfo::Slider,
+                                      .mTooltip = "1 as it is; more, light is lighter and dark is darker" } )
+                    .Field<&PostProcess::mSaturation>( "saturation", { .mMin = 0,
+                                                                       .mMax = 2,
+                                                                       .mFlags = FieldInfo::Slider,
+                                                                       .mTooltip = "1 as it is, 0 black and white" } )
+                    .Field<&PostProcess::mVignette>(
+                        "vignette", { .mMin = 0,
+                                      .mMax = 1,
+                                      .mFlags = FieldInfo::Slider,
+                                      .mTooltip = "How dark the picture's corners are; 0 not at all" } );
+                reflection.Type<Particles>( "particles" )
+                    .Note(
+                        "Small pictures born at the entity and gone in a moment: smoke, sparks, fire, dust. They fly "
+                        "along its +Y and touch nothing" )
+                    .Field<&Particles::mPlaying>(
+                        "playing", { .mTooltip = "New ones are born; turned off, those there live on, and turned on "
+                                                 "again it begins anew" } )
+                    .Field<&Particles::mRate>( "rate", { .mMin = 0, .mMax = 10000, .mTooltip = "How many a second" } )
+                    .Field<&Particles::mBurst>(
+                        "burst", { .mMin = 0, .mMax = 10000, .mTooltip = "How many at once as it begins: a blast" } )
+                    .Field<&Particles::mDuration>(
+                        "duration", { .mMin = 0,
+                                      .mMax = 3600,
+                                      .mTooltip = "For how many seconds they are born; 0 for ever. In the editor it "
+                                                  "begins again when all are gone" } )
+                    .Field<&Particles::mMost>(
+                        "most", { .mMin = 0, .mMax = 20000, .mTooltip = "Never more than this at a time" } )
+                    .Field<&Particles::mLifetime>(
+                        "lifetime", { .mMin = 0, .mMax = 600, .mTooltip = "How many seconds one lives" } )
+                    .Field<&Particles::mLifetimeSpread>(
+                        "lifetime_spread", { .mMin = 0,
+                                             .mMax = 1,
+                                             .mFlags = FieldInfo::Slider,
+                                             .mTooltip = "How much one's lifetime differs: a share of it, more or "
+                                                         "less" } )
+                    .Field<&Particles::mShape>(
+                        "shape", { .mTooltip = "Where they are born: at the entity, or anywhere in a box or a sphere",
+                                   .mChoices = "point,box,sphere" } )
+                    .Field<&Particles::mShapeSize>( "shape_size",
+                                                    { .mTooltip = "The box's or the sphere's size across, in meters" } )
+                    .Field<&Particles::mSpread>(
+                        "spread", { .mMin = 0,
+                                    .mMax = 180,
+                                    .mFlags = FieldInfo::Angle,
+                                    .mTooltip = "How far from the entity's +Y they fly: 0 a jet, 180 every way" } )
+                    .Field<&Particles::mSpeed>( "speed", { .mTooltip = "How fast they are born, in meters a second" } )
+                    .Field<&Particles::mSpeedSpread>(
+                        "speed_spread", { .mMin = 0,
+                                          .mMax = 1,
+                                          .mFlags = FieldInfo::Slider,
+                                          .mTooltip = "How much one's speed differs: a share of it, more or less" } )
+                    .Field<&Particles::mAcceleration>(
+                        "acceleration", { .mTooltip = "Meters a second, each second, in the world: 0, -9.8, 0 falls, "
+                                                      "0, 1, 0 rises like smoke" } )
+                    .Field<&Particles::mDrag>(
+                        "drag", { .mMin = 0,
+                                  .mMax = 100,
+                                  .mTooltip = "How quickly the air stops them: 1 leaves a third of the speed after a "
+                                              "second" } )
+                    .Field<&Particles::mFollow>(
+                        "follow", { .mTooltip = "They move with the entity; off, it leaves them behind as a trail" } )
+                    .Field<&Particles::mTexture>( "texture", { .mTooltip = "The picture; none is a soft round spot",
+                                                               .mAssetKind = cTextureKind.data() } )
+                    .Field<&Particles::mColumns>(
+                        "columns", { .mMin = 1,
+                                     .mMax = 64,
+                                     .mTooltip = "Pictures across, when the texture is a sheet of several: they are "
+                                                 "played through a life" } )
+                    .Field<&Particles::mRows>( "rows",
+                                               { .mMin = 1, .mMax = 64, .mTooltip = "Pictures down the sheet" } )
+                    .Field<&Particles::mSizeStart>( "size_start",
+                                                    { .mMin = 0, .mMax = 100, .mTooltip = "Meters across when born" } )
+                    .Field<&Particles::mSizeEnd>(
+                        "size_end", { .mMin = 0, .mMax = 100, .mTooltip = "Meters across at the end of a life" } )
+                    .Field<&Particles::mColorStart>(
+                        "color_start",
+                        { .mFlags = FieldInfo::Color, .mTooltip = "When born; the picture is multiplied by it" } )
+                    .Field<&Particles::mColorEnd>( "color_end",
+                                                   { .mFlags = FieldInfo::Color,
+                                                     .mTooltip = "At the end of a life: with no opacity, one fades "
+                                                                 "out" } )
+                    .Field<&Particles::mFadeIn>( "fade_in", { .mMin = 0,
+                                                              .mMax = 1,
+                                                              .mFlags = FieldInfo::Slider,
+                                                              .mTooltip = "The share of a life one appears in; 0 at "
+                                                                          "once" } )
+                    .Field<&Particles::mIntensity>(
+                        "intensity",
+                        { .mMin = 0, .mMax = 100, .mTooltip = "How bright: over 1 it glows, with post_process.bloom" } )
+                    .Field<&Particles::mSpin>( "spin", { .mMin = 0,
+                                                         .mMax = 3600,
+                                                         .mFlags = FieldInfo::Angle,
+                                                         .mTooltip = "How fast one turns at most, a second, either "
+                                                                     "way; 0 keeps them upright" } )
+                    .Field<&Particles::mStretch>(
+                        "stretch", { .mMin = 0,
+                                     .mMax = 10,
+                                     .mTooltip = "Drawn out along its flight by this many seconds of it: 0.05 makes "
+                                                 "streaks of sparks" } )
+                    .Field<&Particles::mGlow>(
+                        "glow", { .mTooltip = "Adds its light to what is behind instead of hiding it: fire, sparks" } )
+                    .Field<&Particles::mLit>(
+                        "lit", { .mTooltip = "The world's lights and shadows fall on it: smoke, dust. Off, it is as "
+                                             "bright anywhere, and cheaper" } );
                 reflection.Type<Model>( "model" )
                     .Note( "A model drawn where the entity is" )
                     .Field<&Model::mAsset>( "asset", { .mTooltip = "The model's file: .glb, .gltf, .fbx, .obj",
                                                        .mAssetKind = cModelKind.data() } )
-                    .Field<&Model::mMaterials>(
-                        "materials",
-                        { .mTooltip = "One for each of its meshes, in order; an empty one is the standard material",
-                          .mAssetKind = cMaterialKind.data() } )
+                    .Field<&Model::mMaterials>( "materials",
+                                                { .mTooltip = "One for each of its meshes, in order; an empty one is "
+                                                              "the model's own, or the standard material",
+                                                  .mAssetKind = cMaterialKind.data() } )
                     .Field<&Model::mTint>(
                         "tint", { .mFlags = FieldInfo::Color, .mTooltip = "Its colors are multiplied by it" } )
                     .Field<&Model::mCastsShadows>( "casts_shadows",
@@ -270,9 +473,13 @@ ModuleType RenderModule( AssetRegistry& assets )
                 componentTypes.Add<SpotLight>( "lighting" );
                 componentTypes.Add<Sky>( "lighting" );
                 componentTypes.Add<SkyZone>( "lighting" );
+                componentTypes.Add<Fog>( "lighting" );
+                componentTypes.Add<PostProcess>( "rendering" );
+                componentTypes.Add<Particles>( "rendering" );
                 componentTypes.Add<Model>( "rendering" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Render>( world, assets ); },
+        .mScripts = &ScriptsOfRender,
         .mInEditor = true,
     };
 }

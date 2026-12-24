@@ -131,13 +131,17 @@ private:
     };
 
     // A coroutine of an instance and what it waits on: seconds left, a
-    // function to poll, or nil for the next tick.
+    // function to poll, a tween's table, or nil for the next tick.
     struct Task
     {
         LuaThread mThread;
         LuaValue mWait;
         bool mDone = false;
     };
+
+    // How far along a tween is when `share` of its time has gone; nothing
+    // for an ease there is not.
+    static opt<f64> TryEase( string_view ease, f64 share );
 
     struct Instance
     {

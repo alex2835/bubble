@@ -65,8 +65,10 @@ struct ThumbnailService::Job
     vector<AssetRef<ShaderAsset>> mShaders;
     vector<AssetRef<TextureAsset>> mTextures;
     hset<AssetId> mAsked;
-    // The materials looked into so far, for their bases, shaders, textures.
+    // The materials looked into so far, for their bases, shaders, textures;
+    // the models, for their materials.
     size_t mFollowed = 0;
+    size_t mModelsFollowed = 0;
 };
 
 ThumbnailService::ThumbnailService( EditorProject& project, Gpu& gpu, Renderer& renderer )
@@ -177,7 +179,17 @@ void ThumbnailService::Need( Job& job, const AssetId& assetId )
 
 bool ThumbnailService::Loaded( Job& job )
 {
-    // Each material as it comes: what it is made of asked for in turn.
+    // Each model's own materials, then each material as it comes: what it is
+    // made of asked for in turn.
+    for ( ; job.mModelsFollowed < job.mModels.size(); ++job.mModelsFollowed )
+    {
+        const AssetRef<ModelAsset>& model = job.mModels[job.mModelsFollowed];
+        if ( model.State() == AssetState::Loading )
+            return false;
+        if ( const auto modelMaybe = model.TryGet() )
+            for ( const ModelMesh& mesh : modelMaybe->mMeshes )
+                Need( job, mesh.mMaterialId );
+    }
     for ( ; job.mFollowed < job.mMaterials.size(); ++job.mFollowed )
     {
         const AssetRef<MaterialAsset>& material = job.mMaterials[job.mFollowed];
@@ -230,17 +242,20 @@ bool ThumbnailService::Step( Job& job, u32& draws )
         if ( not job.mStarted )
         {
             job.mStarted = true;
-            if ( TryReadCache( thumb, KeyOf( thumb.mAsset ) ) )
-                return true;
             Need( job, thumb.mAsset );
         }
         if ( job.mModels.empty() or job.mModels.front().State() == AssetState::Failed )
             return giveUp();
-        if ( not job.mModels.front().Ready() or draws >= cDrawsAFrame )
+        if ( not Loaded( job ) )
+            return false;
+        const string key = KeyOfAll( job );
+        if ( TryReadCache( thumb, key ) )
+            return true;
+        if ( draws >= cDrawsAFrame )
             return false;
         const ModelAsset& model = *job.mModels.front().TryGet();
         Draw( thumb, thumb.mAsset, {}, model.mMin, model.mMax );
-        return drawn( KeyOf( thumb.mAsset ) );
+        return drawn( key );
     }
 
     if ( thumb.mKind == cMaterialKind )
@@ -280,19 +295,22 @@ bool ThumbnailService::Step( Job& job, u32& draws )
         if ( not prefabMaybe )
             return giveUp();
         job.mPrefab = std::move( *prefabMaybe );
-        // Its own key and those of what it names: read from the cache when
-        // none of them changed.
+        // Its own key goes with those of what it names.
         job.mAsked.insert( thumb.mAsset );
         for ( const Prefab::Node& node : job.mPrefab->Nodes() )
             for ( const auto& [component, value] : node.mComponents )
                 ForEachAsset( value, [&]( const AssetId& assetId ) { Need( job, assetId ); } );
-        if ( TryReadCache( thumb, KeyOfAll( job ) ) )
-            return true;
     }
-    if ( not Loaded( job ) or draws >= cDrawsAFrame )
+    if ( not Loaded( job ) )
+        return false;
+    // Read from the cache when nothing in it changed.
+    const string key = KeyOfAll( job );
+    if ( TryReadCache( thumb, key ) )
+        return true;
+    if ( draws >= cDrawsAFrame )
         return false;
     DrawPrefab( thumb, *job.mPrefab );
-    return drawn( KeyOfAll( job ) );
+    return drawn( key );
 }
 
 GpuTexture& ThumbnailService::PictureOf( Thumb& thumb )
@@ -433,7 +451,8 @@ void ThumbnailService::WriteCache( const Thumb& thumb, const string& key )
 
 void ThumbnailService::Changed( const AssetEntryBase& entry )
 {
-    // A material's picture follows its bases, shader and textures too.
+    // A material's picture follows its bases, shader and textures too, and a
+    // model's its materials.
     const bool feedsMaterials = entry.Type() == type_index( typeid( MaterialAsset ) ) or
                                 entry.Type() == type_index( typeid( ShaderAsset ) ) or
                                 entry.Type() == type_index( typeid( TextureAsset ) );
@@ -441,7 +460,7 @@ void ThumbnailService::Changed( const AssetEntryBase& entry )
     {
         Thumb& thumb = *mThumbs.TryGet( handle );
         // A prefab's picture follows whatever its nodes name.
-        const bool mine = thumb.mAsset == entry.Id() or ( feedsMaterials and thumb.mKind == cMaterialKind ) or
+        const bool mine = thumb.mAsset == entry.Id() or ( feedsMaterials and thumb.mKind != cPrefabKind ) or
                           thumb.mKind == cPrefabKind;
         if ( not mine or not Draws( thumb.mKind ) or thumb.mState == State::Waiting )
             continue;

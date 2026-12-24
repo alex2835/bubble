@@ -36,6 +36,9 @@ struct RendererOptions
     // How far, in pixels, a level of detail may stray from the full mesh
     // on screen: the coarsest that keeps within it is drawn.
     f32 mLodPixels = 1.0f;
+    // Samples of a pixel, which smooth the edges of what is drawn: 4, or 1
+    // for none of it - what every GPU has.
+    u32 mSamples = 4;
 };
 
 // What the last Draw drew: for tests, and the editor's overlay.
@@ -57,6 +60,9 @@ struct RenderStats
 };
 
 class GpuMaterials;
+class GpuOutline;
+class GpuParticles;
+class GpuPost;
 class GpuSky;
 struct ShadowView;
 struct GpuMaterial;
@@ -91,6 +97,27 @@ public:
     // the same - an editor's thumbnails on a neutral grey -; none, the sky.
     void SetBackground( opt<Color> backgroundMaybe ) { mBackgroundMaybe = backgroundMaybe; }
 
+    // A line around these entities' models as one, over the picture and
+    // through what stands before them: an editor's selection. Until set
+    // otherwise; none, no line.
+    void SetOutlined( vector<Entity> entities, Color color, f32 width = 2.0f )
+    {
+        mOutline.mEntities = std::move( entities );
+        mOutline.mColor = color;
+        mOutline.mWidth = width;
+    }
+
+    // What the view outlines, and where they are in it (gpu_outline).
+    struct Outline
+    {
+        vector<Entity> mEntities;
+        Color mColor;
+        f32 mWidth = 2;
+        GpuTexture mSamples;
+        GpuTexture mMask;
+        GpuBindGroupHandle mGroup;
+    };
+
     // What the view's surfaces are lit with from its sky: gpu_sky's.
     struct SkyLight
     {
@@ -99,6 +126,20 @@ public:
         GpuBindGroupHandle mGroup;
         // The colors they were drawn of.
         opt<array<vec3, 3>> mDrawnOf;
+    };
+
+    // What its picture goes through on its way to the target (gpu_post):
+    // the glow at half its size and on down, a level each.
+    struct Post
+    {
+        GpuTexture mGlow;
+        vector<GpuTextureViewHandle> mLevels;
+        GpuBindGroupHandle mReadSamples;
+        // What a step of the glow looks up: the picture, a level.
+        GpuBindGroupHandle mReadHdr;
+        vector<GpuBindGroupHandle> mReadLevels;
+        GpuBindGroupHandle mPicture;
+        bool mWithGlow = false;
     };
 
     // A pick on its way back from the GPU: shared with the map's callback.
@@ -116,13 +157,18 @@ private:
     };
 
     opt<Color> mBackgroundMaybe;
-    // Sized to the view's target.
+    // Sized to the view's target: what surfaces are drawn into, several
+    // samples a pixel, and the picture they make; with one sample the
+    // picture alone.
+    GpuTexture mSamples;
     GpuTexture mHdr;
     GpuTexture mDepth;
-    GpuBindGroupHandle mTonemapGroup;
+    Post mPost;
+    Outline mOutline;
     SkyLight mSkyLight;
     // Made at the first pick.
     GpuTexture mPickIds;
+    GpuTexture mPickDepth;
     opt<ivec2> mPickWanted;
     GpuBuffer mPickBuffer;
     Ref<PickState> mPicking;
@@ -135,8 +181,10 @@ private:
 // into a view's target: the first shadowed directional light's cascades and the
 // nearest shadowed lamps' views, the sky, the
 // opaque surfaces in linear light (rgba16float, depth reversed), the
-// transparent ones over them from the farthest, the debug drawing's lines,
-// then tonemapping into the target. Models come as GpuAssets has them - one
+// transparent ones over them from the farthest, the particles, the debug
+// drawing's lines,
+// each pixel of several samples, then the world's post processing - glow,
+// exposure - and tonemapping into the target. Models come as GpuAssets has them - one
 // still loading is not drawn yet - and each mesh with its material, which
 // loads what it needs from the registry. What is out of view is not drawn,
 // each mesh at the level of detail its size on screen needs, and meshes
@@ -252,27 +300,26 @@ private:
     // Grows a storage buffer to hold `bytes`, and says whether it did - its
     // bind group is made again then.
     bool Fit( GpuBuffer& buffer, u64 bytes, string_view label, WGPUBufferUsage usage = WGPUBufferUsage_Storage );
+    // What the view outlines into its mask: the draws of `mOutlined`.
+    void EncodeOutline( RenderView& view, WGPUCommandEncoder encoder, ivec2 size );
     void EncodePick( RenderView& view, WGPUCommandEncoder encoder, ivec2 size );
     // The UI's vertices and canvases written, its batches made.
     void PrepareUi( const UiScene& ui, const mat4& viewProjection, ivec2 size );
     void DrawUi( WGPURenderPassEncoder pass, bool world, WGPURenderPipeline pipeline );
     WGPURenderPipeline UiScreenFor( WGPUTextureFormat format );
     void MakeBindGroups();
-    WGPURenderPipeline TonemapFor( WGPUTextureFormat format );
 
     Gpu& mGpu;
     GpuAssets mAssets;
     RendererOptions mOptions;
 
     GpuShaderHandle mShadow;
-    GpuShaderHandle mTonemap;
     GpuShaderHandle mLines;
     GpuShaderHandle mPick;
     GpuShaderHandle mUi;
     GpuBindGroupLayoutHandle mFrameLayout;
     GpuBindGroupLayoutHandle mObjectsLayout;
     GpuBindGroupLayoutHandle mShadowFrameLayout;
-    GpuBindGroupLayoutHandle mTonemapLayout;
     GpuBindGroupLayoutHandle mUiCanvasLayout;
     GpuBindGroupLayoutHandle mUiImageLayout;
     GpuRenderPipelineHandle mUiWorldPipeline;
@@ -292,7 +339,6 @@ private:
     GpuRenderPipelineHandle mLinePipeline;
     // One side, two sides; then the same for a skinned mesh.
     array<GpuRenderPipelineHandle, 4> mPickPipelines;
-    hmap<u32, GpuRenderPipelineHandle> mTonemapPipelines;
 
     GpuSamplerHandle mShadowSampler;
     // By ShadowKind.
@@ -313,6 +359,9 @@ private:
     GpuBuffer mLineVertices;
 
     Scope<GpuSky> mSky;
+    Scope<GpuParticles> mParticles;
+    Scope<GpuPost> mPost;
+    Scope<GpuOutline> mOutline;
     // After the layouts it builds its pipelines with.
     Scope<GpuMaterials> mMaterials;
 
@@ -323,6 +372,8 @@ private:
     vector<LightData> mLightData;
     vector<SkyZoneData> mSkyZoneData;
     vector<DrawCall> mDraws;
+    // The draws the view outlines, and where their objects are.
+    vector<pair<u32, u32>> mOutlined;
     // As many as there may be; this frame's are the first ones.
     vector<ShadowPass> mShadowPasses;
     vector<ShadowViewData> mShadowViewData;

@@ -2,7 +2,9 @@
 // template, a file renamed or deleted with its .import, a setting of how it
 // imports. None is a step of a document's history: undo takes back edits,
 // not files.
+#include "bubble/core/log.hpp"
 #include "bubble/import/import_file.hpp"
+#include "bubble/import/model_materials.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 #include "operator_helpers.hpp"
@@ -164,6 +166,20 @@ Result RunSetImport( Workspace& workspace, const OperatorArgs& args )
         return unexpected( format( "{}: {}", importPath.View(), writtenMaybe.error() ) );
     return {};
 }
+
+Result RunExtractMaterials( Workspace& workspace, const OperatorArgs& args )
+{
+    auto pathMaybe = TryPath( args, "path"_n );
+    if ( not pathMaybe )
+        return unexpected( std::move( pathMaybe.error() ) );
+    const auto madeMaybe = TryExtractMaterials( workspace.GetFiles(), *pathMaybe );
+    if ( not madeMaybe )
+        return unexpected( madeMaybe.error() );
+    for ( const string& note : madeMaybe->mNotes )
+        LogWarning( "{}", note );
+    LogInfo( "{}: {} materials, {} files made", pathMaybe->View(), madeMaybe->mCount, madeMaybe->mWritten.size() );
+    return {};
+}
 }
 
 void AddAssetOperators( Operators& operators )
@@ -194,5 +210,11 @@ void AddAssetOperators( Operators& operators )
                              .mEdits = false,
                              .mTryPoll = {},
                              .mTryRun = RunSetImport } );
+    operators.Add( Operator{ .mId = "asset.extract_materials",
+                             .mLabel = "Extract Materials",
+                             .mArgs = { Arg( "path", ValueKind::Text, cRequired ) },
+                             .mEdits = false,
+                             .mTryPoll = {},
+                             .mTryRun = RunExtractMaterials } );
 }
 }

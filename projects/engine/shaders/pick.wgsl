@@ -56,3 +56,10 @@ fn fs_main( in: Varyings ) -> @location( 0 ) u32
 {
     return in.entity;
 }
+
+// For what is outlined (outline.wgsl): that it is there.
+@fragment
+fn fs_mask( in: Varyings ) -> @location( 0 ) vec4f
+{
+    return vec4f( 1.0 );
+}

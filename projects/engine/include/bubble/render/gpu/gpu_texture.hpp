@@ -20,6 +20,9 @@ struct GpuTextureOptions
     bool mCube = false;
     // More than one: an array of images alike.
     u32 mLayers = 1;
+    // Of a pixel: more than one to draw into and resolve, never sampled as
+    // an ordinary texture.
+    u32 mSamples = 1;
     string_view mLabel;
 };
 

@@ -188,3 +188,49 @@ TEST_CASE( "A model's asset set anew is loaded, and a model taken away is not dr
     for ( const RenderItem& item : world.Get<RenderScene>().mItems )
         CHECK( item.mEntity != rock );
 }
+
+TEST_CASE( "A model's slots left empty are drawn with its own materials, a chosen one before them" )
+{
+    Fixture f;
+    const AssetId brick = AssetId::Generate();
+    const AssetId moss = AssetId::Generate();
+    const AssetId chosen = AssetId::Generate();
+    ModelMesh mesh;
+    mesh.mVertices = vector<ModelVertex>( 3 );
+    mesh.mLods = vector<ModelLod>{ ModelLod{ .mError = 0.0f, .mIndices = { 0, 1, 2 } } };
+    ModelAsset wall{ .mMin = vec3( 0.0f ), .mMax = vec3( 0.0f ), .mMeshes = { mesh, mesh, mesh } };
+    wall.mMeshes[0].mMaterialId = brick;
+    wall.mMeshes[1].mMaterialId = moss;
+    f.mImported[ImportedPath( f.mRock, cModelKind ).String()] = WriteModelAsset( wall );
+
+    World world( f.mApp, f.Level() );
+    const Entity rock = f.Find( world, "/rock" );
+    const auto idsOf = [&] {
+        // The model may be in a frame later.
+        for ( int frame = 0; frame < 3; ++frame )
+        {
+            f.mApp.GetJobs().RunMainQueue();
+            world.Frame( 1.0 / 60.0 );
+        }
+        vector<AssetId> ids;
+        for ( const RenderItem& item : world.Get<RenderScene>().mItems )
+            if ( item.mEntity == rock )
+                for ( const AssetRef<MaterialAsset>& material : item.mMaterials )
+                    ids.push_back( material ? material.Entry().Id() : AssetId() );
+        return ids;
+    };
+    CHECK( idsOf() == vector<AssetId>{ brick, moss, AssetId() } );
+
+    const auto typeMaybe = f.mApp.GetComponentTypes().TryFind( "model"_n );
+    const auto setMaybe =
+        f.mApp.GetComponentTypes().TrySetField( world.GetScene(), rock, *typeMaybe, *FieldPath::TryParse( "materials" ),
+                                                MetaAny( vector<AssetId>{ AssetId(), chosen } ) );
+    REQUIRE_MESSAGE( setMaybe, setMaybe.error() );
+    CHECK( idsOf() == vector<AssetId>{ brick, chosen, AssetId() } );
+
+    // The model imported anew with another choice: taken again.
+    wall.mMeshes[0].mMaterialId = moss;
+    f.mImported[ImportedPath( f.mRock, cModelKind ).String()] = WriteModelAsset( wall );
+    REQUIRE( f.mAssets.TryReload( *AssetPath::TryFrom( "models/rock.glb" ) ) );
+    CHECK( idsOf() == vector<AssetId>{ moss, chosen, AssetId() } );
+}

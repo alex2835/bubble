@@ -1,8 +1,9 @@
 # Third-party notices
 
 bubble includes the following libraries under `deps/`. Each keeps its full
-license text beside its sources. A game built with bubble ships this file
-next to the executable.
+license text beside its sources. A game built with bubble ships this file and
+the texts of what is in it next to the executable: `licenses.txt`, made by
+`cmake/licenses.cmake`.
 
 wgpu-native is the one library not kept under `deps/`: its prebuilt release
 is downloaded at configure time (`deps/CMakeLists.txt`, pinned by version and

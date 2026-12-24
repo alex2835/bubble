@@ -276,6 +276,74 @@ end
     CHECK( scripts.mRecorded.empty() );
 }
 
+TEST_CASE( "A tween tells its function how far along it is, the whole way last, and then goes on" )
+{
+    Scripts scripts;
+    const auto unit = scripts.Load( "unit.luau", R"(
+function on_start( self )
+    start( function()
+        tween( 1, function( share ) record( string.format( "%.3f", share ) ) end, "linear" )
+        record( "then" )
+        tween( 1, function( share ) record( string.format( "%.3f", share ) ) end )
+        tween( 0, function( share ) record( "at once " .. share ) end, "back" )
+    end )
+end
+)" );
+    REQUIRE( scripts.Call( scripts.Make( unit ), OnStart ) );
+    CHECK( scripts.mRecorded.empty() );
+    for ( int i = 0; i < 3; ++i )
+        scripts.mRuntime.Tick( 0.375f );
+    CHECK( scripts.mRecorded == vector<string>{ "0.375", "0.750", "1.000", "then" } );
+    scripts.mRecorded.clear();
+    // Slow at both ends when nothing is said.
+    for ( int i = 0; i < 5; ++i )
+        scripts.mRuntime.Tick( 0.25f );
+    CHECK( scripts.mRecorded == vector<string>{ "0.062", "0.500", "0.938", "1.000", "at once 1" } );
+}
+
+TEST_CASE( "Every ease starts at nothing and ends at the whole way" )
+{
+    for ( const char* ease : { "linear", "in", "out", "in_out", "back" } )
+    {
+        Scripts scripts;
+        const auto unit = scripts.Load( "unit.luau", format( R"(
+function on_start( self )
+    start( function() tween( 1000, function( share ) self.share = share end, "{}" ) end )
+end
+)",
+                                                             ease ) );
+        const auto instance = scripts.Make( unit );
+        REQUIRE( scripts.Call( instance, OnStart ) );
+        CAPTURE( ease );
+        scripts.mRuntime.Tick( 0.01f );
+        CHECK( abs( scripts.Number( instance, "share" ) ) < 0.001 );
+        scripts.mRuntime.Tick( 999.9f );
+        CHECK( abs( scripts.Number( instance, "share" ) - 1 ) < 0.001 );
+    }
+}
+
+TEST_CASE( "A tween outside a coroutine, of no time there is or by an ease there is not is an error" )
+{
+    const auto error = []( string_view body ) {
+        Scripts scripts;
+        LogWatch log;
+        const auto unit = scripts.Load( "unit.luau", format( "function on_start( self )\n{}\nend", body ) );
+        (void)scripts.Call( scripts.Make( unit ), OnStart );
+        scripts.mRuntime.Tick( 1 );
+        string text;
+        for ( const LogEntry& entry : log.Entries() )
+            text += entry.mText;
+        return text;
+    };
+    CHECK( error( "tween( 1, print )" ).find( "tween works inside start( fn ), not in a callback" ) != string::npos );
+    CHECK( error( "start( function() tween( 0/0, print ) end )" ).find( "tween takes a number of seconds" ) !=
+           string::npos );
+    CHECK( error( "start( function() tween( 1, print, \"soft\" ) end )" )
+               .find( "tween: no ease soft (linear, in, out, in_out, back)" ) != string::npos );
+    // One its function makes switches the script off, as any other.
+    CHECK( error( "start( function() tween( 1, function() error( \"oh\" ) end ) end )" ).find( "oh" ) != string::npos );
+}
+
 TEST_CASE( "A misspelt callback is pointed out" )
 {
     Scripts scripts;

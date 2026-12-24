@@ -7,7 +7,11 @@
 #include "bubble/render/shadow_views.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
+#include "gpu_fog.hpp"
 #include "gpu_materials.hpp"
+#include "gpu_outline.hpp"
+#include "gpu_particles.hpp"
+#include "gpu_post.hpp"
 #include "gpu_sky.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 
@@ -22,8 +26,10 @@ struct Renderer::FrameUniforms
     f32 mSkyLight = 1;
     u32 mSkyZoneCount = 0;
     u32 mPadding = 0;
+    FogData mFog;
 };
-static_assert( sizeof( Renderer::FrameUniforms ) == 96 );
+static_assert( sizeof( Renderer::FrameUniforms ) == 128 );
+static_assert( offsetof( Renderer::FrameUniforms, mFog ) == 96 );
 static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 64 );
 static_assert( offsetof( Renderer::FrameUniforms, mTime ) == 80 );
 
@@ -124,6 +130,8 @@ constexpr u64 cUniformStride = 256;
 constexpr WGPUTextureFormat cPickFormat = WGPUTextureFormat_R32Uint;
 // A copy's rows are this far apart at least: room for the one texel read.
 constexpr u64 cPickBytes = 256;
+// The picture as it was drawn, for a world that says nothing of it.
+constexpr PostProcess cNoEffects{ .mBloom = 0.0f };
 
 void OnPickMapped( WGPUMapAsyncStatus status, WGPUStringView, void* held, void* )
 {
@@ -218,7 +226,6 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
       mOptions( options )
 {
     mShadow = CreateShader( gpu, EngineShader( "shadow.wgsl" ), "shadow.wgsl" );
-    mTonemap = CreateShader( gpu, EngineShader( "tonemap.wgsl" ), "tonemap.wgsl" );
     mLines = CreateShader( gpu, EngineShader( "debug_lines.wgsl" ), "debug_lines.wgsl" );
     mPick = CreateShader( gpu, EngineShader( "pick.wgsl" ), "pick.wgsl" );
     mUi = CreateShader( gpu, EngineShader( "ui.wgsl" ), "ui.wgsl" );
@@ -251,8 +258,6 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     WGPUBindGroupLayoutEntry shadowView = BufferEntry( 0, WGPUShaderStage_Vertex, WGPUBufferBindingType_Uniform );
     shadowView.buffer.hasDynamicOffset = true;
     mShadowFrameLayout = CreateLayout( gpu, "shadow frame", vector<WGPUBindGroupLayoutEntry>{ shadowView } );
-    mTonemapLayout = CreateLayout( gpu, "tonemap",
-                                   vector<WGPUBindGroupLayoutEntry>{ TextureEntry( 0, WGPUTextureSampleType_Float ) } );
 
     // Depth is reversed: pushing a caster away from the light is a bias
     // down.
@@ -304,7 +309,8 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                        .mBiasSlopeScale = 0 },
             .mTopology = WGPUPrimitiveTopology_LineList,
             .mCullMode = WGPUCullMode_None,
-            .mBlend = true } );
+            .mBlend = true,
+            .mSamples = mOptions.mSamples } );
     for ( const bool skinned : { false, true } )
         for ( const bool doubleSided : { false, true } )
             mPickPipelines[( skinned ? 2 : 0 ) + ( doubleSided ? 1 : 0 )] = CreateRenderPipeline(
@@ -344,7 +350,8 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                                             .mBiasSlopeScale = 0 },
                                  .mTopology = WGPUPrimitiveTopology_TriangleList,
                                  .mCullMode = WGPUCullMode_None,
-                                 .mBlend = true } );
+                                 .mBlend = true,
+                                 .mSamples = mOptions.mSamples } );
     WGPUSamplerDescriptor uiSampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
     uiSampler.label = ToGpuString( "ui" );
     uiSampler.magFilter = WGPUFilterMode_Linear;
@@ -379,9 +386,13 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
     Fit( mShadowViews, most * sizeof( ShadowViewData ), "shadow views" );
     MakeBindGroups();
-    mSky = CreateScope<GpuSky>( gpu );
+    mSky = CreateScope<GpuSky>( gpu, mOptions.mSamples );
+    mPost = CreateScope<GpuPost>( gpu );
+    mParticles = CreateScope<GpuParticles>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(),
+                                            mOptions.mSamples );
+    mOutline = CreateScope<GpuOutline>( gpu, mPick.Get(), mFrameLayout.Get(), mObjectsLayout.Get(), mOptions.mSamples );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
-                                            mSky->LightLayout() );
+                                            mSky->LightLayout(), mOptions.mSamples );
 }
 
 Renderer::~Renderer() = default;
@@ -423,17 +434,39 @@ opt<Entity> RenderView::TryPicked()
     return picked;
 }
 
+void Renderer::EncodeOutline( RenderView& view, WGPUCommandEncoder encoder, ivec2 size )
+{
+    const GpuRenderPassHandle pass = mOutline->BeginMask( encoder, view.mOutline, size );
+    wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
+    wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
+    for ( const auto& [at, object] : mOutlined )
+    {
+        const DrawCall& draw = mDraws[at];
+        wgpuRenderPassEncoderSetPipeline( pass.Get(), mOutline->MaskPipeline( draw.mSkinned ) );
+        draw.mModel.Bind( pass.Get() );
+        draw.mModel.Draw( pass.Get(), draw.mMesh, draw.mLod, object, 1 );
+    }
+    wgpuRenderPassEncoderEnd( pass.Get() );
+}
+
 void Renderer::EncodePick( RenderView& view, WGPUCommandEncoder encoder, ivec2 size )
 {
     const ivec2 pixel = glm::clamp( *view.mPickWanted, ivec2( 0 ), size - 1 );
     view.mPickWanted.reset();
     if ( not view.mPickIds or view.mPickIds.Size() != size )
+    {
         view.mPickIds =
             GpuTexture( mGpu, GpuTextureOptions{ .mSize = size,
                                                  .mMips = 1,
                                                  .mFormat = cPickFormat,
                                                  .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc,
                                                  .mLabel = "pick" } );
+        view.mPickDepth = GpuTexture( mGpu, GpuTextureOptions{ .mSize = size,
+                                                               .mMips = 1,
+                                                               .mFormat = cDepthFormat,
+                                                               .mUsage = WGPUTextureUsage_RenderAttachment,
+                                                               .mLabel = "pick depth" } );
+    }
     {
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         color.view = view.mPickIds.View();
@@ -442,7 +475,7 @@ void Renderer::EncodePick( RenderView& view, WGPUCommandEncoder encoder, ivec2 s
         // Entity::Null where nothing is drawn.
         color.clearValue = WGPUColor{ static_cast<f64>( ~0u ), 0.0, 0.0, 0.0 };
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        depth.view = view.mDepth.View();
+        depth.view = view.mPickDepth.View();
         depth.depthLoadOp = WGPULoadOp_Clear;
         depth.depthStoreOp = WGPUStoreOp_Discard;
         depth.depthClearValue = 0.0f;
@@ -608,9 +641,17 @@ void Renderer::Resize( RenderView& view, ivec2 size )
                                                        .mMips = 1,
                                                        .mFormat = cDepthFormat,
                                                        .mUsage = WGPUTextureUsage_RenderAttachment,
+                                                       .mSamples = mOptions.mSamples,
                                                        .mLabel = "depth" } );
-    view.mTonemapGroup = CreateGroup( mGpu, "tonemap", mTonemapLayout.Get(),
-                                      vector<WGPUBindGroupEntry>{ TextureBinding( 0, view.mHdr.View() ) } );
+    if ( mOptions.mSamples > 1 )
+        view.mSamples = GpuTexture(
+            mGpu, GpuTextureOptions{ .mSize = size,
+                                     .mMips = 1,
+                                     .mFormat = cHdrFormat,
+                                     .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
+                                     .mSamples = mOptions.mSamples,
+                                     .mLabel = "samples" } );
+    view.mPost = {};
 }
 
 WGPURenderPipeline Renderer::UiScreenFor( WGPUTextureFormat format )
@@ -719,24 +760,6 @@ void Renderer::DrawUi( WGPURenderPassEncoder pass, bool world, WGPURenderPipelin
         wgpuRenderPassEncoderSetBindGroup( pass, 1, mUiImageGroups.at( batch.mTexture ).Get(), 0, nullptr );
         wgpuRenderPassEncoderDraw( pass, batch.mCount, 1, batch.mFirst, 0 );
     }
-}
-
-WGPURenderPipeline Renderer::TonemapFor( WGPUTextureFormat format )
-{
-    GpuRenderPipelineHandle& pipeline = mTonemapPipelines[static_cast<u32>( format )];
-    if ( not pipeline )
-        pipeline = CreateRenderPipeline( mGpu, GpuPipelineOptions{ .mLabel = "tonemap",
-                                                                   .mShader = mTonemap.Get(),
-                                                                   .mVertexEntry = "vs_main",
-                                                                   .mFragmentEntry = "fs_main",
-                                                                   .mBindGroupLayouts = { mTonemapLayout.Get() },
-                                                                   .mVertexBuffers = {},
-                                                                   .mColorFormat = format,
-                                                                   .mDepth = nullopt,
-                                                                   .mTopology = WGPUPrimitiveTopology_TriangleList,
-                                                                   .mCullMode = WGPUCullMode_None,
-                                                                   .mBlend = false } );
-    return pipeline.Get();
 }
 
 void Renderer::Collect( const RenderScene& scene )
@@ -900,7 +923,8 @@ void Renderer::Draw( RenderView& view,
                          .mTime = scene.mTime,
                          .mSkyLight = sky.mLight,
                          .mSkyZoneCount = static_cast<u32>( mSkyZoneData.size() ),
-                         .mPadding = 0 };
+                         .mPadding = 0,
+                         .mFog = ToFogData( scene.mFogMaybe ) };
     ChooseShadows( scene, camera, static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ),
                    frame.mViewProjection );
     const span<ShadowPass> shadowPasses( mShadowPasses.data(), mShadowViewData.size() );
@@ -958,6 +982,7 @@ void Renderer::Draw( RenderView& view,
                 }
         }
     }
+    mParticles->Prepare( scene, eye, [&]( vec3 low, vec3 high ) { return Overlaps( seen, low, high ); }, mAssets );
     // The debug drawing's lines, in linear light.
     mLineData.clear();
     for ( const DebugLine& line : scene.mLines )
@@ -990,6 +1015,15 @@ void Renderer::Draw( RenderView& view,
         view.mStats.mTriangles +=
             u64{ draw.mModel.Meshes()[draw.mMesh].mLods[draw.mLod].mIndexCount / 3 } * batch.mInstances;
     }
+
+    mOutlined.clear();
+    if ( not view.mOutline.mEntities.empty() )
+        for ( u32 at = 0; at < mDraws.size(); ++at )
+            if ( ranges::contains( view.mOutline.mEntities, mItems[mDraws[at].mItem].mSource.mEntity ) )
+            {
+                mOutlined.emplace_back( at, static_cast<u32>( mObjectData.size() ) );
+                mObjectData.push_back( mItems[mDraws[at].mItem].mObject );
+            }
 
     mLightData.clear();
     for ( const RenderLight& sceneLight : scene.mLights )
@@ -1050,9 +1084,9 @@ void Renderer::Draw( RenderView& view,
         RenderCamera turned = camera;
         turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
         const auto shown = ranges::find( scene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
-        mSky->Prepare( encoder.Get(), view.mSkyLight, sky, glm::inverse( ViewProjection( turned, target.mSize ) ),
-                       shown == scene.mLights.end() ? OptRef<const RenderLight>()
-                                                    : OptRef<const RenderLight>( *shown ) );
+        mSky->Prepare(
+            encoder.Get(), view.mSkyLight, sky, glm::inverse( ViewProjection( turned, target.mSize ) ), frame.mFog,
+            eye.y, shown == scene.mLights.end() ? OptRef<const RenderLight>() : OptRef<const RenderLight>( *shown ) );
     }
     // The calls; with their materials, or - the shadow's - with the
     // pipeline already set.
@@ -1107,7 +1141,8 @@ void Renderer::Draw( RenderView& view,
     {
         const vec4 background = ToLinear( view.mBackgroundMaybe.value_or( Color() ) );
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        color.view = view.mHdr.View();
+        // The samples become the picture after (GpuPost).
+        color.view = view.mSamples ? view.mSamples.View() : view.mHdr.View();
         color.loadOp = WGPULoadOp_Clear;
         color.storeOp = WGPUStoreOp_Store;
         color.clearValue = WGPUColor{ background.r, background.g, background.b, 1.0 };
@@ -1128,6 +1163,7 @@ void Renderer::Draw( RenderView& view,
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );
         drawBatches( pass.Get(), mDraws, mOrder, mBatches, true );
+        mParticles->Draw( pass.Get() );
         if ( not mLineData.empty() )
         {
             wgpuRenderPassEncoderSetPipeline( pass.Get(), mLinePipeline.Get() );
@@ -1142,6 +1178,10 @@ void Renderer::Draw( RenderView& view,
     if ( picking )
         EncodePick( view, encoder.Get(), target.mSize );
 
+    if ( not mOutlined.empty() )
+        EncodeOutline( view, encoder.Get(), target.mSize );
+
+    mPost->Prepare( encoder.Get(), view.mPost, view.mSamples, view.mHdr, scene.mPostMaybe.value_or( cNoEffects ) );
     {
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         color.view = target.mView;
@@ -1153,9 +1193,9 @@ void Renderer::Draw( RenderView& view,
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
-        wgpuRenderPassEncoderSetPipeline( pass.Get(), TonemapFor( target.mFormat ) );
-        wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, view.mTonemapGroup.Get(), 0, nullptr );
-        wgpuRenderPassEncoderDraw( pass.Get(), 3, 1, 0, 0 );
+        mPost->Draw( pass.Get(), view.mPost, target.mFormat );
+        if ( not mOutlined.empty() )
+            mOutline->Draw( pass.Get(), view.mOutline, target.mFormat );
         // The screen's UI over the picture, in its own colors.
         DrawUi( pass.Get(), false, UiScreenFor( target.mFormat ) );
         wgpuRenderPassEncoderEnd( pass.Get() );

@@ -2,6 +2,7 @@
 #include "bubble/animation/animation.hpp"
 #include "bubble/audio/audio.hpp"
 #include "bubble/physics/physics.hpp"
+#include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scene/prefab_link.hpp"
@@ -19,6 +20,10 @@ string_view IconOf( const Scene& scene, Entity entity )
         return *markerMaybe;
     if ( scene.Has<Sky>( entity ) )
         return Icon::cCloudSun;
+    if ( scene.Has<Fog>( entity ) )
+        return Icon::cCloudFog;
+    if ( scene.Has<PostProcess>( entity ) )
+        return Icon::cSparkles;
     if ( scene.Has<Camera>( entity ) )
         return Icon::cVideo;
     if ( scene.Has<CharacterController>( entity ) )
@@ -75,6 +80,8 @@ opt<string_view> TryMarkerOf( const Scene& scene, Entity entity )
         return Icon::cVolume;
     if ( scene.Has<AudioListener>( entity ) )
         return Icon::cEar;
+    if ( scene.Has<Particles>( entity ) )
+        return Icon::cFlame;
     return nullopt;
 }
 
@@ -93,6 +100,7 @@ vector<Entity> MarkedEntities( const Scene& scene )
     add( scene.EntitiesWith<Camera>() );
     add( scene.EntitiesWith<AudioSource>() );
     add( scene.EntitiesWith<AudioListener>() );
+    add( scene.EntitiesWith<Particles>() );
     return marked;
 }
 }

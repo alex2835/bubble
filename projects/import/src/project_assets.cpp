@@ -22,6 +22,21 @@ void ProjectAssets::ReplaceImporter( Importer importer )
     mImporters.Replace( std::move( importer ) );
 }
 
+OptRef<const string> ProjectAssets::TryErrorOf( const AssetPath& path ) const
+{
+    const auto found = mErrors.find( path );
+    return found != mErrors.end() ? OptRef<const string>( found->second ) : nullopt;
+}
+
+vector<string> ProjectAssets::Errors() const
+{
+    vector<string> errors;
+    for ( const AssetPath& path : mCatalog.Paths() )
+        if ( const auto errorMaybe = TryErrorOf( path ) )
+            errors.push_back( *errorMaybe );
+    return errors;
+}
+
 expected<ProjectRefresh, string> ProjectAssets::TryRefresh()
 {
     BUBBLE_PROFILE_ZONE();
@@ -68,10 +83,16 @@ expected<ProjectRefresh, string> ProjectAssets::TryRefresh()
                                       ? TryImportAsset( mFiles, *importerMaybe, path, assetId, Json( Json::Object() ) )
                                       : TryImportSource( mFiles, *importerMaybe, path, assetId );
         if ( not outcomeMaybe )
+        {
             refresh.mErrors.push_back( outcomeMaybe.error() );
-        else if ( *outcomeMaybe == ImportOutcome::Imported )
+            mErrors.insert_or_assign( path, outcomeMaybe.error() );
+            continue;
+        }
+        mErrors.erase( path );
+        if ( *outcomeMaybe == ImportOutcome::Imported )
             refresh.mImported.push_back( path );
     }
+    erase_if( mErrors, [&]( const auto& entry ) { return not mCatalog.TryIdOf( entry.first ); } );
     mStampsMaybe = std::move( stamps );
     return refresh;
 }

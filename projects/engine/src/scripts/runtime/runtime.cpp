@@ -115,6 +115,24 @@ void ScriptRuntime::RegisterGlobals()
         return LuaYield{ condition };
     };
 
+    // Yields a table TickInstance reads: how long, how much of it has gone,
+    // what hears it, the ease.
+    globals["tween"] = [this]( f64 seconds, const LuaFunction& step, opt<string> easeMaybe ) {
+        if ( not mLua.Yieldable() )
+            throw LuaError( "tween works inside start( fn ), not in a callback" );
+        if ( not isfinite( seconds ) )
+            throw LuaError( "tween takes a number of seconds" );
+        const string ease = easeMaybe.value_or( "in_out" );
+        if ( not TryEase( ease, 0.0 ) )
+            throw LuaError( format( "tween: no ease {} (linear, in, out, in_out, back)", ease ) );
+        LuaTable tween = mLua.NewTable();
+        tween["seconds"] = seconds;
+        tween["gone"] = 0.0;
+        tween["step"] = step;
+        tween["ease"] = ease;
+        return LuaYield{ tween };
+    };
+
     globals["on"] = [this]( const string& event, const LuaFunction& fn ) {
         const ScriptInstanceHandle instanceHandle = Current( "on" );
         mEvents[event].push_back( Subscriber{ instanceHandle, fn } );

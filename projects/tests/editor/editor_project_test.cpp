@@ -10,6 +10,7 @@
 #include "bubble/render/render_scene.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_module.hpp"
+#include "bubble/types/stream.hpp"
 #include "bubble/world/transform.hpp"
 #include <doctest.h>
 
@@ -284,4 +285,28 @@ end
     files["project.bubble"] = R"({ "version": 1, "actions": { "Dash": [] } })";
     project.Refresh();
     CHECK( ActionNames( project.GetSettings().mActions ) == vector<string>{ "dash" } );
+}
+
+TEST_CASE( "A game is built from the files: not without a folder, not while something is not saved" )
+{
+    const OsPath root = fs::temp_directory_path() / "bubble_editor_build";
+    fs::remove_all( root );
+    fs::create_directories( root / "levels" );
+    ofstream( root / "project.bubble" )
+        << R"({ "version": 1, "name": "x", "start_level": { "path": "levels/a.scene" }, "actions": {} })";
+    ofstream( root / "levels" / "a.scene" ) << R"({ "version": 1, "root": {} })";
+    const Scope<AudioDevice> audio = AudioDevice::Offline();
+    {
+        auto projectMaybe = EditorProject::TryOpen( root, *audio );
+        REQUIRE_MESSAGE( projectMaybe, projectMaybe.error() );
+        EditorProject& project = **projectMaybe;
+        REQUIRE( project.TryOpenStartLevel() );
+        const auto poll = [&] { return project.GetOperators().TryPoll( project.GetWorkspace(), "project.build" ); };
+        CHECK( poll() );
+        REQUIRE( project.Run( "entity.create", Args( R"({ "parent": "/", "name": "box" })" ) ) );
+        CHECK( poll().error() == "project.build: levels/a.scene is not saved: the game is built from the files" );
+        REQUIRE( project.Run( "document.save" ) );
+        CHECK( poll() );
+    }
+    fs::remove_all( root );
 }

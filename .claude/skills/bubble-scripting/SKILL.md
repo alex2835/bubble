@@ -123,6 +123,8 @@ function on_update( self, dt ) end
 - **Coroutines**: `start( fn, ... )` runs to the first `wait` at once;
   `Tick( dt )` resumes them. `wait` outside `start` is an error, and so is
   `wait` of NaN or infinity (waiting for ever is `wait_until`'s job).
+  `tween( seconds, step, ease? )` waits too, calling `step( share )` each
+  tick, exactly 1 the last time (`ScriptRuntime::TryEase`).
 - **Events**: `on( name, fn )` subscribes the running instance,
   `emit( name, ... )` / `ScriptRuntime::Emit` call subscribers in
   subscription order with `( self, ... )`. Gone with the instance.

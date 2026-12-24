@@ -15,6 +15,8 @@ struct Frame
     // How much of the sky lights surfaces.
     sky_light: f32,
     sky_zone_count: u32,
+    // fog.wgsl's.
+    fog: Fog,
 }
 
 // A box the sky lights otherwise: a room.
@@ -374,6 +376,49 @@ fn light_through_lamp( light: Light, world: vec3f, normal: vec3f ) -> f32
     return light_in_view( point_shadow_map, view, in_shadow_view( view, world, normal ) );
 }
 
+// A light as it comes to a point, its shadow aside.
+struct Reaching
+{
+    // Towards the light, of unit length.
+    direction: vec3f,
+    radiance: vec3f,
+}
+
+fn light_reaching( light: Light, world: vec3f ) -> Reaching
+{
+    if ( light.directional == 1u )
+    {
+        return Reaching( -light.direction, light.radiance );
+    }
+    // Inverse square, brought to 0 at the range smoothly - as Unreal fades
+    // its lights.
+    let to_light = light.position - world;
+    let distance = length( to_light );
+    let direction = to_light / max( distance, 1e-4 );
+    let ratio = distance / max( light.range, 1e-4 );
+    let window = saturate( 1.0 - ratio * ratio * ratio * ratio );
+    var radiance = light.radiance * window * window / ( distance * distance + 1.0 );
+    if ( light.outer_cos > -1.0 )
+    {
+        radiance *= smoothstep( light.outer_cos, light.inner_cos, dot( -direction, light.direction ) );
+    }
+    return Reaching( direction, radiance );
+}
+
+// How much of it its shadow maps let through.
+fn light_through( light: Light, world: vec3f, normal: vec3f ) -> f32
+{
+    if ( light.shadow_count == 0u )
+    {
+        return 1.0;
+    }
+    if ( light.directional == 1u )
+    {
+        return light_through_cascades( light, world, normal );
+    }
+    return light_through_lamp( light, world, normal );
+}
+
 @fragment
 fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
 {
@@ -408,23 +453,9 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     for ( var i = 0u; i < frame.light_count; i++ )
     {
         let light = lights[i];
-        var l = -light.direction;
-        var radiance = light.radiance;
-        if ( light.directional == 0u )
-        {
-            // Inverse square, brought to 0 at the range smoothly - as Unreal
-            // fades its lights.
-            let to_light = light.position - in.world;
-            let distance = length( to_light );
-            l = to_light / max( distance, 1e-4 );
-            let ratio = distance / max( light.range, 1e-4 );
-            let window = saturate( 1.0 - ratio * ratio * ratio * ratio );
-            radiance *= window * window / ( distance * distance + 1.0 );
-            if ( light.outer_cos > -1.0 )
-            {
-                radiance *= smoothstep( light.outer_cos, light.inner_cos, dot( -l, light.direction ) );
-            }
-        }
+        let reaching = light_reaching( light, in.world );
+        let l = reaching.direction;
+        var radiance = reaching.radiance;
         let n_dot_l = dot( n, l );
         // Turned away, or out of its range or its cone: no need to look for a
         // shadow.
@@ -432,17 +463,7 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
         {
             continue;
         }
-        if ( light.shadow_count > 0u )
-        {
-            if ( light.directional == 1u )
-            {
-                radiance *= light_through_cascades( light, in.world, input.normal );
-            }
-            else
-            {
-                radiance *= light_through_lamp( light, in.world, input.normal );
-            }
-        }
+        radiance *= light_through( light, in.world, input.normal );
         let h = normalize( l + v );
         let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );
         let specular = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
@@ -450,5 +471,7 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
         let diffuse = ( 1.0 - fresnel ) * diffuse_color / pi;
         color += ( diffuse + specular ) * radiance * n_dot_l;
     }
+    let hidden = fog_share( frame.fog, frame.camera_position.y, -v, distance( in.world, frame.camera_position ) );
+    color = mix( color, frame.fog.color, hidden );
     return vec4f( color, shaded.alpha );
 }

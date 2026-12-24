@@ -1,32 +1,24 @@
-// bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only]
+// bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only] [--build [folder]]
 //
 // Plays a project - its project.bubble, or the folder it is in -: its sources imported into .bubble/imported
 // as it starts and again as they change - the registry reloading them -, its
 // project.bubble's start level loaded and played with its actions. --frames
 // quits after N frames, --screenshot writes the last one as a PNG, and
 // --import-only imports and quits: .import files are written for the sources
-// that had none.
+// that had none. --build makes the game that ships instead - its executable
+// and its data, in .bubble/game when no folder is given.
 #include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/core/utf8.hpp"
-#include "bubble/data/png.hpp"
+#include "bubble/game/game_player.hpp"
+#include "bubble/import/game_build.hpp"
 #include "bubble/import/project_assets.hpp"
 #include "bubble/import/project_setup.hpp"
 #include "bubble/import/script_importer.hpp"
-#include "bubble/input/input.hpp"
 #include "bubble/platform/platform.hpp"
-#include "bubble/render/gpu/gpu.hpp"
-#include "bubble/render/gpu/renderer.hpp"
 #include "bubble/scene/engine_file.hpp"
-#include "bubble/scene/prefab.hpp"
-#include "bubble/scene/scene_file.hpp"
 #include "bubble/scripts/script_declarations.hpp"
-#include "bubble/types/stream.hpp"
-#include "bubble/types/thread.hpp"
-#include "bubble/ui/ui.hpp"
-#include "bubble/world/game.hpp"
 #include "bubble/world/project.hpp"
-#include "bubble/world/world.hpp"
 
 using namespace bubble;
 
@@ -35,9 +27,10 @@ namespace
 struct Arguments
 {
     OsPath mRoot;
-    opt<u64> mFrames;
-    string mScreenshot;
+    PlayOptions mPlay;
     bool mImportOnly = false;
+    // To build the game, and where; empty for the project's own place.
+    opt<OsPath> mBuildMaybe;
 };
 
 expected<Arguments, string> TryArguments( int argc, char** argv )
@@ -47,18 +40,20 @@ expected<Arguments, string> TryArguments( int argc, char** argv )
     for ( int at = 1; at < argc; ++at )
     {
         const string_view argument( argv[at] );
-        if ( argument == "--frames" and at + 1 < argc )
-        {
-            u64 frames = 0;
-            const string_view text( argv[++at] );
-            if ( from_chars( text.data(), text.data() + text.size(), frames ).ec != errc() )
-                return unexpected( format( "--frames {}: a whole number of frames", text ) );
-            arguments.mFrames = frames;
-        }
-        else if ( argument == "--screenshot" and at + 1 < argc )
-            arguments.mScreenshot = argv[++at];
-        else if ( argument == "--import-only" )
+        const auto takenMaybe = TryTakePlayOption( arguments.mPlay, argc, argv, at );
+        if ( not takenMaybe )
+            return unexpected( takenMaybe.error() );
+        if ( *takenMaybe )
+            continue;
+        if ( argument == "--import-only" )
             arguments.mImportOnly = true;
+        else if ( argument == "--build" )
+        {
+            arguments.mBuildMaybe = OsPath();
+            // Its folder, once the project itself is known.
+            if ( rooted and at + 1 < argc and not string_view( argv[at + 1] ).starts_with( "--" ) )
+                arguments.mBuildMaybe = PathFromUtf8( argv[++at] );
+        }
         else if ( not rooted and not argument.starts_with( "--" ) )
         {
             // The project's file names its folder.
@@ -71,7 +66,8 @@ expected<Arguments, string> TryArguments( int argc, char** argv )
             return unexpected( format( "{}: not an argument", argument ) );
     }
     if ( not rooted )
-        return unexpected( "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only]"s );
+        return unexpected( "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only] "
+                           "[--build [folder]]"s );
     return arguments;
 }
 
@@ -86,46 +82,6 @@ void Report( const ProjectRefresh& refresh )
         LogWarning( "{}: an .import whose source is gone", path.View() );
 }
 
-// Prefabs as a level's instances need them: read from the project's files
-// and parsed, their own instances the same way.
-struct ProjectPrefabs
-{
-    const ProjectFiles& mFiles;
-    const ComponentTypes& mComponentTypes;
-    const AssetCatalog& mCatalog;
-
-    expected<Ref<const Prefab>, string> operator()( const AssetId& prefabId ) const
-    {
-        const auto pathMaybe = mCatalog.TryPathOf( prefabId );
-        if ( not pathMaybe )
-            return unexpected( format( "no prefab {} in the project", prefabId.ToString() ) );
-        auto textMaybe = mFiles.TryRead( *pathMaybe );
-        if ( not textMaybe )
-            return unexpected( format( "{}: {}", pathMaybe->View(), textMaybe.error() ) );
-        auto prefabMaybe = Prefab::TryParse( *textMaybe, FileContext( mComponentTypes, mCatalog, *this ) );
-        if ( not prefabMaybe )
-            return unexpected( format( "{}:{}", pathMaybe->View(), prefabMaybe.error() ) );
-        return CreateRef<const Prefab>( std::move( *prefabMaybe ) );
-    }
-};
-
-expected<Scene, string> TryLoadLevel( const ProjectFiles& files,
-                                      const ComponentTypes& componentTypes,
-                                      const AssetCatalog& catalog,
-                                      const AssetId& levelId )
-{
-    const auto pathMaybe = catalog.TryPathOf( levelId );
-    if ( not pathMaybe )
-        return unexpected( format( "no level {} in the project", levelId.ToString() ) );
-    auto textMaybe = files.TryRead( *pathMaybe );
-    if ( not textMaybe )
-        return unexpected( format( "{}: {}", pathMaybe->View(), textMaybe.error() ) );
-    auto sceneMaybe = TryLoadScene(
-        *textMaybe, FileContext( componentTypes, catalog, ProjectPrefabs{ files, componentTypes, catalog } ) );
-    if ( not sceneMaybe )
-        return unexpected( format( "{}:{}", pathMaybe->View(), sceneMaybe.error() ) );
-    return std::move( *sceneMaybe );
-}
 }
 
 int main( int argc, char** argv )
@@ -213,158 +169,56 @@ int main( int argc, char** argv )
     if ( arguments.mImportOnly )
         return refreshMaybe->mErrors.empty() ? 0 : 1;
 
-    RegisterEngineLoaders( assets );
+    if ( arguments.mBuildMaybe )
+    {
+        const auto buildMaybe =
+            TryBuildGame( project, app.GetComponentTypes(), Platform::ExecutableFolder(),
+                          arguments.mBuildMaybe->empty() ? GameFolderOf( arguments.mRoot ) : *arguments.mBuildMaybe );
+        if ( not buildMaybe )
+        {
+            LogError( "{}", buildMaybe.error() );
+            return 1;
+        }
+        LogInfo( "{}", buildMaybe->Describe() );
+        for ( const string& warning : buildMaybe->mWarnings )
+            LogWarning( "{}", warning );
+        return 0;
+    }
 
+    RegisterEngineLoaders( assets );
     const auto levelIdMaybe = settings.TryStartLevel( project.GetCatalog() );
     if ( not levelIdMaybe )
     {
         LogError( "{}: start_level: no such level in the project", cProjectFile );
         return 1;
     }
-    auto sceneMaybe = TryLoadLevel( project.GetFiles(), app.GetComponentTypes(), project.GetCatalog(), *levelIdMaybe );
-    if ( not sceneMaybe )
+    LevelLoader levels( [&project]( const AssetPath& path ) { return project.GetFiles().TryRead( path ); },
+                        app.GetComponentTypes(), project.GetCatalog() );
+    const auto playerMaybe = GamePlayer::TryStart(
+        app, assets, platform, *audio, std::move( levels ),
+        GamePlayerOptions{ .mTitle = game, .mActions = settings.mActions, .mLevel = *levelIdMaybe } );
+    if ( not playerMaybe )
     {
-        LogError( "{}", sceneMaybe.error() );
+        LogError( "{}", playerMaybe.error() );
         return 1;
     }
-
-    const auto windowMaybe =
-        platform.TryOpenWindow( WindowOptions{ .mTitle = game, .mSize = { 1280, 720 }, .mResizable = true } );
-    if ( not windowMaybe )
-    {
-        LogError( "{}", windowMaybe.error() );
-        return 1;
-    }
-    const Window& window = *windowMaybe;
-    const Scope<GpuStartup> startup = Gpu::Start( window );
-    Scope<Gpu> gpu;
-    Scope<Renderer> renderer;
-    RenderView view;
-    Input input( settings.mActions );
-    // A world a level: the start level's first, another's when a script
-    // asks for it - game.load_level -, its scripts started anew.
-    const auto makeWorld = [&]( Scene scene, const AssetId& levelId ) {
-        Scope<World> made = CreateScope<World>( app, std::move( scene ), WorldOptions{ .mLevel = levelId } );
-        made->SetInput( WorldInput{ .mLatchStep = [&] { return input.LatchStep(); },
-                                    .mLatchFrame = [&] { return input.LatchFrame(); } } );
-        return made;
-    };
-    Scope<World> world = makeWorld( std::move( *sceneMaybe ), *levelIdMaybe );
-    u64 framesDrawn = 0;
     f64 sinceLook = 0;
-    bool cursorLocked = false;
-    int exitCode = 0;
-    platform.Run( [&]( f64 elapsed ) {
+    const auto playedMaybe = ( *playerMaybe )->TryPlay( arguments.mPlay, [&]( f64 elapsed ) {
         // The project's files looked at now and then: what changed imported
         // and reloaded, the game going on.
         sinceLook += elapsed;
-        if ( sinceLook > 0.5 )
+        if ( sinceLook <= 0.5 )
+            return;
+        sinceLook = 0;
+        if ( const auto lookMaybe = project.TryRefresh() )
         {
-            sinceLook = 0;
-            if ( const auto lookMaybe = project.TryRefresh() )
-            {
-                Report( *lookMaybe );
-                for ( const AssetPath& path : lookMaybe->mImported )
-                    if ( auto reloadedMaybe = assets.TryReload( path ); not reloadedMaybe )
-                        LogError( "{}", reloadedMaybe.error() );
-            }
+            Report( *lookMaybe );
+            for ( const AssetPath& path : lookMaybe->mImported )
+                if ( auto reloadedMaybe = assets.TryReload( path ); not reloadedMaybe )
+                    LogError( "{}", reloadedMaybe.error() );
         }
-        UiWorld& ui = world->Get<UiWorld>();
-        ui.SetScreen( window.Size() );
-        for ( const InputEvent& event : platform.Poll() )
-        {
-            audio->Resume();
-            // The cursor held for a camera, hidden: its pointer presses
-            // nothing of the UI.
-            const bool held = world->Get<Game>().CursorLocked() and
-                              ( holds_alternative<MouseMove>( event ) or holds_alternative<MouseDown>( event ) or
-                                holds_alternative<MouseUp>( event ) );
-            if ( not held and ui.Take( event ) )
-                continue;
-            input.Handle( event );
-        }
-        world->Frame( elapsed );
-        app.GetJobs().RunMainQueue();
-        if ( const auto levelIdMaybe = world->Get<Game>().TakeLevelAsked() )
-        {
-            if ( auto levelMaybe =
-                     TryLoadLevel( project.GetFiles(), app.GetComponentTypes(), project.GetCatalog(), *levelIdMaybe ) )
-            {
-                // The world that asked goes first: the new one's sounds and
-                // scripts are the only ones.
-                world.reset();
-                world = makeWorld( std::move( *levelMaybe ), *levelIdMaybe );
-            }
-            else
-                LogError( "game.load_level: {}", levelMaybe.error() );
-        }
-        const Game& gameState = world->Get<Game>();
-        if ( gameState.CursorLocked() != cursorLocked )
-        {
-            cursorLocked = gameState.CursorLocked();
-            window.SetCursorLocked( cursorLocked );
-        }
-
-        if ( not gpu )
-        {
-            auto finishedMaybe = startup->TryFinish();
-            if ( not finishedMaybe )
-                return true;
-            if ( not *finishedMaybe )
-            {
-                LogError( "{}", finishedMaybe->error() );
-                exitCode = 1;
-                return false;
-            }
-            gpu = std::move( **finishedMaybe );
-            renderer = CreateScope<Renderer>( *gpu, assets );
-        }
-        gpu->Poll();
-        GpuSurface& surface = *gpu->TrySurface();
-        surface.Resize( window.PixelSize() );
-        const RenderScene& scene = world->Get<RenderScene>();
-        const bool last = arguments.mFrames and framesDrawn + 1 >= *arguments.mFrames;
-        if ( auto viewMaybe = surface.TryAcquire(); viewMaybe and not scene.mCameras.empty() )
-        {
-            renderer->Draw(
-                view, scene, scene.mCameras.front(),
-                RenderTarget{ .mView = viewMaybe->Get(), .mSize = surface.Size(), .mFormat = surface.ViewFormat() },
-                world->Get<UiScene>() );
-            surface.Present();
-            ++framesDrawn;
-            // The last frame again, into a texture that can be read back.
-            if ( last and not arguments.mScreenshot.empty() )
-            {
-                const GpuTexture shot(
-                    *gpu, GpuTextureOptions{ .mSize = surface.Size(),
-                                             .mMips = 1,
-                                             .mFormat = WGPUTextureFormat_RGBA8UnormSrgb,
-                                             .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc,
-                                             .mLabel = "screenshot" } );
-                renderer->Draw( view, scene, scene.mCameras.front(),
-                                RenderTarget{ .mView = shot.View(), .mSize = shot.Size(), .mFormat = shot.Format() },
-                                world->Get<UiScene>() );
-                if ( const auto pixelsMaybe = gpu->TryReadRgba8( shot ) )
-                {
-                    ofstream( PathFromUtf8( arguments.mScreenshot ), ios::binary )
-                        << EncodePng( *pixelsMaybe, shot.Size() );
-                    LogInfo( "{} written", arguments.mScreenshot );
-                }
-                else
-                    LogError( "screenshot: {}", pixelsMaybe.error() );
-            }
-        }
-        else if ( scene.mCameras.empty() )
-        {
-            // No camera: nothing to see, and nothing to wait for.
-            ++framesDrawn;
-            this_thread::sleep_for( chrono::milliseconds( 10 ) );
-        }
-        else
-            this_thread::sleep_for( chrono::milliseconds( 10 ) );
-        if ( arguments.mFrames and framesDrawn >= *arguments.mFrames )
-            return false;
-        return not platform.QuitRequested() and not gameState.QuitAsked();
     } );
-    return exitCode;
+    if ( not playedMaybe )
+        LogError( "{}", playedMaybe.error() );
+    return playedMaybe ? 0 : 1;
 }

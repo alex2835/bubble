@@ -7,6 +7,7 @@
 #include "bubble/editor/material_preview.hpp"
 #include "bubble/editor/panel.hpp"
 #include "bubble/editor/play_session.hpp"
+#include "bubble/import/game_build.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/stream.hpp"
 #include "bubble/ui/ui.hpp"
@@ -51,7 +52,8 @@ Editor::Editor( EditorProject& project,
       mRenderer( renderer ),
       mScene( project ),
       mInspector( project ),
-      mAssets( project, std::move( open ) ),
+      mOpen( std::move( open ) ),
+      mAssets( project, mOpen ),
       mViewport( project, gpu, renderer ),
       mPreferencesPanel( preferences ),
       mProjectSettings( project ),
@@ -418,6 +420,20 @@ void Editor::MenuItem( const char* label, const char* keys, string_view op )
         ImGui::SetTooltip( "%s", pollMaybe.error().c_str() );
 }
 
+void Editor::BuildItem()
+{
+    constexpr string_view cBuild = "project.build";
+    const auto pollMaybe = mProject.GetOperators().TryPoll( mProject.GetWorkspace(), cBuild );
+    const auto rootMaybe = mProject.TryRoot();
+    // Its folder shown when it is there: what ships is all in it.
+    if ( ImGui::MenuItem( "Build Game", nullptr, false, pollMaybe.has_value() ) and mProject.Run( cBuild ) and
+         rootMaybe )
+        mOpen( GameFolderOf( *rootMaybe ) );
+    if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+        ImGui::SetTooltip( "%s", pollMaybe ? "The project as a game to give away: a folder with its .exe and its data"
+                                           : pollMaybe.error().c_str() );
+}
+
 void Editor::Menu()
 {
     if ( not ImGui::BeginMainMenuBar() )
@@ -429,6 +445,8 @@ void Editor::Menu()
             Save();
         if ( ImGui::MenuItem( "Save As...", nullptr, false, TryActiveTitle().has_value() ) )
             mAskSaveAs = true;
+        ImGui::Separator();
+        BuildItem();
         ImGui::Separator();
         if ( ImGui::MenuItem( "Close Project" ) )
             mCloseWanted = true;

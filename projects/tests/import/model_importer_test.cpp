@@ -116,7 +116,7 @@ TEST_CASE( "A model that will not import, and settings that are wrong, say why" 
                .ends_with( "settings.lods: 1.5 is not a share between 0 and 1" ) );
     CHECK( TryImport( cCube, R"({ "flip": true })" )
                .error()
-               .ends_with( "settings.flip: not a field (fields: lods, scale, root_motion)" ) );
+               .ends_with( "settings.flip: not a field (fields: lods, scale, root_motion, materials)" ) );
     CHECK( TryImport( "v 1 2 3\n" ).error().starts_with( "models/a.obj: " ) );
     vector<string> extensions;
     for ( const Importer& importer : ModelImporters() )

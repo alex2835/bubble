@@ -35,7 +35,8 @@ public:
                     bool trusted,
                     WGPUBindGroupLayout frame,
                     WGPUBindGroupLayout objects,
-                    WGPUBindGroupLayout skyLight );
+                    WGPUBindGroupLayout skyLight,
+                    u32 samples );
 
     // Takes the check's answer when it has come.
     State Poll();
@@ -76,13 +77,15 @@ struct GpuMaterial
 class GpuMaterials
 {
 public:
-    // Everything given outlives it.
+    // Everything given outlives it; `samples` are of a pixel, in the pass
+    // materials draw in.
     GpuMaterials( Gpu& gpu,
                   AssetRegistry& assets,
                   GpuAssets& gpuAssets,
                   WGPUBindGroupLayout frame,
                   WGPUBindGroupLayout objects,
-                  WGPUBindGroupLayout skyLight );
+                  WGPUBindGroupLayout skyLight,
+                  u32 samples );
     ~GpuMaterials();
     GpuMaterials( const GpuMaterials& ) = delete;
     GpuMaterials& operator=( const GpuMaterials& ) = delete;
@@ -150,6 +153,7 @@ private:
     WGPUBindGroupLayout mFrameLayout;
     WGPUBindGroupLayout mObjectsLayout;
     WGPUBindGroupLayout mSkyLightLayout;
+    u32 mSamples = 1;
     u64 mFrame = 0;
     u32 mGenerations = 0;
 

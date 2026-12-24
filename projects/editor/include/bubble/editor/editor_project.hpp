@@ -59,7 +59,7 @@ public:
     // "level" for a level, nothing for a file no importer takes.
     string_view KindOf( const AssetPath& path ) const;
     // What the last import of `path` said was wrong with it; nothing when it
-    // imported, or has not been tried.
+    // imported, or has not been tried. The file and the line first.
     OptRef<const string> TryErrorOf( const AssetPath& path ) const;
     // The project's folder on disk; nothing for one in memory.
     OptRef<const OsPath> TryRoot() const;
@@ -78,20 +78,20 @@ private:
     // play.start, play.stop, play.pause, play.step: the game is the
     // project's, not the workspace's.
     void AddPlayOperators();
+    // project.build: the game that ships made of the project's files.
+    void AddBuildOperator();
     expected<void, string> TryStart( AudioDevice& audio );
     // How scripts are checked with the settings' actions; the declarations
     // written under .bubble too, for a language server.
     expected<ScriptCheck, string> TryScriptCheck();
     void FollowSettings();
-    // What a refresh said: logged, and kept by file.
+    // What a refresh said, logged.
     void Report( const ProjectRefresh& refresh );
 
     ProjectSettings mSettings;
     // project.bubble as it was last read.
     string mSettingsText;
     opt<OsPath> mRootMaybe;
-    // By path: the error of each file that would not import last time.
-    hmap<string, string> mErrors;
     // Before the registry, whose loads it finishes as it goes.
     App mApp;
     ProjectAssets mProject;

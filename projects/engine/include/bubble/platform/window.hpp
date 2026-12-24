@@ -67,6 +67,9 @@ public:
     // Windows' settings - and its density - a Retina screen - together.
     f32 Scale() const;
     void SetTitle( const string& title );
+    // The whole display, no border, at the display's own size; back to the
+    // window it was.
+    void SetFullscreen( bool fullscreen ) const;
     // Held: the cursor hidden and kept in the window, the mouse's moves
     // still coming - a camera the mouse turns. A browser holds it only after
     // a click on the page.

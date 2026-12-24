@@ -1,10 +1,27 @@
 #include "bubble/core/profile.hpp"
 #include "bubble/scripts/script_runtime.hpp"
 
-// Coroutines of instances: start( fn ), wait, wait_until, and the tick
-// that resumes them.
+// Coroutines of instances: start( fn ), wait, wait_until, tween, and the
+// tick that resumes them.
 namespace bubble
 {
+opt<f64> ScriptRuntime::TryEase( string_view ease, f64 share )
+{
+    const f64 left = 1.0 - share;
+    if ( ease == "linear" )
+        return share;
+    if ( ease == "in" )
+        return share * share * share;
+    if ( ease == "out" )
+        return 1.0 - left * left * left;
+    if ( ease == "in_out" )
+        return share < 0.5 ? 4.0 * share * share * share : 1.0 - 4.0 * left * left * left;
+    // Past the end by a tenth, then back to it.
+    if ( ease == "back" )
+        return 1.0 - 2.70158 * left * left * left + 1.70158 * left * left;
+    return nullopt;
+}
+
 void ScriptRuntime::Start( ScriptInstanceHandle instanceHandle, const LuaFunction& fn, const LuaRest& args )
 {
     const LuaThread thread = mLua.NewThread( fn );
@@ -78,6 +95,27 @@ void ScriptRuntime::TickInstance( ScriptInstanceHandle instanceHandle, f32 dt )
                 break;
             }
             ready = polledMaybe->Truthy();
+        }
+        else if ( const auto tweenMaybe = task.mWait.TryAs<LuaTable>() )
+        {
+            LuaTable tween = *tweenMaybe;
+            const f64 seconds = tween["seconds"].TryAs<f64>().value_or( 0.0 );
+            const f64 gone = tween["gone"].TryAs<f64>().value_or( 0.0 ) + dt;
+            tween["gone"] = gone;
+            // Its last call is the whole way, to the bit.
+            ready = gone >= seconds;
+            const string ease = tween["ease"].TryAs<string>().value_or( "" );
+            const f64 share = ready ? 1.0 : TryEase( ease, gone / seconds ).value_or( 1.0 );
+            expected<LuaValue, ScriptError> steppedMaybe;
+            {
+                const CurrentScope scope( *this, instanceHandle );
+                steppedMaybe = ( *tween["step"].TryAs<LuaFunction>() )( share );
+            }
+            if ( not steppedMaybe )
+            {
+                Fail( instanceHandle, steppedMaybe.error() );
+                break;
+            }
         }
         if ( ready )
             Resume( instanceHandle, task.mThread, {} );

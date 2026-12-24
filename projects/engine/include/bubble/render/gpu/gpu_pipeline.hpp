@@ -57,6 +57,10 @@ struct GpuPipelineOptions
     // Over what is there by the fragment's alpha, which it does not
     // premultiply.
     bool mBlend = false;
+    // It does: it says apart what it adds and - its alpha - what it hides.
+    bool mPremultiplied = false;
+    // Of a pixel, as its pass's targets have them.
+    u32 mSamples = 1;
 };
 
 GpuRenderPipelineHandle CreateRenderPipeline( const Gpu& gpu, const GpuPipelineOptions& options );

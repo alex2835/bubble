@@ -32,11 +32,13 @@ ImU32 FadedAccent( f32 alpha )
     return ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, alpha ) );
 }
 
-// The selection's boxes in the accent.
+// The line around what is selected: the accent, lighter, to stand out of any
+// picture.
 Color SelectedColor()
 {
     const ImVec4 accent = EditorColor::Accent();
-    return Color{ .mR = accent.x, .mG = accent.y, .mB = accent.z, .mA = 1.0f };
+    const auto lighter = []( f32 channel ) { return channel + ( 1.0f - channel ) * 0.35f; };
+    return Color{ .mR = lighter( accent.x ), .mG = lighter( accent.y ), .mB = lighter( accent.z ), .mA = 1.0f };
 }
 constexpr Color cCollider{ .mR = 0.35f, .mG = 1.0f, .mB = 0.45f, .mA = 1.0f };
 constexpr Color cLight{ .mR = 1.0f, .mG = 0.9f, .mB = 0.4f, .mA = 1.0f };
@@ -459,6 +461,7 @@ void Viewport::Helpers( Document& document, World& world )
     DebugDraw& draw = world.Get<DebugDraw>();
     mBoxes.clear();
     mAllBoxes.clear();
+    vector<Entity> outlined;
     // The models of what is selected and of what is under it, as the last
     // frame drew them.
     for ( const RenderItem& item : world.Get<RenderScene>().mItems )
@@ -472,9 +475,11 @@ void Viewport::Helpers( Document& document, World& world )
         } );
         if ( not shown )
             continue;
-        draw.Box( item.mWorld, modelMaybe->mMin, modelMaybe->mMax, SelectedColor() );
+        outlined.push_back( item.mEntity );
         mBoxes.emplace_back( item.mEntity, BoundsOf( item.mWorld, modelMaybe->mMin, modelMaybe->mMax ) );
     }
+
+    mView.SetOutlined( std::move( outlined ), SelectedColor(), 3.0f );
 
     // The screen UI's elements where they were laid out over the picture.
     mUiBoxes.clear();
@@ -1124,6 +1129,7 @@ void Viewport::Draw( World& world, const EditorCamera& camera )
     RenderScene& scene = world.Get<RenderScene>();
     if ( mPlayed )
     {
+        mView.SetOutlined( {}, Color() );
         // Through the game's first camera, as bubble_runner shows it; the
         // editor's while it has none.
         mRenderer.Draw(

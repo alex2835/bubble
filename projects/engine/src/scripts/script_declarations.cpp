@@ -186,6 +186,9 @@ string WriteScriptDeclarations( App& app, const ScriptLabels& labels )
            "declare function start<A...>(fn: (A...) -> (), ...: A...): ()\n"
            "declare function wait(seconds: number?): ()\n"
            "declare function wait_until(condition: () -> boolean): ()\n"
+           "-- Waits `seconds`, calling `step` each fixed step with how far along it is, 1 the last time.\n"
+           "declare function tween(seconds: number, step: (share: number) -> (), "
+           "ease: (\"linear\" | \"in\" | \"out\" | \"in_out\" | \"back\")?): ()\n"
            "declare function on<A...>(event: string, fn: (A...) -> ()): ()\n"
            "declare function emit(event: string, ...: unknown): ()\n";
 

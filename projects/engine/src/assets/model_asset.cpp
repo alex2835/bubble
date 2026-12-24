@@ -8,7 +8,7 @@ namespace bubble
 namespace
 {
 constexpr string_view cMagic = "BMDL";
-constexpr u32 cVersion = 3;
+constexpr u32 cVersion = 4;
 // Position, normal, texture coordinate.
 constexpr u64 cVertexBytes = 8 * 4;
 // Four joints as two u32s, four weights.
@@ -65,6 +65,7 @@ string WriteModelAsset( const ModelAsset& model )
     for ( const ModelMesh& mesh : model.mMeshes )
     {
         out.Text( mesh.mMaterial );
+        out.Text( mesh.mMaterialId.ToString() );
         out.U32( static_cast<u32>( mesh.mVertices.size() ) );
         for ( const ModelVertex& vertex : mesh.mVertices )
         {
@@ -127,11 +128,14 @@ expected<ModelAsset, string> TryReadModelAsset( string_view bytes )
     {
         ModelMesh mesh;
         const auto materialMaybe = reader.TryText();
-        const auto verticesMaybe = reader.TryU32();
+        const auto ownMaybe = materialMaybe ? reader.TryText() : nullopt;
+        const auto ownIdMaybe = ownMaybe ? AssetId::TryParse( *ownMaybe ) : nullopt;
+        const auto verticesMaybe = ownIdMaybe ? reader.TryU32() : nullopt;
         // A count past what is left is no model, and nothing to reserve.
         if ( not materialMaybe or not verticesMaybe or *verticesMaybe * cVertexBytes > reader.Left() )
             return cutShort();
         mesh.mMaterial = string( *materialMaybe );
+        mesh.mMaterialId = *ownIdMaybe;
         mesh.mVertices.resize( *verticesMaybe );
         for ( ModelVertex& vertex : mesh.mVertices )
         {

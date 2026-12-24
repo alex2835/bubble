@@ -118,6 +118,18 @@ expected<OsPath, string> Platform::TrySaveFolder( string_view game ) const
     return path;
 }
 
+OsPath Platform::ExecutableFolder()
+{
+    // SDL's own string, kept by it.
+    const char* folder = SDL_GetBasePath();
+    return folder == nullptr ? OsPath() : PathFromUtf8( folder );
+}
+
+void Platform::ShowError( const string& title, const string& text )
+{
+    SDL_ShowSimpleMessageBox( SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr );
+}
+
 expected<Window, string> Platform::TryOpenWindow( const WindowOptions& options )
 {
     SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;

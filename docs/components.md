@@ -391,6 +391,61 @@ What the game is seen through: the first one in the level. It looks down -Z.
 | `near` | number | 0.1 | Meters: nothing nearer is drawn |
 | `far` | number | 1000 | Meters: nothing farther is drawn |
 
+### post_process
+
+What the picture goes through before the screen: exposure, the glow of bright things, colors. The level's first counts, and with none the picture is as it was drawn.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `exposure` | number | 0 | In stops: 1 is twice as bright, -1 half as bright |
+| `bloom` | number | 0.3 | How strong the glow around bright things is; 0 none, which is cheaper |
+| `bloom_threshold` | number | 1 | How bright a thing glows from: 1 is a white wall in full light, 0 makes everything glow |
+| `contrast` | number | 1 | 1 as it is; more, light is lighter and dark is darker |
+| `saturation` | number | 1 | 1 as it is, 0 black and white |
+| `vignette` | number | 0 | How dark the picture's corners are; 0 not at all |
+
+### particles
+
+Small pictures born at the entity and gone in a moment: smoke, sparks, fire, dust. They fly along its +Y and touch nothing.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `playing` | on or off | on | New ones are born; turned off, those there live on, and turned on again it begins anew |
+| `rate` | number | 20 | How many a second |
+| `burst` | whole number | 0 | How many at once as it begins: a blast |
+| `duration` | number | 0 | For how many seconds they are born; 0 for ever. In the editor it begins again when all are gone |
+| `most` | whole number | 500 | Never more than this at a time |
+| `lifetime` | number | 1.5 | How many seconds one lives |
+| `lifetime_spread` | number | 0.3 | How much one's lifetime differs: a share of it, more or less |
+| `shape` | `point`, `box`, `sphere` | `point` | Where they are born: at the entity, or anywhere in a box or a sphere |
+| `shape_size` | vector | 1, 1, 1 | The box's or the sphere's size across, in meters |
+| `spread` | angle | 20.05° | How far from the entity's +Y they fly: 0 a jet, 180 every way |
+| `speed` | number | 2 | How fast they are born, in meters a second |
+| `speed_spread` | number | 0.3 | How much one's speed differs: a share of it, more or less |
+| `acceleration` | vector | 0, 0, 0 | Meters a second, each second, in the world: 0, -9.8, 0 falls, 0, 1, 0 rises like smoke |
+| `drag` | number | 0 | How quickly the air stops them: 1 leaves a third of the speed after a second |
+| `follow` | on or off | off | They move with the entity; off, it leaves them behind as a trail |
+| `texture` | texture asset |  | The picture; none is a soft round spot |
+| `columns` | whole number | 1 | Pictures across, when the texture is a sheet of several: they are played through a life |
+| `rows` | whole number | 1 | Pictures down the sheet |
+| `size_start` | number | 0.2 | Meters across when born |
+| `size_end` | number | 0.4 | Meters across at the end of a life |
+| `color_start` | color | 1, 1, 1, 1 | When born; the picture is multiplied by it |
+| `color_end` | color | 1, 1, 1, 0 | At the end of a life: with no opacity, one fades out |
+| `fade_in` | number | 0.1 | The share of a life one appears in; 0 at once |
+| `intensity` | number | 1 | How bright: over 1 it glows, with post_process.bloom |
+| `spin` | angle | 0° | How fast one turns at most, a second, either way; 0 keeps them upright |
+| `stretch` | number | 0 | Drawn out along its flight by this many seconds of it: 0.05 makes streaks of sparks |
+| `glow` | on or off | off | Adds its light to what is behind instead of hiding it: fire, sparks |
+| `lit` | on or off | off | The world's lights and shadows fall on it: smoke, dust. Off, it is as bright anywhere, and cheaper |
+
+In scripts besides:
+
+```
+function emit(self, count: number): ()
+count: number
+```
+
 ### model
 
 A model drawn where the entity is.
@@ -398,7 +453,7 @@ A model drawn where the entity is.
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
 | `asset` | model asset |  | The model's file: .glb, .gltf, .fbx, .obj |
-| `materials` | list, each a material asset |  | One for each of its meshes, in order; an empty one is the standard material |
+| `materials` | list, each a material asset |  | One for each of its meshes, in order; an empty one is the model's own, or the standard material |
 | `tint` | color | 1, 1, 1, 1 | Its colors are multiplied by it |
 | `casts_shadows` | on or off | on | Off, light goes through it: a lamp's shade |
 
@@ -462,6 +517,19 @@ A box the sky's light does not fill: a room, a cave. A smaller zone inside a lar
 | `light` | number | 0 | How much of the sky's light is let in: 0 none |
 | `color` | color | 0.2, 0.2, 0.22, 1 | Its own light, from all around, so shade is not black |
 | `fade` | number | 0.5 | How far outside the box, in meters, the sky is back in full |
+
+### fog
+
+Fog over the whole level: what is far takes its color. The level's first counts.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `color` | color | 0.68, 0.76, 0.84, 1 | What is far away turns into it; near the sky's horizon looks natural |
+| `density` | number | 0.02 | How much a meter of it hides: 0.01 leaves a third of what is 100 meters away, 0.1 of what is 10 away |
+| `height` | number | 0 | Up to this height, in meters along Y, it is as thick as density says; thinner over it |
+| `falloff` | number | 0.1 | How quickly it thins over its height, a share a meter; 0 is as thick everywhere |
+| `start` | number | 0 | Meters from the camera that stay clear |
+| `sky` | number | 1 | How much of it covers the sky: 0 leaves it clear |
 
 ## Callbacks
 

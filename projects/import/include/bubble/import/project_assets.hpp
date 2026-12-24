@@ -2,6 +2,7 @@
 #include "bubble/assets/asset_catalog.hpp"
 #include "bubble/import/importer.hpp"
 #include "bubble/import/project_files.hpp"
+#include "bubble/types/opt_ref.hpp"
 
 namespace bubble
 {
@@ -52,6 +53,12 @@ public:
     // those whose key it changed.
     void ReplaceImporter( Importer importer );
 
+    // What was wrong with the source at `path` the last time it was tried,
+    // its path first; nothing for one that imported.
+    OptRef<const string> TryErrorOf( const AssetPath& path ) const;
+    // Of every source, in the order of their paths.
+    vector<string> Errors() const;
+
     // The same object for as long as this lives - the registry and the
     // workspace hold it - with the entries a refresh finds.
     AssetCatalog& GetCatalog() { return mCatalog; }
@@ -66,5 +73,6 @@ private:
     AssetCatalog mCatalog;
     // As the last look listed them; none before the first.
     opt<hmap<AssetPath, u64>> mStampsMaybe;
+    hmap<AssetPath, string> mErrors;
 };
 }

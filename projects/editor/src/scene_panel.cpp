@@ -112,6 +112,25 @@ opt<OperatorCall> TryDropCall( const Scene& scene, span<const Entity> dragged, E
     return OperatorCall{ .mId = "entity.move", .mArgs = Json( std::move( members ) ) };
 }
 
+AssetPath NewPrefabPath( const ProjectFiles& files, const Scene& scene, Entity entity, string_view folder )
+{
+    // What a file's name cannot have, and an entity's may.
+    string stem = NameOf( scene, entity ).String();
+    for ( char& c : stem )
+        if ( string_view( "<>:\"\\|?*" ).find( c ) != string_view::npos or static_cast<u8>( c ) < 0x20 )
+            c = '_';
+    // Nor may it end so on Windows, nor start as a hidden one.
+    while ( stem.ends_with( '.' ) or stem.ends_with( ' ' ) )
+        stem.pop_back();
+    if ( stem.empty() or stem.starts_with( '.' ) )
+        stem = "prefab";
+    const string base = format( "{}{}{}", folder, folder.empty() ? "" : "/", stem );
+    AssetPath path = *AssetPath::TryFrom( base + ".prefab" );
+    for ( int number = 2; files.TryRead( path ); ++number )
+        path = *AssetPath::TryFrom( format( "{}_{}.prefab", base, number ) );
+    return path;
+}
+
 ScenePanel::ScenePanel( EditorProject& project ) : mProject( project )
 {
 }
@@ -339,6 +358,20 @@ void ScenePanel::RowMenu( Document& document, Entity entity )
     ImGui::Separator();
     MenuItem( "Group", "Ctrl+G", "entity.group" );
     MenuItem( "Ungroup", nullptr, "entity.ungroup", EntityJson( scene, "entity", entity ) );
+    if ( not scene.Has<PrefabLink>( entity ) and not document.TryPrefabNodes() )
+    {
+        ImGui::Separator();
+        if ( ImGui::MenuItem( "Create Prefab" ) )
+        {
+            Json args = EntityJson( scene, "entity", entity );
+            args.TryAs<Json::Object>()->push_back( Json::Member{
+                .mKey = "path",
+                .mValue = Json( NewPrefabPath( mProject.GetFiles(), scene, entity, cPrefabFolder ).String() ) } );
+            Run( "prefab.create", args );
+        }
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "A .prefab of it in %s/, this one its first instance", cPrefabFolder );
+    }
     if ( const auto instanceMaybe = scene.TryGet<PrefabInstance>( entity ) )
     {
         ImGui::Separator();

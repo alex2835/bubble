@@ -37,9 +37,10 @@ enum class AssetsView : u8
 // The panel of the project's files: its folders, the files of the one
 // picked - as tiles or rows, their kinds, a file that would not import
 // marked with why -, a file dragged out to a field, the tree or the
-// viewport. A level or a
-// prefab opens as a document at a double click; anything else as the
-// system opens it. New assets from templates, new folders, renaming in place
+// viewport, an
+// entity of the tree dropped in made a prefab there. A level or a prefab
+// opens as a document at a double click; anything else as the system opens
+// it. New assets from templates, new folders, renaming in place
 // and deleting through the asset operators.
 class AssetsPanel
 {
@@ -93,6 +94,9 @@ private:
     void BackgroundMenu();
     void Rename( const string& path );
     void DeleteDialog();
+    // What the last item - a folder, the files' own space - takes dropped on
+    // it: a file moves to `folder`, entities of the tree become prefabs there.
+    void TakeDrop( const string& folder );
     void New( string_view stem, string_view extension );
     void Open( const string& path );
     bool Run( string_view op, const Json& args );

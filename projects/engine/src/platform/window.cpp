@@ -51,6 +51,11 @@ void Window::SetTitle( const string& title )
     SDL_SetWindowTitle( mWindow, title.c_str() );
 }
 
+void Window::SetFullscreen( bool fullscreen ) const
+{
+    SDL_SetWindowFullscreen( mWindow, fullscreen );
+}
+
 void Window::SetCursorLocked( bool locked ) const
 {
     SDL_SetWindowRelativeMouseMode( mWindow, locked );

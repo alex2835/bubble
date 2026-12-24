@@ -38,7 +38,7 @@ GpuRenderPipelineHandle CreateRenderPipeline( const Gpu& gpu, const GpuPipelineO
     }
 
     WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
-    blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+    blend.color.srcFactor = options.mPremultiplied ? WGPUBlendFactor_One : WGPUBlendFactor_SrcAlpha;
     blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
     blend.color.operation = WGPUBlendOperation_Add;
     blend.alpha.srcFactor = WGPUBlendFactor_One;
@@ -73,6 +73,7 @@ GpuRenderPipelineHandle CreateRenderPipeline( const Gpu& gpu, const GpuPipelineO
     descriptor.primitive.topology = options.mTopology;
     descriptor.primitive.frontFace = WGPUFrontFace_CCW;
     descriptor.primitive.cullMode = options.mCullMode;
+    descriptor.multisample.count = options.mSamples;
     descriptor.depthStencil = options.mDepth ? &depth : nullptr;
     descriptor.fragment = options.mFragmentEntry.empty() ? nullptr : &fragment;
     // The pipeline keeps its layout; ours goes when this returns.

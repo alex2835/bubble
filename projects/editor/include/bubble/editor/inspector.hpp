@@ -74,6 +74,9 @@ public:
     // Whether a field was last shown told apart: a prop the scene sets, a
     // field an instance has otherwise than its prefab.
     bool Marked( string_view field ) const { return mMarked.contains( string( field ) ); }
+    // Whether a field was last shown as one the entities selected have
+    // different values of.
+    bool Mixed( string_view field ) const { return mMixed.contains( string( field ) ); }
 
 private:
     // A field's row as it is shown: its label, its path in the component,
@@ -85,11 +88,17 @@ private:
         Name mComponent;
         bool mSet = false;
         bool mProp = false;
+        // Others selected have another value of it.
+        bool mMixed = false;
     };
 
     void NameRow( Document& document, Entity entity );
     void Component( Document& document, Entity entity, const ComponentTypes::Type& type );
     void ReflectedFields( const Scene& scene, Name component, const MetaAny& owner, const string& prefix );
+    // Whether one of the others selected has `component` with another value
+    // at `path`, the name of its script's prop when it is one.
+    bool Differs( const Scene& scene, Name component, const string& path, const Value& value ) const;
+    bool PropDiffers( const Scene& scene, const AssetId& scriptId, const ScriptProp& prop, const Value& value ) const;
     void ScriptProps( const Scene& scene, const Value& overrides, const AssetId& scriptId );
     void AddComponent( Document& document, Entity entity );
 
@@ -115,8 +124,13 @@ private:
     // its default.
     void Label( const Scene& scene, const Row& row, const FieldInfo& info );
     bool Leaf( const Scene& scene, const Row& row, Value& value, ValueKind kind, const FieldInfo& info );
+    // After the label of a field that is not one value for all selected.
+    void MixedMark( const Row& row );
     void Shown( const string& field );
     bool AssetPicker( const string& path, AssetId& asset, const char* kind );
+    // A model's own materials, as its .import names them, each to choose;
+    // none yet, the file's to take out.
+    void ModelMaterials( const string& path, const Json& settings );
     bool EntityField( const Scene& scene, const string& path, EntityPath& entity );
     // After an editing widget: its step opened as it is taken hold of.
     void Hold( bool changed );
@@ -166,6 +180,9 @@ private:
     // told apart.
     hmap<string, vec2> mWhere;
     hset<string> mMarked;
+    hset<string> mMixed;
+    // The entities selected besides the active one.
+    vector<Entity> mOthers;
     // The active entity's overrides of its prefab: "light.brightness", and
     // components it has that the prefab's node does not.
     hset<string> mOverridden;

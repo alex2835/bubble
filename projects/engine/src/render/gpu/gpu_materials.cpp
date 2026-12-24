@@ -74,7 +74,8 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                 bool trusted,
                                 WGPUBindGroupLayout frame,
                                 WGPUBindGroupLayout objects,
-                                WGPUBindGroupLayout skyLight )
+                                WGPUBindGroupLayout skyLight,
+                                u32 samples )
 {
     auto layoutMaybe = TryReflectMaterial( source, label );
     if ( not layoutMaybe )
@@ -85,7 +86,7 @@ MaterialShader::MaterialShader( Gpu& gpu,
     }
     mLayout = std::move( *layoutMaybe );
     // The material's lines first, so an error's line is its file's.
-    const string wgsl = format( "{}\n{}", source, EngineShader( "lit.wgsl" ) );
+    const string wgsl = format( "{}\n{}\n{}", source, EngineShader( "lit.wgsl" ), EngineShader( "fog.wgsl" ) );
 
     vector<WGPUBindGroupLayoutEntry> entries;
     if ( mLayout.mUniformBinding )
@@ -124,7 +125,8 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                                             .mBiasSlopeScale = 0 },
                                  .mTopology = WGPUPrimitiveTopology_TriangleList,
                                  .mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back,
-                                 .mBlend = transparent } );
+                                 .mBlend = transparent,
+                                 .mSamples = samples } );
     } );
     mState = trusted ? State::Ready : State::Waiting;
 }
@@ -157,13 +159,15 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
                             GpuAssets& gpuAssets,
                             WGPUBindGroupLayout frame,
                             WGPUBindGroupLayout objects,
-                            WGPUBindGroupLayout skyLight )
+                            WGPUBindGroupLayout skyLight,
+                            u32 samples )
     : mGpu( gpu ),
       mAssets( assets ),
       mGpuAssets( gpuAssets ),
       mFrameLayout( frame ),
       mObjectsLayout( objects ),
-      mSkyLightLayout( skyLight )
+      mSkyLightLayout( skyLight ),
+      mSamples( samples )
 {
     WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
     sampler.label = ToGpuString( "material" );
@@ -179,7 +183,7 @@ GpuMaterials::GpuMaterials( Gpu& gpu,
     mFlatNormal = OneTexel( gpu, { 128, 128, 255, 255 }, "flat normal" );
 
     mStandardShader = CreateScope<MaterialShader>( gpu, EngineShader( cStandardLabel ), cStandardLabel, true, frame,
-                                                   objects, skyLight );
+                                                   objects, skyLight, samples );
     if ( mStandardShader->Poll() == MaterialShader::State::Failed )
         throw logic_error( format( "the standard material does not keep the contract: {}", mStandardShader->Error() ) );
     const MaterialAsset none;
@@ -254,7 +258,7 @@ GpuMaterials::ShaderCopy& GpuMaterials::ShaderFor( const AssetRef<ShaderAsset>& 
     if ( not copy.mShader or copy.mVersion != shaderEntry.Version() )
     {
         copy.mShader = CreateScope<MaterialShader>( mGpu, shaderRef.TryGet()->mSource, shaderEntry.Path().View(), false,
-                                                    mFrameLayout, mObjectsLayout, mSkyLightLayout );
+                                                    mFrameLayout, mObjectsLayout, mSkyLightLayout, mSamples );
         copy.mVersion = shaderEntry.Version();
         copy.mGeneration = ++mGenerations;
     }
