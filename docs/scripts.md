@@ -212,6 +212,23 @@ end
 
 Префаб держите настройкой: тогда он загружен заранее.
 
+Созданному телу скорость можно задать сразу, той же строкой ниже. Так бросают
+камень:
+
+```luau
+local P = props { stone = asset( "prefabs/stone.prefab" ), speed = 10 }
+type Self = typeof( P ) & { entity: entity }
+
+function on_fixed_update( self: Self, dt: number )
+    if input.pressed( "action" ) then
+        local yaw = self.entity.transform.rotation.y
+        local ahead = vector.create( -math.sin( yaw ), 0, -math.cos( yaw ) )
+        local stone = spawn( self.stone, nil, self.entity.transform.position + ahead + vector.create( 0, 1.5, 0 ) )
+        stone.rigid_body.velocity = ahead * self.speed + vector.create( 0, 4, 0 )
+    end
+end
+```
+
 ## Пауза, уровни, выход
 
 ```luau

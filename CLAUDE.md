@@ -9,11 +9,14 @@ a decision changes. It also holds the stage plan: a feature waits for its
 stage, however ready it looks in the old code.
 
 The sandbox is outside the engine, `E:\projects\bubble_sand_box2`, in the
-new formats, and holds three projects: `test` - the game stages 7 to 9 are
+new formats, and holds four projects: `test` - the game stages 7 to 9 are
 checked against -, `features` - the showcase, every feature of the engine
 at a station of its own along one avenue; a feature that lands gets its
 station - and `physics` - a level for each of bodies of parts, joints, a
-vehicle, a ragdoll, and triggers with layers, written by `tools/make_physics.py [level]`. The old one, `E:\projects\bubble_sand_box`, is read only: its
+vehicle, a ragdoll, and triggers with layers, written by `tools/make_physics.py [level]` -
+and `ducks` - a small finished game, "Operation Banana": a title, three levels of stealth
+among ducks on patrol, records kept; its scripts are its own, the rest `tools/make_ducks.py`
+writes, a level there already only when named. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
 
 ## Build and test
@@ -237,7 +240,7 @@ projects/engine/include/bubble/
                               a gamepad's pad navigate a canvas with navigation); scripts' ui.focus/focused; laid out
                               in Phase::Ui
     world/                    App (one a process: Jobs, reflection, component types, modules), World (a scene and its
-                              modules: data events - added, changed, removed - delivered at the world's turns, the
+                              modules: data events - added, changed, removed - delivered at the world's turns, before a step's physics too, the
                               frame's phases in one list, FixedClock, StepBlend - the phases find what the last step moved
                               Alpha() of the way, in Transform itself, so scripts read what is drawn; back after them, what
                               they set staying; AtStep for a module that builds from the steps' own -, Services by type, Events queued - delivered

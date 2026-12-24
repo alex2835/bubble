@@ -611,7 +611,15 @@ public:
                                "drive"_n, "handbrake"_n, "brake_torque"_n, "grip"_n },
                              rewheel );
         const auto reragdoll = [this]( Entity entity ) { MarkConstraint( KeyOf( entity, Slot::Ragdoll ) ); };
-        Watch<Ragdoll>( { "active"_n, "mass"_n, "thickness"_n, "min_bone"_n, "swing"_n, "twist"_n }, reragdoll );
+        Watch<Ragdoll>( { "mass"_n, "thickness"_n, "min_bone"_n, "swing"_n, "twist"_n }, reragdoll );
+        // One already on, its bones made before this was told - a script
+        // pushed it, or asked a ray -, falls on as it does.
+        world.OnChanged<Ragdoll>( "active"_n, [this, reragdoll]( Entity entity ) {
+            const auto found = mRagdolls.find( entity );
+            const bool made = found != mRagdolls.end() and not found->second.mBodies.empty();
+            if ( made != mWorld.GetScene().Get<Ragdoll>( entity ).mActive )
+                reragdoll( entity );
+        } );
         world.AddStep( Phase::Transforms, [this]( f32 ) { PoseRagdolls(); } );
         const auto teleport = [this]( Entity entity ) { Teleport( entity ); };
         world.OnChanged<Transform>( "position"_n, teleport );
@@ -845,7 +853,7 @@ public:
 
     opt<CharacterState> TryCharacter( Entity entity ) override
     {
-        BuildDirty();
+        BuildAsked( entity );
         const auto found = mCharacters.find( entity );
         if ( found == mCharacters.end() )
             return nullopt;
@@ -858,7 +866,7 @@ public:
 
     bool TrySetCharacterVelocity( Entity entity, vec3 velocity ) override
     {
-        BuildDirty();
+        BuildAsked( entity );
         const auto found = mCharacters.find( entity );
         if ( found != mCharacters.end() )
             found->second->SetLinearVelocity( ToJolt( velocity ) );
@@ -882,12 +890,17 @@ public:
     {
         BuildDirty();
         const auto found = mRagdolls.find( entity );
-        if ( found == mRagdolls.end() or found->second.mBodies.empty() )
+        if ( found != mRagdolls.end() and not found->second.mBodies.empty() )
+        {
+            Push( found->second, impulse );
+            return true;
+        }
+        // Switched on a moment ago, or its model still loads: pushed once its
+        // bones are made.
+        const auto ragdollMaybe = mWorld.GetScene().TryGet<Ragdoll>( entity );
+        if ( not ragdollMaybe or not ragdollMaybe->mActive )
             return false;
-        JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
-        const RagdollState& ragdoll = found->second;
-        for ( u32 bone = 0; bone < ragdoll.mBodies.size(); ++bone )
-            bodies.AddImpulse( ragdoll.mBodies[bone], ToJolt( impulse * ragdoll.mSkeleton.mBones[bone].mShare ) );
+        mPushes[entity] += impulse;
         return true;
     }
 
@@ -931,6 +944,21 @@ private:
         // A script asking in the middle of a frame finds transforms shown on
         // their way: bodies are made where the steps have them.
         mWorld.AtStep( [this] { BuildNow(); } );
+    }
+
+    // The same, and the entity's own body or character if it has none yet: a
+    // script spawns a ball and throws it, before any module was told of it.
+    // Told then, the body is made again with the velocity it has.
+    void BuildAsked( Entity entity )
+    {
+        BuildDirty();
+        const Scene& scene = mWorld.GetScene();
+        if ( mBuilding or mBodies.contains( entity ) or mCharacters.contains( entity ) or mWaiting.contains( entity ) or
+             not scene.Alive( entity ) or
+             not( scene.Has<RigidBody>( entity ) or scene.Has<CharacterController>( entity ) ) )
+            return;
+        MarkDirty( entity );
+        BuildDirty();
     }
 
     void BuildNow()
@@ -990,6 +1018,9 @@ private:
     {
         const vec3 velocity = TryVelocity( entity ).value_or( vec3( 0.0f ) );
         const vec3 angular = TryAngularVelocity( entity ).value_or( vec3( 0.0f ) );
+        const auto walking = mCharacters.find( entity );
+        const JPH::Vec3 walked =
+            walking != mCharacters.end() ? walking->second->GetLinearVelocity() : JPH::Vec3::sZero();
         RemoveBody( entity );
         mCharacters.erase( entity );
         // Held through the build: the registry keeps a model only while
@@ -1004,7 +1035,11 @@ private:
         if ( not scene.Alive( entity ) )
             return;
         if ( const auto controllerMaybe = scene.TryGet<CharacterController>( entity ) )
+        {
             MakeCharacter( entity, *controllerMaybe );
+            if ( const auto made = mCharacters.find( entity ); made != mCharacters.end() )
+                made->second->SetLinearVelocity( walked );
+        }
         else if ( auto madeMaybe = TryMakeBody( entity ); not madeMaybe )
             LogError( "{}: {}", Describe( scene, entity ), madeMaybe.error() );
         else if ( *madeMaybe )
@@ -1068,6 +1103,7 @@ private:
         for ( auto& [entity, ragdoll] : mRagdolls )
             Unragdoll( entity, ragdoll );
         mRagdolls.clear();
+        mPushes.clear();
     }
 
     // The bones kept from colliding with `bone`: the one it swings from and
@@ -1125,6 +1161,14 @@ private:
         scene.NotifyFieldChanged( entity, "transform"_n, "rotation"_n );
     }
 
+    // Each bone by its share of the weight.
+    void Push( const RagdollState& ragdoll, vec3 impulse )
+    {
+        JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
+        for ( u32 bone = 0; bone < ragdoll.mBodies.size(); ++bone )
+            bodies.AddImpulse( ragdoll.mBodies[bone], ToJolt( impulse * ragdoll.mSkeleton.mBones[bone].mShare ) );
+    }
+
     // How far under its pelvis a ragdoll let go looks for the ground, metres.
     static constexpr f32 cGroundReach = 3.0f;
 
@@ -1154,7 +1198,10 @@ private:
             }
         }
         if ( not ragdollMaybe or not ragdollMaybe->mActive )
+        {
+            mPushes.erase( entity );
             return;
+        }
         const Ragdoll& settings = *ragdollMaybe;
         RagdollState& ragdoll = mRagdolls[entity];
         const auto modelMaybe = scene.TryGet<Model>( entity );
@@ -1248,6 +1295,11 @@ private:
             ragdoll.mJoints[bone] = *madeMaybe;
             ragdoll.mJoints[bone]->SetUserData( KeyOf( entity, static_cast<Slot>( 2 + bone ) ) );
             mSystem.AddConstraint( ragdoll.mJoints[bone] );
+        }
+        if ( const auto push = mPushes.find( entity ); push != mPushes.end() )
+        {
+            Push( ragdoll, push->second );
+            mPushes.erase( push );
         }
     }
 
@@ -1981,7 +2033,7 @@ private:
 
     opt<JPH::BodyID> TryMovingBody( Entity entity )
     {
-        BuildDirty();
+        BuildAsked( entity );
         const auto found = mBodies.find( entity );
         if ( found == mBodies.end() or
              mSystem.GetBodyInterface().GetMotionType( found->second ) == JPH::EMotionType::Static )
@@ -2231,6 +2283,8 @@ private:
     hmap<Entity, JointState> mJoints;
     hmap<Entity, VehicleState> mVehicles;
     hmap<Entity, RagdollState> mRagdolls;
+    // Of ragdolls whose bones are not made yet.
+    hmap<Entity, vec3> mPushes;
     // From a snapshot being restored: the ids of ragdolls' bones' bodies.
     hmap<u64, JPH::BodyID> mKeptBones;
     // Each wheel's vehicle: a wheel gone finds it here.

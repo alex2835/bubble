@@ -202,6 +202,40 @@ TEST_CASE( "A collider that cannot be made, or two on one entity, is said in the
                  { "/both: one collider an entity, it has box_collider, sphere_collider: the box_collider counts" } ) );
 }
 
+TEST_CASE( "A character and a body a script puts elsewhere in a step are there after it, and stay" )
+{
+    PhysicsFixture f;
+    const AssetId mover = f.AddScript( "scripts/mover.luau", R"(
+locals { steps = 0 }
+function on_fixed_update( self, dt )
+    self.steps += 1
+    if self.steps == 10 then
+        self.entity.transform.position = vector.create( 6, 0.5, 6 )
+    end
+end
+)" );
+    Scene scene;
+    PhysicsFixture::Ground( scene );
+    const Entity crate = PhysicsFixture::Crate( scene, "crate", vec3( 0.0f, 0.5f, 0.0f ) );
+    scene.Add<Script>( crate, Script{ .mAsset = mover, .mProps = Value( Value::Record{} ) } );
+    const Entity hero = PhysicsFixture::Place( scene, "hero", Transform{ .mPosition = { -5.0f, 0.5f, 0.0f } } );
+    scene.Add<CharacterController>( hero );
+    scene.Add<Script>( hero, Script{ .mAsset = mover, .mProps = Value( Value::Record{} ) } );
+    // Not where the crate goes.
+    scene.Get<Transform>( crate ).mPosition.x = -9.0f;
+    World world( f.mApp, std::move( scene ) );
+    for ( const u32 steps : { 10u, 30u } )
+    {
+        f.Steps( world, steps );
+        for ( const Entity entity : { crate, hero } )
+        {
+            const vec3 position = PhysicsFixture::PositionOf( world, entity );
+            CHECK( position.x > 4.0f );
+            CHECK( position.z > 4.0f );
+        }
+    }
+}
+
 TEST_CASE( "Scripts read and set velocities, push bodies, ask rays and hear collisions" )
 {
     PhysicsFixture f;
@@ -374,6 +408,44 @@ end
     // Stacked ten high at most, each on the one below.
     CHECK( highest < 12.0f );
     CHECK( ranges::count( f.TakeRecorded(), "up"s ) == 100 );
+}
+
+TEST_CASE( "A script throws a ball and sends a character off as it spawns them" )
+{
+    PhysicsFixture f;
+    f.Add( "prefabs/ball.prefab", R"({ "version": 1, "next_id": 1, "root": { "id": 0,
+        "components": { "transform": {}, "sphere_collider": {}, "rigid_body": { "gravity_scale": 0 } } } })",
+           cPrefabKind );
+    f.Add( "prefabs/walker.prefab", R"({ "version": 1, "next_id": 1, "root": { "id": 0,
+        "components": { "transform": {}, "character_controller": {} } } })",
+           cPrefabKind );
+    const AssetId thrower = f.AddScript( "scripts/thrower.luau", R"(
+local P = props { ball = asset( "prefabs/ball.prefab" ), walker = asset( "prefabs/walker.prefab" ) }
+locals { thrown = false }
+function on_fixed_update( self, dt )
+    if self.thrown then return end
+    self.thrown = true
+    local ball = spawn( self.ball, nil, vector.create( 0, 5, 0 ) )
+    ball.rigid_body.velocity = vector.create( 6, 0, 0 )
+    ball.rigid_body:apply_impulse( vector.create( 0, 0, 3 ) )
+    local walker = spawn( self.walker, nil, vector.create( 0, 9, 0 ) )
+    walker.character_controller.velocity = vector.create( 0, 0, 4 )
+end
+)" );
+    Scene scene;
+    const Entity hand = PhysicsFixture::Place( scene, "hand", Transform{} );
+    scene.Add<Script>( hand, Script{ .mAsset = thrower, .mProps = Value( Value::Record{} ) } );
+    const LogWatch log;
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 61 );
+    for ( const LogEntry& entry : log.Entries() )
+        CHECK_MESSAGE( entry.mLevel != LogLevel::Error, entry.mText );
+    REQUIRE( world.GetScene().EntitiesWith<RigidBody>().size() == 1 );
+    const vec3 thrown = PhysicsFixture::PositionOf( world, world.GetScene().EntitiesWith<RigidBody>().front() );
+    CHECK( thrown.x > 5.0f );
+    CHECK( thrown.z > 2.5f );
+    const vec3 sent = PhysicsFixture::PositionOf( world, world.GetScene().EntitiesWith<CharacterController>().front() );
+    CHECK( sent.z > 3.5f );
 }
 
 TEST_CASE( "Spawning what is not a prefab is the script's error, naming it" )

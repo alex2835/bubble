@@ -133,6 +133,9 @@ void World::StepOnce()
     mInStep = true;
     DeliverDataEvents();
     Run( Phase::FixedUpdate, dt );
+    // What scripts changed is told before the physics steps: a character put
+    // elsewhere is there, not written back to where its body still was.
+    DeliverDataEvents();
     Run( Phase::Physics, dt );
     mEvents.Deliver();
     mInStep = false;

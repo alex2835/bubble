@@ -181,7 +181,8 @@ public:
 
     // Data events: a module hears components of T come, change and go - T
     // being described in App's reflection. They are delivered at the start
-    // of each fixed step and of the frame's phases, in the order they
+    // of each fixed step, again before its physics, and at the start of the
+    // frame's phases, in the order they
     // happened, rather than in the middle of a change: a module sees an
     // entity whole and may change the scene where it hears. An Added or a
     // Changed whose component is gone by then is not delivered; a Removed

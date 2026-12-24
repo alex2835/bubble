@@ -2,6 +2,7 @@
 // the pose they had, drawn as they lie, pushed -, the animator's again when
 // it is off, and played on from a snapshot as it did.
 #include "bubble/render/render_scene.hpp"
+#include "log_watch.hpp"
 #include "physics/physics_fixture.hpp"
 
 using namespace bubble;
@@ -109,6 +110,31 @@ TEST_CASE( "A ragdoll pushed flies off; turned off, its pose is its animator's a
     f.Steps( world, 1 );
     CHECK_FALSE( world.GetScene().Has<SkinPose>( figure ) );
     CHECK_FALSE( world.Get<PhysicsWorld>().TryPushRagdoll( figure, vec3( 1.0f ) ) );
+}
+
+TEST_CASE( "A script pushes a ragdoll in the step it switches it on" )
+{
+    PhysicsFixture f;
+    Scene scene;
+    const Entity figure = Figure( f, scene, false );
+    const AssetId script = f.AddScript( "scripts/fall.luau", R"(
+        local P = props {}
+        type Self = typeof( P ) & { entity: entity }
+
+        function on_fixed_update( self: Self, dt: number )
+            if not self.entity.ragdoll.active then
+                self.entity.ragdoll.active = true
+                self.entity.ragdoll:push( vector.create( 700, 0, 0 ) )
+            end
+        end
+    )" );
+    scene.Add<Script>( figure, Script{ .mAsset = script } );
+    LogWatch log;
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 32 );
+    CHECK( JointAt( world, figure, 0 ).x > 2.0f );
+    for ( const LogEntry& entry : log.Entries() )
+        CHECK_MESSAGE( entry.mLevel != LogLevel::Error, entry.mText );
 }
 
 TEST_CASE( "A ragdoll let go stands its entity up where the pelvis lies: on the ground, turned as the body, no lean" )

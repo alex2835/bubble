@@ -285,8 +285,9 @@ public:
     virtual opt<bool> TryJointBroken( Entity entity ) = 0;
     // The entity's vehicle's gauges; none while it is not made.
     virtual opt<VehicleGauges> TryVehicle( Entity entity ) = 0;
-    // An impulse shared by an active ragdoll's bones as they weigh: false
-    // when it is not on.
+    // An impulse shared by an active ragdoll's bones as they weigh - one
+    // switched on just now is pushed as its bones are made: false when it is
+    // not on.
     virtual bool TryPushRagdoll( Entity entity, vec3 impulse ) = 0;
 };
 
