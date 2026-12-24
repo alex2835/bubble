@@ -233,8 +233,9 @@ struct Wind
 
 // Still water - a lake, a pool -: a flat surface about its entity, across its
 // X and Z, that ripples in the level's wind. What is under it shows through,
-// the deeper the less, and what stands over it is mirrored. For the eye
-// alone: nothing swims in it.
+// the deeper the less, and what stands over it is mirrored. A rigid_body
+// floats in it by its `buoyancy`; characters ask where it is and swim by
+// their scripts (water.hpp). An eye under it sees as far as its clarity lets.
 struct Water
 {
     // Meters along its X and its Z; its transform's scale is on top of it.
@@ -382,6 +383,15 @@ struct RenderWater
     f32 mFoam = 0;
 };
 
+// A ring on a water, spreading from where it was touched.
+struct RenderWaterRing
+{
+    vec3 mPlace{ 0.0f };
+    // Seconds.
+    f32 mAge = 0;
+    f32 mStrength = 0;
+};
+
 // The wind as the renderer takes it.
 struct RenderWind
 {
@@ -443,6 +453,7 @@ struct RenderScene
     vector<RenderGrass> mGrass;
     vector<RenderScatter> mScatters;
     vector<RenderWater> mWaters;
+    vector<RenderWaterRing> mWaterRings;
     opt<RenderWind> mWindMaybe;
     vector<RenderParticle> mParticles;
     vector<RenderParticleGroup> mParticleGroups;

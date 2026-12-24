@@ -3,6 +3,7 @@
 #include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/terrain.hpp"
+#include "bubble/render/water.hpp"
 #include "bubble/scripts/script_api.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
@@ -46,10 +47,12 @@ public:
             Gather();
             BlowWind( dt );
             mParticles.Advance( dt, mScene );
+            mRings.Advance( dt, mScene );
         } );
         world.GetServices().Add( mScene );
         world.GetServices().Add( mDebug );
         world.GetServices().Add( mParticles );
+        world.GetServices().Add( mRings );
     }
 
 private:
@@ -306,6 +309,7 @@ private:
     f32 mWindTime = 0;
     DebugDraw mDebug;
     ParticleWorld mParticles;
+    WaterRings mRings;
 };
 
 void ScriptsOfRender( ScriptApi& api )
@@ -321,6 +325,22 @@ void ScriptsOfRender( ScriptApi& api )
         },
         "    function emit(self, count: number): ()\n"
         "    count: number\n" );
+    api.AddGlobals(
+        []( LuaState& lua, World& world ) {
+            LuaTable water = lua.NewTable();
+            water["surface"] = [&world]( vec3 at ) -> opt<f32> {
+                const auto surfaceMaybe = TrySurfaceAt( WatersOf( world.GetScene() ), at );
+                return surfaceMaybe ? opt<f32>( surfaceMaybe->mHeight ) : nullopt;
+            };
+            water["ring"] = [&world]( vec3 at, opt<f32> strengthMaybe ) {
+                world.Get<WaterRings>().Add( at, strengthMaybe.value_or( 0.3f ) );
+            };
+            lua.Globals()["water"] = water;
+        },
+        "declare water: {\n"
+        "    surface: (at: vector) -> number?,\n"
+        "    ring: (at: vector, strength: number?) -> (),\n"
+        "}\n" );
 }
 }
 
@@ -711,8 +731,8 @@ ModuleType RenderModule( AssetRegistry& assets )
                         "gust_size", { .mMin = 0.5f, .mMax = 500, .mTooltip = "Meters from one wave to the next" } );
                 reflection.Type<Water>( "water" )
                     .Note( "A lake or a pool: a flat surface across its entity's X and Z. It shows what is under it, "
-                           "mirrors what stands over it and ripples in the level's `wind`. For the eye alone: nothing "
-                           "swims in it" )
+                           "mirrors what stands over it and ripples in the level's `wind`. A `rigid_body` floats in it "
+                           "by its `buoyancy`, a script asks where it is: `water.surface( at )`" )
                     .Field<&Water::mWidth>( "width", { .mMin = 0, .mTooltip = "Meters along its X" } )
                     .Field<&Water::mLength>( "length", { .mMin = 0, .mTooltip = "Meters along its Z" } )
                     .Field<&Water::mColor>( "color",

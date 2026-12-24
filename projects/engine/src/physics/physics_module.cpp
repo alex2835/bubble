@@ -6,6 +6,7 @@
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/scatter.hpp"
 #include "bubble/render/terrain.hpp"
+#include "bubble/render/water.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -1480,6 +1481,38 @@ private:
         }
     }
 
+    // What the level's waters bear of the bodies in them, before the step.
+    void Float( f32 dt )
+    {
+        Scene& scene = mWorld.GetScene();
+        const vector<WaterPlace> waters = WatersOf( scene );
+        if ( waters.empty() )
+            return;
+        BUBBLE_PROFILE_ZONE_NAMED( "Physics: water" );
+        JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
+        const auto bear = [&]( JPH::BodyID bodyId, f32 buoyancy, f32 gravityScale ) {
+            // Asleep on the bottom, it is not to be woken by what cannot lift it.
+            if ( buoyancy <= 1.0f and not bodies.IsActive( bodyId ) )
+                return;
+            const vec3 middle = FromJolt( JPH::Vec3( bodies.GetCenterOfMassPosition( bodyId ) ) );
+            if ( const auto surfaceMaybe = TrySurfaceAt( waters, middle ) )
+                (void)bodies.ApplyBuoyancyImpulse( bodyId, JPH::RVec3( middle.x, surfaceMaybe->mHeight, middle.z ),
+                                                   ToJolt( surfaceMaybe->mUp ), buoyancy, 0.6f, 0.25f,
+                                                   JPH::Vec3::sZero(), mSystem.GetGravity() * gravityScale, dt );
+        };
+        for ( const Entity entity : scene.EntitiesWith<RigidBody>() )
+            if ( const auto found = mBodies.find( entity );
+                 found != mBodies.end() and bodies.GetMotionType( found->second ) == JPH::EMotionType::Dynamic )
+            {
+                const RigidBody& body = scene.Get<RigidBody>( entity );
+                bear( found->second, max( body.mBuoyancy, 0.0f ), body.mGravityScale );
+            }
+        // A body gone limp barely floats.
+        for ( const auto& [entity, ragdoll] : mRagdolls )
+            for ( const JPH::BodyID bone : ragdoll.mBodies )
+                bear( bone, 1.1f, 1.0f );
+    }
+
     // Each wheel's children where the wheel is now: turned, steered, sprung.
     void PlaceWheels()
     {
@@ -2173,6 +2206,7 @@ private:
                 ragdoll.mBefore.push_back( PoseOfBody( bone ) );
         }
         SteerVehicles();
+        Float( dt );
         (void)mContacts.Take();
         const JPH::EPhysicsUpdateError error = mSystem.Update( dt, 1, &mTempAllocator, &mJobs );
         if ( error != JPH::EPhysicsUpdateError::None )
@@ -2640,6 +2674,11 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                         "angular_damping", { .mTooltip = "How fast its turning slows by itself; 0 never" } )
                     .Field<&RigidBody::mGravityScale>( "gravity_scale",
                                                        { .mTooltip = "How many times gravity pulls it; 0 floats" } )
+                    .Field<&RigidBody::mBuoyancy>(
+                        "buoyancy", { .mMin = 0,
+                                      .mMax = 100,
+                                      .mTooltip = "How a `water` bears it when it is all under, in shares of its "
+                                                  "weight: 1 hangs where it is, 1.6 floats like wood, 0 sinks" } )
                     .Field<&RigidBody::mKinematic>(
                         "kinematic",
                         { .mTooltip =

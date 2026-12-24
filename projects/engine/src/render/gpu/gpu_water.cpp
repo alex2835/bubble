@@ -4,6 +4,7 @@
 #include "bubble/render/gpu/gpu_binding.hpp"
 #include "bubble/render/gpu/gpu_pipeline.hpp"
 #include "bubble/render/gpu/shaders.hpp"
+#include "bubble/render/water.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
 #include "gpu_materials.hpp"
@@ -20,6 +21,15 @@ struct GpuWater::Field
     f32 mWaves = 0;
     f32 mWaveSize = 1;
     f32 mFoam = 0;
+    array<f32, 3> mPadding{};
+};
+
+// water.wgsl's WaterRing.
+struct GpuWater::Ring
+{
+    vec3 mPlace{ 0.0f };
+    f32 mAge = 0;
+    f32 mStrength = 0;
     array<f32, 3> mPadding{};
 };
 
@@ -56,7 +66,8 @@ GpuWater::GpuWater( Gpu& gpu,
         gpu, "water",
         vector<WGPUBindGroupLayoutEntry>{
             BufferEntry( 0, WGPUShaderStage_Vertex | WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
-            TextureEntry( 1, WGPUTextureSampleType_Float ), SamplerEntry( 2, WGPUSamplerBindingType_Filtering ) } );
+            TextureEntry( 1, WGPUTextureSampleType_Float ), SamplerEntry( 2, WGPUSamplerBindingType_Filtering ),
+            BufferEntry( 3, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform ) } );
     WGPUBindGroupLayoutEntry drawn = TextureEntry( 1, WGPUTextureSampleType_UnfilterableFloat );
     drawn.texture.multisampled = several;
     WGPUBindGroupLayoutEntry depths = TextureEntry( 2, WGPUTextureSampleType_Depth );
@@ -66,23 +77,28 @@ GpuWater::GpuWater( Gpu& gpu,
                       vector<WGPUBindGroupLayoutEntry>{
                           BufferEntry( 0, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform ), drawn, depths } );
     // Behind what is nearer, writing no depth: it is looked at.
-    mPipeline = CreateRenderPipeline(
-        gpu, GpuPipelineOptions{ .mLabel = "water",
-                                 .mShader = mShader.Get(),
-                                 .mVertexEntry = "vs_water",
-                                 .mFragmentEntry = "fs_water",
-                                 .mBindGroupLayouts = { frame, objects, mLayout.Get(), skyLight },
-                                 .mVertexBuffers = {},
-                                 .mColorFormat = cHdrFormat,
-                                 .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat,
-                                                            .mCompare = WGPUCompareFunction_Greater,
-                                                            .mWrite = false,
-                                                            .mBias = 0,
-                                                            .mBiasSlopeScale = 0 },
-                                 .mTopology = WGPUPrimitiveTopology_TriangleList,
-                                 .mCullMode = WGPUCullMode_None,
-                                 .mBlend = true,
-                                 .mSamples = samples } );
+    GpuPipelineOptions options{ .mLabel = "water",
+                                .mShader = mShader.Get(),
+                                .mVertexEntry = "vs_water",
+                                .mFragmentEntry = "fs_water",
+                                .mBindGroupLayouts = { frame, objects, mLayout.Get(), skyLight },
+                                .mVertexBuffers = {},
+                                .mColorFormat = cHdrFormat,
+                                .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat,
+                                                           .mCompare = WGPUCompareFunction_Greater,
+                                                           .mWrite = false,
+                                                           .mBias = 0,
+                                                           .mBiasSlopeScale = 0 },
+                                .mTopology = WGPUPrimitiveTopology_TriangleList,
+                                .mCullMode = WGPUCullMode_None,
+                                .mBlend = true,
+                                .mSamples = samples };
+    mPipeline = CreateRenderPipeline( gpu, options );
+    options.mLabel = "in water";
+    options.mVertexEntry = "vs_water_veil";
+    options.mFragmentEntry = "fs_water_veil";
+    options.mDepth->mCompare = WGPUCompareFunction_Always;
+    mVeilPipeline = CreateRenderPipeline( gpu, options );
     mCopyPipeline = CreateRenderPipeline( gpu, GpuPipelineOptions{ .mLabel = "behind water",
                                                                    .mShader = mCopyShader.Get(),
                                                                    .mVertexEntry = "vs_main",
@@ -104,7 +120,7 @@ GpuWater::GpuWater( Gpu& gpu,
 
 GpuWater::~GpuWater() = default;
 
-u32 GpuWater::Prepare( const RenderScene& scene, vec3 eye, const function<bool( vec3, vec3 )>& inView )
+u32 GpuWater::Prepare( const RenderScene& scene, vec3 eye, f32 near, const function<bool( vec3, vec3 )>& inView )
 {
     mData.clear();
     vector<pair<f32, u32>> order;
@@ -125,13 +141,32 @@ u32 GpuWater::Prepare( const RenderScene& scene, vec3 eye, const function<bool( 
         const vec3 nearest = glm::clamp( eye, low, high ) - eye;
         order.emplace_back( glm::dot( nearest, nearest ), at );
     }
-    if ( order.empty() )
+    // The lowest surface over the eye, within its edges - or just under it:
+    // the picture begins at the near plane, a part of which may be in it.
+    mUnder = false;
+    u32 under = 0;
+    f32 over = 0;
+    for ( u32 at = 0; at < scene.mWaters.size(); ++at )
+    {
+        const RenderWater& water = scene.mWaters[at];
+        const vec3 up = glm::cross( vec3( water.mWorld[2] ), vec3( water.mWorld[0] ) );
+        if ( abs( glm::determinant( water.mWorld ) ) < 1e-9f or up.y <= 0.0f )
+            continue;
+        const vec3 place( glm::inverse( water.mWorld ) * vec4( eye, 1.0f ) );
+        const f32 depth = glm::dot( vec3( water.mWorld[3] ) - eye, glm::normalize( up ) );
+        if ( depth <= -2.0f * near or abs( place.x ) > water.mSize.x * 0.5f or abs( place.z ) > water.mSize.y * 0.5f or
+             ( mUnder and depth >= over ) )
+            continue;
+        mUnder = true;
+        under = at;
+        over = depth;
+    }
+    mInView = static_cast<u32>( order.size() );
+    if ( order.empty() and not mUnder )
         return 0;
     // From the farthest: one is seen through another.
     ranges::sort( order, []( const auto& a, const auto& b ) { return a.first > b.first; } );
-    for ( const auto& [_, at] : order )
-    {
-        const RenderWater& water = scene.mWaters[at];
+    const auto add = [&]( const RenderWater& water ) {
         mData.push_back( Field{ .mToWorld = water.mWorld,
                                 .mColor = water.mColor,
                                 .mClarity = water.mClarity,
@@ -139,12 +174,26 @@ u32 GpuWater::Prepare( const RenderScene& scene, vec3 eye, const function<bool( 
                                 .mWaves = water.mWaves,
                                 .mWaveSize = water.mWaveSize,
                                 .mFoam = water.mFoam } );
-    }
+    };
+    for ( const auto& [_, at] : order )
+        add( scene.mWaters[at] );
+    if ( mUnder )
+        add( scene.mWaters[under] );
     const u64 size = mData.size() * sizeof( Field );
     if ( not mFields or mFields.Size() < size )
         mFields = GpuBuffer( mGpu, WGPUBufferUsage_Storage, size, "water" );
     mFields.Write( mGpu, 0, AsBytes( mData ) );
-    return static_cast<u32>( mData.size() );
+    // Those of no strength end them.
+    static_assert( sizeof( Ring ) == 32 and WaterRings::cMost == 32 );
+    array<Ring, WaterRings::cMost> rings{};
+    for ( size_t at = 0; at < min( rings.size(), scene.mWaterRings.size() ); ++at )
+        rings[at] = Ring{ .mPlace = scene.mWaterRings[at].mPlace,
+                          .mAge = scene.mWaterRings[at].mAge,
+                          .mStrength = scene.mWaterRings[at].mStrength };
+    if ( not mRings )
+        mRings = GpuBuffer( mGpu, WGPUBufferUsage_Uniform, sizeof( rings ), "water rings" );
+    mRings.Write( mGpu, 0, AsBytes( rings ) );
+    return mInView;
 }
 
 void GpuWater::Copy( WGPUCommandEncoder encoder,
@@ -188,9 +237,14 @@ void GpuWater::Draw( WGPURenderPassEncoder pass, const RenderView::Water& water 
     const GpuBindGroupHandle group =
         CreateGroup( mGpu, "water", mLayout.Get(),
                      vector<WGPUBindGroupEntry>{ BufferBinding( 0, mFields ), TextureBinding( 1, water.mBehind.View() ),
-                                                 SamplerBinding( 2, mSampler.Get() ) } );
+                                                 SamplerBinding( 2, mSampler.Get() ), BufferBinding( 3, mRings ) } );
     wgpuRenderPassEncoderSetPipeline( pass, mPipeline.Get() );
     wgpuRenderPassEncoderSetBindGroup( pass, 2, group.Get(), 0, nullptr );
-    wgpuRenderPassEncoderDraw( pass, 6, static_cast<u32>( mData.size() ), 0, 0 );
+    if ( mInView > 0 )
+        wgpuRenderPassEncoderDraw( pass, 6, mInView, 0, 0 );
+    if ( not mUnder )
+        return;
+    wgpuRenderPassEncoderSetPipeline( pass, mVeilPipeline.Get() );
+    wgpuRenderPassEncoderDraw( pass, 3, 1, 0, mInView );
 }
 }

@@ -1,6 +1,7 @@
 // Water: a flat surface that shows its bottom and mirrors what stands over
 // it. Not on the web, as gpu_test.cpp.
 #ifndef __EMSCRIPTEN__
+#include "bubble/render/water.hpp"
 #include "render/render_fixture.hpp"
 #include <doctest.h>
 
@@ -245,6 +246,56 @@ TEST_CASE( "A tree on the near shore changes nothing in the water behind it" )
         CHECK( trees > 200 );
         CHECK( changed <= 10 );
     }
+}
+
+TEST_CASE( "A ring spreads on the water from where it was touched and is gone in a while" )
+{
+    Pool f;
+    f.mScene.Add<Water>( f.mWater, Pool::Still( 60.0f ) );
+    static_cast<void>(
+        f.AddModel( "tiles", MakeBox( vec3( 0.3f, 0.02f, 9.0f ) ), { 0.5f, 0.0f, 0.0f }, "[ 0.05, 0.05, 0.05, 1 ]" ) );
+    World world( f.mApp, std::move( f.mScene ) );
+    const vector<u8> still = f.Draw( world );
+    world.Get<WaterRings>().Add( { 0.0f, 1.0f, 0.0f }, 1.0f );
+    CHECK( Unlike( still, f.Draw( world ) ) > 0.0f );
+    for ( i32 frame = 0; frame < 60; ++frame )
+        world.Frame( 0.1f );
+    CHECK( Unlike( still, f.Draw( world ) ) == 0.0f );
+    // None of no strength, and one too many takes the faintest's place.
+    world.Get<WaterRings>().Add( { 0.0f, 1.0f, 0.0f }, 0.0f );
+    world.Frame( 0.01f );
+    CHECK( world.Get<RenderScene>().mWaterRings.empty() );
+    for ( u32 ring = 0; ring < WaterRings::cMost + 5; ++ring )
+        world.Get<WaterRings>().Add( { 0.0f, 1.0f, 0.0f }, 0.1f + 0.01f * static_cast<f32>( ring ) );
+    world.Frame( 0.01f );
+    CHECK( world.Get<RenderScene>().mWaterRings.size() == WaterRings::cMost );
+}
+
+TEST_CASE( "An eye under water sees through it as far as it is clear" )
+{
+    Pool f;
+    f.mScene.Get<Transform>( f.mWater ).mPosition.y = 8.0f;
+    f.mScene.Add<Water>( f.mWater, Pool::Still( 60.0f ) );
+    World world( f.mApp, std::move( f.mScene ) );
+    Scene& scene = world.GetScene();
+    // Six meters over the bottom, two under the surface.
+    const vec3 clear = Middle( f.Draw( world ) );
+    scene.Get<Water>( f.mWater ).mClarity = 6.0f;
+    const vec3 murky = Middle( f.Draw( world ) );
+    CHECK( clear.r > murky.r + 0.1f );
+    CHECK( murky.g > murky.r + 0.05f );
+    // Right over the surface, which is nearer than the picture begins, it
+    // sees what it would right under it: no clear hole in the water.
+    scene.Get<Transform>( f.mWater ).mPosition.y = 6.04f;
+    const vec3 below = Middle( f.Draw( world ) );
+    scene.Get<Transform>( f.mWater ).mPosition.y = 5.96f;
+    const vec3 over = Middle( f.Draw( world ) );
+    CHECK( glm::distance( below, over ) < 0.03f );
+    // Beside it, it is not in it.
+    scene.Get<Transform>( f.mWater ).mPosition.x = 60.0f;
+    const vec3 dry = Middle( f.Draw( world ) );
+    CHECK( dry.r > clear.r );
+    CHECK( glm::abs( dry.r - dry.g ) < 0.02f );
 }
 
 TEST_CASE( "Water foams where it is shallow" )

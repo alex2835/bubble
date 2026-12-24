@@ -213,7 +213,9 @@ projects/engine/include/bubble/
                               shaped by editing's Terrains and terrain.* operators, the viewport's Sculpt - B -), water (a flat
                               piece: src/render/gpu/gpu_water, water.wgsl, after the opaque in a pass of its own over a
                               copy of the picture and its depth - water_behind.wgsl -; refraction, the picture's mirror
-                              then the sky's, foam, caustics; for the eye alone), scatter
+                              then the sky's, foam, caustics, a veil by pixel for an eye in it; water.hpp: WatersOf,
+                              TrySurfaceAt - physics asks it for rigid_body.buoyancy -, WaterRings; scripts'
+                              water.surface/ring), scatter
                               (scatter.hpp, src/render/scatter.cpp: models strewn over the entity's own model or its nearest
                               parent's - density, scales, groves, lean, sink, seed -; PlacesOf works them out from the fields and
                               the ground alone, ScatterModule - before navigation and physics, in the editor too - keeps an

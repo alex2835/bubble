@@ -141,7 +141,7 @@ TEST_CASE( "The guides' scripts, materials and animation graphs pass a project's
     ScriptCheck check;
     check.mDeclarations = WriteScriptDeclarations(
         engine.mApp, ScriptLabels{ .mActions = { "move_x", "move_z", "jump", "action", "throttle", "steer", "brake",
-                                                 "look_x", "look_y", "menu" } } );
+                                                 "look_x", "look_y", "menu", "dive", "move_right", "move_forward" } } );
     check.mAssetOf = []( const AssetPath& ) { return *AssetId::TryParse( "9c1e0f3a5b7d4e2c8a6f1b3d5e7c9a0b" ); };
     const vector<pair<string_view, Importer>> kinds{ { "luau", ScriptImporter( std::move( check ) ) },
                                                      { "json mat", MaterialImporter() },
@@ -167,6 +167,12 @@ TEST_CASE( "A field a guide names as `component.field` is there" )
     const auto known = [&]( const ComponentTypes::Type& type, string_view member ) {
         if ( ranges::any_of( type.mValueType.mFields,
                              [&]( const ValueTypeField& field ) { return field.mName.ToString() == member; } ) )
+            return true;
+        // A global of the same name has members of its own: water.surface.
+        if ( ranges::any_of( api.AllGlobals(), [&]( const ScriptApi::Globals& globals ) {
+                 return globals.mDeclaration.find( format( "declare {}:", type.mName.ToString() ) ) != string::npos and
+                        globals.mDeclaration.find( format( " {}:", member ) ) != string::npos;
+             } ) )
             return true;
         return ranges::any_of( api.Extensions(), [&]( const ScriptApi::Extension& extension ) {
             return extension.mComponent == type.mName and

@@ -66,6 +66,9 @@ struct RigidBody
     f32 mLinearDamping = 0.05f;
     f32 mAngularDamping = 0.05f;
     f32 mGravityScale = 1;
+    // How a Water bears it, all of it under, in shares of its weight: 1 hangs
+    // where it is, more floats the higher, 0 sinks like a stone.
+    f32 mBuoyancy = 1.6f;
     bool mKinematic = false;
 };
 

@@ -24,6 +24,17 @@ struct WaterField
 @group( 2 ) @binding( 1 ) var water_behind: texture_2d<f32>;
 @group( 2 ) @binding( 2 ) var water_sampler: sampler;
 
+// A ring spreading from where the water was touched; one of no strength ends
+// them. No storage buffer: a stage has few, and the lights take most.
+struct WaterRing
+{
+    place: vec3f,
+    // Seconds.
+    age: f32,
+    strength: f32,
+}
+@group( 2 ) @binding( 3 ) var<uniform> water_ring_list: array<WaterRing, 32>;
+
 // lit.wgsl is of a material's; there is none here.
 fn surface( in: SurfaceInput ) -> SurfaceOutput
 {
@@ -107,6 +118,37 @@ fn water_ripples( water: WaterField, place: vec2f, way: vec2f, push: f32, pixel:
         turn = step * turn;
     }
     return out;
+}
+
+// How the rings slope it, along the world's X and Z.
+fn water_rings( world: vec3f, pixel: f32 ) -> vec2f
+{
+    var slope = vec2f( 0.0 );
+    for ( var i = 0u; i < 32u; i++ )
+    {
+        let ring = water_ring_list[i];
+        let aside = world.xz - ring.place.xz;
+        let away = length( aside );
+        let front = 0.1 + 1.1 * ring.age;
+        let wide = 0.16 + 0.3 * ring.age;
+        if ( ring.strength <= 0.0 )
+        {
+            // No more of them.
+            break;
+        }
+        // On this water, and here.
+        if ( abs( world.y - ring.place.y ) > 1.5 || abs( away - front ) > wide * 2.5 )
+        {
+            continue;
+        }
+        let across = ( away - front ) / wide;
+        // Longer waves the farther it has gone, gone by the end of its life.
+        let long = 0.28 + 0.12 * ring.age;
+        let height = ring.strength * exp( -across * across - ring.age * 1.1 ) * saturate( ( 3.5 - ring.age ) * 1.5 ) *
+                     ( 1.0 - smoothstep( 0.2, 0.7, pixel / long ) );
+        slope += aside / max( away, 0.05 ) * cos( ( away - front ) * 6.2831853 / long ) * height * 0.9;
+    }
+    return clamp( slope, vec2f( -0.8 ), vec2f( 0.8 ) );
 }
 
 // Far along the way the camera looks a point is.
@@ -359,7 +401,8 @@ fn fs_water( in: WaterPoint ) -> @location( 0 ) vec4f
         way = frame.wind.way;
         push = 0.4 + 1.6 * wind_push( frame.wind, gust_at( frame.wind, in.world.xz ) );
     }
-    let ripples = water_ripples( water, in.world.xz, way, push, pixel );
+    var ripples = water_ripples( water, in.world.xz, way, push, pixel );
+    ripples.slope += water_rings( in.world, pixel );
     let n = normalize( up - vec3f( ripples.slope.x, 0.0, ripples.slope.y ) );
     let n_dot_v = max( dot( n, v ), 0.02 );
     let zones = zones_at( in.world, up );
@@ -482,4 +525,63 @@ fn fs_water( in: WaterPoint ) -> @location( 0 ) vec4f
     // Thinning out onto the shore rather than ending at it.
     let edge = saturate( straight_down / 0.06 );
     return vec4f( color, select( edge, 1.0, !above ) );
+}
+
+// An eye under it sees all through it: laid over the whole picture.
+struct WaterVeil
+{
+    @builtin( position ) clip: vec4f,
+    @location( 0 ) at: vec2f,
+    @location( 1 ) @interpolate( flat ) field: u32,
+}
+
+@vertex
+fn vs_water_veil( @builtin( vertex_index ) index: u32, @builtin( instance_index ) field: u32 ) -> WaterVeil
+{
+    let at = vec2f( f32( index & 1u ) * 4.0 - 1.0, f32( index >> 1u ) * 4.0 - 1.0 );
+    return WaterVeil( vec4f( at, 0.0, 1.0 ), at, field );
+}
+
+@fragment
+fn fs_water_veil( in: WaterVeil ) -> @location( 0 ) vec4f
+{
+    let water = water_fields[in.field];
+    let m = transpose( frame.view_projection );
+    // What the camera sees there lies on two planes.
+    var way = normalize( cross( m[0].xyz - in.at.x * m[3].xyz, m[1].xyz - in.at.y * m[3].xyz ) );
+    var along = dot( way, m[3].xyz );
+    way = select( way, -way, along < 0.0 );
+    along = max( abs( along ), 1e-4 );
+    var through = water_seen( in.at * vec2f( 0.5, -0.5 ) + 0.5 ).w / along;
+    let up = normalize( water.to_world[1].xyz );
+    let rise = dot( way, up );
+    // From where the picture begins, a bit before the eye: of an eye by the
+    // surface a part of it is under and a part is not, and the surface nearer
+    // than that is never drawn.
+    let begins = dot( m[2], vec4f( frame.camera_position, 1.0 ) ) / max( along - dot( m[2].xyz, way ), 1e-6 );
+    let deep = dot( water.to_world[3].xyz - frame.camera_position, up ) - rise * begins;
+    if ( deep <= 0.0 )
+    {
+        discard;
+    }
+    through = max( through - begins, 0.0 );
+    if ( rise > 0.0 )
+    {
+        // Out through the surface.
+        through = min( through, deep / max( rise, 1e-4 ) );
+    }
+    // The light that got down here.
+    var reaching = textureSampleLevel( sky_diffuse, sky_sampler, up, 0.0 ).rgb * frame.sky_light;
+    for ( var i = 0u; i < frame.light_count; i++ )
+    {
+        if ( lights[i].directional == 1u )
+        {
+            let light = light_reaching( lights[i], frame.camera_position );
+            reaching += light.radiance * saturate( dot( up, light.direction ) ) / pi;
+        }
+    }
+    let share = 1.0 - exp( -through * 2.2 / max( water.clarity, 0.01 ) );
+    // Brighter toward the surface, darker down.
+    let level = exp( -deep * 0.35 / max( water.clarity, 0.01 ) ) * ( 1.0 + 0.45 * rise );
+    return vec4f( water.color * reaching * level, share );
 }

@@ -146,6 +146,7 @@ Makes the colliders on the entity and under it one body that moves.
 | `linear_damping` | number | 0.05 | How fast it slows by itself; 0 never |
 | `angular_damping` | number | 0.05 | How fast its turning slows by itself; 0 never |
 | `gravity_scale` | number | 1 | How many times gravity pulls it; 0 floats |
+| `buoyancy` | number | 1.6 | How a `water` bears it when it is all under, in shares of its weight: 1 hangs where it is, 1.6 floats like wood, 0 sinks |
 | `kinematic` | on or off | off | Moved by its transform alone, pushing what is in its way: a lift, a platform |
 
 In scripts besides:
@@ -582,7 +583,7 @@ The level's wind: it blows along the ground down the entity's -Z, in waves of gu
 
 ### water
 
-A lake or a pool: a flat surface across its entity's X and Z. It shows what is under it, mirrors what stands over it and ripples in the level's `wind`. For the eye alone: nothing swims in it.
+A lake or a pool: a flat surface across its entity's X and Z. It shows what is under it, mirrors what stands over it and ripples in the level's `wind`. A `rigid_body` floats in it by its `buoyancy`, a script asks where it is: `water.surface( at )`.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |

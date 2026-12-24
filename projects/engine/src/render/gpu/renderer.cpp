@@ -1414,13 +1414,13 @@ void Renderer::Draw( RenderView& view,
     const GpuCommandEncoderHandle encoder( wgpuDeviceCreateCommandEncoder( mGpu.Device(), nullptr ) );
     {
         const function<bool( vec3, vec3 )> inView = [&]( vec3 low, vec3 high ) { return Overlaps( seen, low, high ); };
-        view.mStats.mWaters = mWater->Prepare( scene, eye, inView );
+        view.mStats.mWaters = mWater->Prepare( scene, eye, camera.mNear, inView );
         view.mStats.mGrassBlades = mGrass->Prepare(
             encoder.Get(), view.mGrass, scene,
             GpuGrass::Seen{ .mEye = eye, .mInView = inView, .mPixel = 1.0f / pixelsAtOne, .mShare = mOptions.mGrass },
             mAssets );
     }
-    const bool water = view.mStats.mWaters > 0;
+    const bool water = view.mStats.mWaters > 0 or mWater->Under();
     // The way each point of the screen looks: the camera's turn alone.
     RenderCamera turned = camera;
     turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
