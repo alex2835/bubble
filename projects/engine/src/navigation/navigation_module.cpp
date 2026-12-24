@@ -383,7 +383,8 @@ private:
         if ( owner == Entity::Null )
             return TryColliderOf( scene, entity, entity, ComputeWorldMatrix( scene, entity ) );
         // The physics gives a body no triangles.
-        if ( not scene.Has<NavObstacle>( owner ) or scene.Has<MeshCollider>( entity ) )
+        if ( not scene.Has<NavObstacle>( owner ) or scene.Has<MeshCollider>( entity ) or
+             scene.Has<TerrainRuntime>( entity ) )
             return nullopt;
         if ( mWorld.Editing() )
             return TryColliderOf( scene, entity, owner, ComputeWorldMatrix( scene, entity ) );
@@ -488,6 +489,8 @@ private:
             mTouched.clear();
             return;
         }
+        for ( const Entity entity : mTerrains.Changed( scene ) )
+            Touch( entity );
         for ( const Entity entity : mScatters.Changed( scene ) )
             Touch( entity );
         const bool arrived =
@@ -518,6 +521,7 @@ private:
             add( scene.EntitiesWith<CapsuleCollider>() );
             add( scene.EntitiesWith<ConvexCollider>() );
             add( scene.EntitiesWith<MeshCollider>() );
+            add( scene.EntitiesWith<TerrainRuntime>() );
             add( scene.EntitiesWith<ScatterRuntime>() );
         }
         hset<Entity> seen;
@@ -937,6 +941,7 @@ private:
     hmap<Entity, Held> mSources;
     // Colliders whose models load.
     hmap<Entity, AssetRef<ModelAsset>> mWaiting;
+    TerrainWatch mTerrains;
     ScatterWatch mScatters;
     vector<Entity> mTouched;
     hmap<Entity, ObstacleRun> mObstacles;

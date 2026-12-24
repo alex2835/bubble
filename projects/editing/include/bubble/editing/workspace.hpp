@@ -2,6 +2,7 @@
 #include "bubble/editing/clipboard.hpp"
 #include "bubble/editing/data_document.hpp"
 #include "bubble/editing/document.hpp"
+#include "bubble/editing/terrains.hpp"
 #include "bubble/import/project_files.hpp"
 #include "bubble/scene/prefab.hpp"
 
@@ -81,6 +82,8 @@ public:
     // the prefabs of TryPrefab.
     FileContext GetFileContext();
 
+    // The terrains the levels lie on, as they are shaped.
+    Terrains& GetTerrains() { return mTerrains; }
     const ProjectFiles& GetFiles() const { return mFiles; }
     const AssetCatalog& GetAssets() const { return mAssets; }
     Clipboard& GetClipboard() { return mClipboard; }
@@ -94,6 +97,8 @@ private:
     const ComponentTypes& mComponentTypes;
     ProjectFiles mFiles;
     AssetCatalog& mAssets;
+    // Before the documents, whose histories change them.
+    Terrains mTerrains{ mFiles, mAssets };
     // The active one last: closing it goes back to the one before.
     vector<Scope<Document>> mDocuments;
     vector<Scope<DataDocument>> mData;

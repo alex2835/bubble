@@ -1,4 +1,5 @@
 #pragma once
+#include "bubble/editing/terrains.hpp"
 #include "bubble/editor/editor_camera.hpp"
 #include "bubble/editor/editor_preferences.hpp"
 #include "bubble/editor/editor_project.hpp"
@@ -81,6 +82,21 @@ opt<Entity> TryMarkerAt( span<const Marker> markers, vec2 at, f32 radius );
 // pieces that fade out fifty steps from the focus.
 vector<DebugLine> FloorGrid( const EditorCamera& camera );
 
+// The brush the viewport shapes a terrain with.
+struct SculptBrush
+{
+    BrushTool mTool = BrushTool::Raise;
+    // Meters.
+    f32 mRadius = 8.0f;
+    // 0 to 1: how fast it does what it does.
+    f32 mStrength = 0.4f;
+    // For Paint, from 0.
+    u32 mLayer = 1;
+};
+// What a dab of it held for `dt` seconds amounts to: the brush operator's
+// `amount`.
+f32 AmountOf( const SculptBrush& brush, f32 dt );
+
 // The panel that shows the active document's world through the editor's
 // camera: a picture the panel's size in pixels. The mouse over it drives the
 // camera - the right button held flies it: the mouse turns the view, W, A,
@@ -94,7 +110,9 @@ vector<DebugLine> FloorGrid( const EditorCamera& camera );
 // rectangle drawn selects what is in it; the gizmo moves, turns or scales the active entity and
 // the rest selected with it (W, E, R; X its axes or the world's; ctrl snaps), each drag one step; a prefab or a model
 // dropped from the assets panel stands on the ground under the mouse. What is selected shows its box, its colliders, a
-// light its reach, a camera its view; the scene's UI over the picture, laid
+// light its reach, a camera its view; a terrain active is shaped with a
+// brush while Sculpt is on (B): the left button lays it on, ctrl turns
+// raising into lowering, [ and ] size it; the scene's UI over the picture, laid
 // out for its size (UI). A game played is shown through its
 // own camera with its UI over it, and only looked at: the mouse and the
 // keys are the game's.
@@ -125,6 +143,10 @@ public:
 
     const GpuTexture& Picture() const { return mPicture; }
     GizmoTool Tool() const { return mTool; }
+    // The left button shapes the terrain that is active.
+    bool Sculpts() const { return mSculpt; }
+    void SetSculpting( bool on ) { mSculpt = on; }
+    SculptBrush& GetBrush() { return mBrush; }
     // Where the picture was last shown, in ImGui's units - the window's.
     vec2 Corner() const { return mCorner; }
     vec2 Size() const { return mSize; }
@@ -154,7 +176,8 @@ private:
         f32 mTop = 0;
         f32 mToCanvas = 1;
     };
-    void Tools();
+    // `terrain`: one is active, and may be sculpted.
+    void Tools( bool terrain );
     // The camera flown on the right button, gone round the selection on alt
     // and the left one, by the platform's `moved` - the picture's pixels.
     void Steer( OptRef<Document> documentMaybe, EditorCamera& camera, vec2 moved );
@@ -166,6 +189,13 @@ private:
     }
     void Keys( Document& document, EditorCamera& camera );
     void Gizmo( Document& document, const EditorCamera& camera, vec2 corner, vec2 size );
+    // The terrain the brush is for: the active entity's, while sculpting.
+    opt<pair<Entity, AssetId>> TrySculpted( const Document& document ) const;
+    // The brush over the picture, laid on while the left button is down: a
+    // stroke one step.
+    void Sculpt( Document& document, const EditorCamera& camera, pair<Entity, AssetId> terrain );
+    // Its tools under the viewport's own.
+    void SculptTools( Document& document, pair<Entity, AssetId> terrain );
     void Picked( Document& document, Entity entity );
     // What a rectangle over the picture took, selected - added with ctrl.
     void Rectangle( Document& document, const EditorCamera& camera, vec2 from, vec2 to );
@@ -190,6 +220,8 @@ private:
     // Where the ground - the plane y = 0 - is under `mouse`, in the window's
     // units; the camera's focus when the ground is not under it.
     static vec3 GroundAt( const EditorCamera& camera, vec2 mouse, vec2 corner, vec2 size );
+    // From the eye through `mouse`: where from, and which way.
+    static pair<vec3, vec3> RayAt( const EditorCamera& camera, vec2 mouse, vec2 corner, vec2 size );
 
     EditorProject& mProject;
     Gpu& mGpu;
@@ -220,6 +252,13 @@ private:
     opt<vec3> mOrbitPivotMaybe;
     // A drag of the gizmo under way: one step of the document's history.
     bool mGizmoHeld = false;
+    bool mSculpt = false;
+    SculptBrush mBrush;
+    // A stroke of it under way, and the height it began at: what Flatten
+    // brings the ground to.
+    opt<f32> mStrokeMaybe;
+    TerrainHills mHills;
+    f32 mSlopeAngle = 35.0f;
     // The gizmo drawn last frame. ImGuizmo's state is one for the process
     // and stays as it was drawn last: with nothing selected now, or another
     // viewport's, what it says the mouse is over is not here.

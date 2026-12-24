@@ -6,6 +6,7 @@
 #include "bubble/import/model_importer.hpp"
 #include "bubble/import/prefab_importer.hpp"
 #include "bubble/import/sound_importers.hpp"
+#include "bubble/import/terrain_importer.hpp"
 #include "bubble/import/texture_importer.hpp"
 
 namespace bubble
@@ -26,6 +27,7 @@ void AddEngineImporters( ProjectAssets& project, App& app, ScriptCheck check )
     project.AddImporter( ScriptImporter( std::move( check ) ) );
     project.AddImporter( AnimationGraphImporter() );
     project.AddImporter( LanguageImporter() );
+    project.AddImporter( TerrainImporter() );
 #ifdef BUBBLE_IMPORT_FONTS
     project.AddImporter( FontImporter( ".ttf" ) );
     project.AddImporter( FontImporter( ".otf" ) );

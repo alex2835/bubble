@@ -56,7 +56,7 @@ bool HasCollider( const Scene& scene, Entity entity )
 {
     return scene.Has<BoxCollider>( entity ) or scene.Has<SphereCollider>( entity ) or
            scene.Has<CapsuleCollider>( entity ) or scene.Has<ConvexCollider>( entity ) or
-           scene.Has<MeshCollider>( entity ) or HasTrunks( scene, entity );
+           scene.Has<MeshCollider>( entity ) or TryTerrain( scene, entity ) or HasTrunks( scene, entity );
 }
 
 opt<ColliderKey> TryColliderOf( const Scene& scene, Entity entity, Entity owner, const mat4& world )
@@ -93,6 +93,12 @@ opt<ColliderKey> TryColliderOf( const Scene& scene, Entity entity, Entity owner,
         key.mKind = ColliderKey::Kind::Mesh;
         key.mModel = meshMaybe->mModel;
     }
+    else if ( TryTerrain( scene, entity ) )
+    {
+        key.mKind = ColliderKey::Kind::Terrain;
+        key.mTerrain = scene.Get<TerrainRuntime>( entity ).mModels;
+        key.mTerrainSettled = key.mTerrain->Settled();
+    }
     else if ( HasTrunks( scene, entity ) )
     {
         key.mKind = ColliderKey::Kind::Trunks;
@@ -107,7 +113,7 @@ NavSource SourceOf( const ColliderKey& key, OptRef<const ModelAsset> modelMaybe 
 {
     NavSource source;
     source.mKey = key;
-    source.mSolid = key.mKind != ColliderKey::Kind::Mesh;
+    source.mSolid = key.mKind != ColliderKey::Kind::Mesh and key.mKind != ColliderKey::Kind::Terrain;
     switch ( key.mKind )
     {
         case ColliderKey::Kind::Box: AddModel( source, MakeBox( key.mSize ), key.mWorld ); break;
@@ -119,6 +125,10 @@ NavSource SourceOf( const ColliderKey& key, OptRef<const ModelAsset> modelMaybe 
             for ( const auto& [foot, height] : key.mTrunks->mTrunks )
                 AddModel( source, MakeBox( vec3( foot.w * 2.0f, height, foot.w * 2.0f ) ),
                           glm::translate( mat4( 1.0f ), vec3( foot ) + vec3( 0.0f, height * 0.5f, 0.0f ) ) );
+            break;
+        case ColliderKey::Kind::Terrain:
+            if ( const auto groundMaybe = key.mTerrain->Ground( 0 ).TryGet() )
+                AddModel( source, *groundMaybe, key.mWorld );
             break;
         case ColliderKey::Kind::Convex:
         case ColliderKey::Kind::Mesh:

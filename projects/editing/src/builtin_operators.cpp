@@ -1,5 +1,6 @@
 #include "bubble/editing/edits.hpp"
 #include "bubble/editing/operators.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/scene_file.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
@@ -361,6 +362,9 @@ Result RunSave( Workspace& workspace, const OperatorArgs& args )
     else
         return unexpected( "the document has no file yet: give it a path"s );
 
+    // The ground shaped in it goes with it.
+    if ( auto savedMaybe = workspace.GetTerrains().TrySave(); not savedMaybe )
+        return savedMaybe;
     if ( document.TryPrefabNodes() )
         return TrySavePrefabDocument( workspace, document, path );
     if ( IsPrefabPath( path ) )
@@ -373,6 +377,14 @@ Result RunSave( Workspace& workspace, const OperatorArgs& args )
     document.SetPath( std::move( path ) );
     document.MarkSaved();
     return {};
+}
+
+vector<AssetId> TerrainsOf( const Scene& scene )
+{
+    vector<AssetId> terrainIds;
+    for ( const Entity entity : scene.EntitiesWith<Terrain>() )
+        terrainIds.push_back( scene.Get<Terrain>( entity ).mAsset );
+    return terrainIds;
 }
 
 // Refuses to lose what is not saved, unless `discard` says so.
@@ -393,7 +405,15 @@ Result RunClose( Workspace& workspace, const OperatorArgs& args )
         return unexpected( "a game is playing in it: play.stop ends it"s );
     if ( documentMaybe->IsDirty() and not( discardMaybe and *discardMaybe ) )
         return unexpected( "it has changes not saved: save it, or close it with discard"s );
+    // What was shaped here and is not saved goes too, unless another level
+    // open lies on it.
+    vector<AssetId> terrainIds = TerrainsOf( documentMaybe->GetScene() );
     workspace.Close( *documentMaybe );
+    for ( const Scope<Document>& other : workspace.All() )
+        for ( const AssetId& terrainId : TerrainsOf( other->GetScene() ) )
+            erase_if( terrainIds, [&]( const AssetId& ours ) { return ours == terrainId; } );
+    for ( const AssetId& terrainId : terrainIds )
+        workspace.GetTerrains().Revert( terrainId );
     return {};
 }
 
@@ -580,6 +600,7 @@ void AddBuiltinOperators( Operators& operators )
     AddAssetOperators( operators );
     AddDataOperators( operators );
     AddGraphOperators( operators );
+    AddTerrainOperators( operators );
     operators.Add( Operator{ .mId = "selection.set",
                              .mLabel = "Select",
                              .mArgs = { Entities( cRequired ) },

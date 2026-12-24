@@ -211,6 +211,7 @@ void ScenePanel::Show()
     if ( ImGui::BeginPopupContextItem( "below menu" ) )
     {
         MenuItem( "Create Entity", nullptr, "entity.create", EntityJson( scene, "parent", scene.Root() ) );
+        MenuItem( "Create Terrain", nullptr, "terrain.create", EntityJson( scene, "parent", scene.Root() ) );
         MenuItem( "Paste", "Ctrl+V", "edit.paste", EntityJson( scene, "parent", scene.Root() ) );
         ImGui::EndPopup();
     }
@@ -337,6 +338,8 @@ void ScenePanel::RowMenu( Document& document, Entity entity )
 {
     const Scene& scene = document.GetScene();
     MenuItem( "Create Child", nullptr, "entity.create", EntityJson( scene, "parent", entity ) );
+    if ( entity == scene.Root() )
+        MenuItem( "Create Terrain", nullptr, "terrain.create", EntityJson( scene, "parent", entity ) );
     // A prefab's root stays where it is, as it is called.
     if ( entity == scene.Root() )
     {

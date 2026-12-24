@@ -5,6 +5,7 @@
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scene/prefab_link.hpp"
 #include "bubble/scripts/script_module.hpp"
@@ -50,6 +51,10 @@ string_view IconOf( const Scene& scene, Entity entity )
         return Icon::cRect;
     if ( scene.Has<Animator>( entity ) )
         return Icon::cAnimator;
+    if ( scene.Has<Terrain>( entity ) )
+        return Icon::cMountain;
+    if ( scene.Has<Water>( entity ) )
+        return Icon::cDroplet;
     if ( scene.Has<Scatter>( entity ) )
         return Icon::cTrees;
     if ( scene.Has<Grass>( entity ) )
@@ -83,6 +88,8 @@ opt<string_view> TryMarkerOf( const Scene& scene, Entity entity )
         return Icon::cLightbulb;
     if ( scene.Has<SkyZone>( entity ) )
         return Icon::cCloudOff;
+    if ( scene.Has<Water>( entity ) )
+        return Icon::cDroplet;
     if ( scene.Has<Decal>( entity ) )
         return Icon::cSticker;
     if ( scene.Has<Wind>( entity ) )
@@ -112,6 +119,7 @@ vector<Entity> MarkedEntities( const Scene& scene )
     add( scene.EntitiesWith<SpotLight>() );
     add( scene.EntitiesWith<PointLight>() );
     add( scene.EntitiesWith<SkyZone>() );
+    add( scene.EntitiesWith<Water>() );
     add( scene.EntitiesWith<Decal>() );
     add( scene.EntitiesWith<Wind>() );
     add( scene.EntitiesWith<Camera>() );

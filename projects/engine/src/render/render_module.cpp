@@ -2,6 +2,7 @@
 #include "bubble/render/atmosphere.hpp"
 #include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scripts/script_api.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
@@ -122,6 +123,7 @@ private:
         mScene.mPostMaybe.reset();
         mScene.mGrass.clear();
         mScene.mScatters.clear();
+        mScene.mWaters.clear();
         mScene.mParticles.clear();
         mScene.mParticleGroups.clear();
         mScene.mLines = mDebug.Take();
@@ -144,6 +146,20 @@ private:
                 mScene.mSkins.insert( mScene.mSkins.end(), skinMaybe->mMatrices.begin(), skinMaybe->mMatrices.end() );
             }
         } );
+        scene.ForEach<TerrainRuntime, Terrain>(
+            [&]( Entity entity, const TerrainRuntime& runtime, const Terrain& terrain ) {
+                if ( not runtime.mMaterial )
+                    return;
+                const mat4 world = WorldOf( entity );
+                const vector<AssetRef<ModelAsset>>& pieces = runtime.mModels->Pieces();
+                for ( u32 piece = 0; piece < pieces.size(); ++piece )
+                    mScene.mItems.push_back( RenderItem{ .mEntity = entity,
+                                                         .mModel = pieces[piece],
+                                                         .mMaterials = { runtime.mMaterial },
+                                                         .mWorld = world,
+                                                         .mCastsShadows = terrain.mCastsShadows,
+                                                         .mPart = piece } );
+            } );
         scene.ForEach<DecalRuntime, Decal>( [&]( Entity entity, const DecalRuntime& runtime, const Decal& decal ) {
             // With no material chosen yet there is nothing to lay.
             if ( runtime.mMaterial )
@@ -153,6 +169,16 @@ private:
                                                        .mTint = ToLinear( decal.mTint ),
                                                        .mAngle = decal.mAngle,
                                                        .mOrder = decal.mOrder } );
+        } );
+        scene.ForEach<Water>( [&]( Entity entity, const Water& water ) {
+            mScene.mWaters.push_back(
+                RenderWater{ .mWorld = WorldOf( entity ),
+                             .mSize = vec2( max( water.mWidth, 0.0f ), max( water.mLength, 0.0f ) ),
+                             .mColor = vec3( ToLinear( water.mColor ) ),
+                             .mClarity = max( water.mClarity, 0.01f ),
+                             .mWaves = max( water.mWaves, 0.0f ),
+                             .mWaveSize = max( water.mWaveSize, 0.1f ),
+                             .mFoam = max( water.mFoam, 0.0f ) } );
         } );
         scene.ForEach<Scatter>( [&]( Entity entity, const Scatter& scatter ) {
             const auto runtimeMaybe = scene.TryGet<ScatterRuntime>( entity );
@@ -165,6 +191,11 @@ private:
         scene.ForEach<ModelRuntime, Grass>( [&]( Entity entity, const ModelRuntime& runtime, const Grass& grass ) {
             mScene.mGrass.push_back( RenderGrass{
                 .mEntity = entity, .mModel = runtime.mModel, .mWorld = WorldOf( entity ), .mLook = grass } );
+        } );
+        scene.ForEach<TerrainRuntime, Grass>( [&]( Entity entity, TerrainRuntime& runtime, const Grass& grass ) {
+            if ( const AssetRef<ModelAsset> ground = runtime.mModels->Ground( LayerOf( grass.mLayer ) ) )
+                mScene.mGrass.push_back(
+                    RenderGrass{ .mEntity = entity, .mModel = ground, .mWorld = WorldOf( entity ), .mLook = grass } );
         } );
         scene.ForEach<DirectionalLight>( [&]( Entity entity, const DirectionalLight& light ) {
             const mat4 world = WorldOf( entity );
@@ -657,7 +688,11 @@ ModuleType RenderModule( AssetRegistry& assets )
                     .Field<&Grass::mMaxSlope>( "max_slope", { .mMin = 0,
                                                               .mMax = 90,
                                                               .mFlags = FieldInfo::Angle,
-                                                              .mTooltip = "It does not grow on steeper ground" } );
+                                                              .mTooltip = "It does not grow on steeper ground" } )
+                    .Field<&Grass::mLayer>( "layer", { .mMin = 0,
+                                                       .mMax = 4,
+                                                       .mTooltip = "On a terrain, only where this layer of it is "
+                                                                   "painted, from 1; 0 all over" } );
                 reflection.Type<Wind>( "wind" )
                     .Note( "The level's wind: it blows along the ground down the entity's -Z, in waves of gusts, and "
                            "moves the grass. The level's first counts" )
@@ -674,6 +709,31 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                                   "blows all the time" } )
                     .Field<&Wind::mGustSize>(
                         "gust_size", { .mMin = 0.5f, .mMax = 500, .mTooltip = "Meters from one wave to the next" } );
+                reflection.Type<Water>( "water" )
+                    .Note( "A lake or a pool: a flat surface across its entity's X and Z. It shows what is under it, "
+                           "mirrors what stands over it and ripples in the level's `wind`. For the eye alone: nothing "
+                           "swims in it" )
+                    .Field<&Water::mWidth>( "width", { .mMin = 0, .mTooltip = "Meters along its X" } )
+                    .Field<&Water::mLength>( "length", { .mMin = 0, .mTooltip = "Meters along its Z" } )
+                    .Field<&Water::mColor>( "color",
+                                            { .mTooltip = "What its depths look like where the bottom is not seen" } )
+                    .Field<&Water::mClarity>( "clarity",
+                                              { .mMin = 0.01f,
+                                                .mMax = 200,
+                                                .mTooltip = "Meters of it through which next to nothing is seen: a "
+                                                            "forest lake 3, a pool 20" } )
+                    .Field<&Water::mWaves>( "waves", { .mMin = 0,
+                                                       .mMax = 3,
+                                                       .mTooltip = "How rough its ripples are: 0 a mirror, 1 a breeze; "
+                                                                   "a gust of the level's `wind` makes them rougher "
+                                                                   "where it passes" } )
+                    .Field<&Water::mWaveSize>(
+                        "wave_size",
+                        { .mMin = 0.1f, .mMax = 50, .mTooltip = "Meters from one ripple to the next, the largest" } )
+                    .Field<&Water::mFoam>( "foam", { .mMin = 0,
+                                                     .mMax = 5,
+                                                     .mTooltip = "How deep the water is, in meters, where the foam "
+                                                                 "along its shore ends; 0, no foam" } );
                 // Scripts draw too: debug_draw.line( from, to, color ).
                 reflection.Type<DebugDraw>( "debug_draw" )
                     .Service()
@@ -682,6 +742,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                         "box", { .mTooltip = "A box along the world's axes.", .mParameters = "min, max, color" } )
                     .Method<&DebugDraw::Sphere>( "sphere", { .mTooltip = "Three circles, one about each axis.",
                                                              .mParameters = "centre, radius, color" } );
+                DescribeTerrain( reflection, componentTypes );
                 DescribeScatter( reflection, componentTypes );
                 componentTypes.Add<Camera>( "rendering" );
                 componentTypes.Add<DirectionalLight>( "lighting" );
@@ -696,6 +757,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                 componentTypes.Add<Decal>( "rendering" );
                 componentTypes.Add<Grass>( "rendering" );
                 componentTypes.Add<Wind>( "rendering" );
+                componentTypes.Add<Water>( "rendering" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Render>( world, assets ); },
         .mScripts = &ScriptsOfRender,

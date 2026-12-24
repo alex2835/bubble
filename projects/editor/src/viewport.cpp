@@ -9,6 +9,7 @@
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/debug_draw.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scene/prefab_link.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -44,6 +45,7 @@ Color SelectedColor()
 constexpr Color cCollider{ .mR = 0.35f, .mG = 1.0f, .mB = 0.45f, .mA = 1.0f };
 constexpr Color cLight{ .mR = 1.0f, .mG = 0.9f, .mB = 0.4f, .mA = 1.0f };
 constexpr Color cWind{ .mR = 0.75f, .mG = 0.95f, .mB = 0.85f, .mA = 1.0f };
+constexpr Color cWater{ .mR = 0.3f, .mG = 0.65f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cDecal{ .mR = 0.45f, .mG = 0.8f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cJoint{ .mR = 1.0f, .mG = 0.45f, .mB = 0.9f, .mA = 1.0f };
 // A navmesh: where its ground ends, and the lines within it; an agent's way.
@@ -385,9 +387,10 @@ void Viewport::Prepare( OptRef<Document> documentMaybe, OptRef<World> worldMaybe
 {
     // A drag of the gizmo ends when the button comes up, the panel shown or
     // not.
-    if ( mGizmoHeld and not ImGui::IsMouseDown( ImGuiMouseButton_Left ) )
+    if ( ( mGizmoHeld or mStrokeMaybe ) and not ImGui::IsMouseDown( ImGuiMouseButton_Left ) )
     {
         mGizmoHeld = false;
+        mStrokeMaybe.reset();
         if ( documentMaybe and documentMaybe->GetHistory().InGroup() )
             documentMaybe->GetHistory().EndGroup();
     }
@@ -532,6 +535,11 @@ void Viewport::Helpers( Document& document, World& world )
             draw.Box( matrix, -boxMaybe->mSize * 0.5f, boxMaybe->mSize * 0.5f, cCollider );
         if ( const auto zoneMaybe = scene.TryGet<SkyZone>( entity ) )
             draw.Box( matrix, -zoneMaybe->mSize * 0.5f, zoneMaybe->mSize * 0.5f, cLight );
+        if ( const auto waterMaybe = scene.TryGet<Water>( entity ) )
+        {
+            const vec3 half( waterMaybe->mWidth * 0.5f, 0.0f, waterMaybe->mLength * 0.5f );
+            draw.Box( matrix, -half, half, cWater );
+        }
         // Its box, and the way it is laid.
         if ( const auto decalMaybe = scene.TryGet<Decal>( entity ) )
         {
@@ -751,10 +759,14 @@ void Viewport::Show( OptRef<Document> documentMaybe, EditorCamera& camera )
                                              IM_COL32( 255, 255, 255, 220 ), speed.c_str() );
     }
 
+    const auto sculptedMaybe = documentMaybe ? TrySculpted( *documentMaybe ) : nullopt;
+    if ( sculptedMaybe )
+        Sculpt( *documentMaybe, camera, *sculptedMaybe );
+
     // A click picks what is drawn under it, the GPU answering a frame or so
     // later; a preview has nothing to pick. With alt it is the camera's.
-    if ( documentMaybe and ImGui::IsItemActivated() and ImGui::IsMouseClicked( ImGuiMouseButton_Left ) and
-         not io.KeyAlt )
+    if ( documentMaybe and not sculptedMaybe and ImGui::IsItemActivated() and
+         ImGui::IsMouseClicked( ImGuiMouseButton_Left ) and not io.KeyAlt )
     {
         // A selected element of the UI placed by left and top is dragged
         // there, one step; anything else is a click or a rectangle.
@@ -831,27 +843,39 @@ void Viewport::Show( OptRef<Document> documentMaybe, EditorCamera& camera )
     {
         // The tools over the picture's corner, the last widgets of the panel.
         ImGui::SetCursorScreenPos( ImVec2( corner.x + 6, corner.y + 6 ) );
-        Tools();
+        const Entity active = documentMaybe->GetSelection().Active();
+        Tools( active != Entity::Null and documentMaybe->GetScene().Alive( active ) and
+               documentMaybe->GetScene().Has<Terrain>( active ) );
         if ( ImGui::IsWindowHovered() )
             Keys( *documentMaybe, camera );
-        Gizmo( *documentMaybe, camera, vec2( corner.x, corner.y ), vec2( area.x, area.y ) );
+        if ( sculptedMaybe )
+        {
+            ImGui::SetCursorScreenPos( ImVec2( corner.x + 6, corner.y + 10 + ImGui::GetTextLineHeightWithSpacing() ) );
+            SculptTools( *documentMaybe, *sculptedMaybe );
+        }
+        else
+            Gizmo( *documentMaybe, camera, vec2( corner.x, corner.y ), vec2( area.x, area.y ) );
     }
 }
 
-vec3 Viewport::GroundAt( const EditorCamera& editorCamera, vec2 mouse, vec2 corner, vec2 size )
+pair<vec3, vec3> Viewport::RayAt( const EditorCamera& editorCamera, vec2 mouse, vec2 corner, vec2 size )
 {
     const RenderCamera camera = editorCamera.ToRenderCamera();
     const f32 spread = tan( camera.mFov * 0.5f );
     const vec2 share = ( mouse - corner ) / size * 2.0f - vec2( 1.0f );
     const vec3 along( share.x * spread * size.x / size.y, -share.y * spread, -1.0f );
-    const vec3 direction = glm::normalize( mat3( camera.mWorld ) * along );
-    const vec3 origin( camera.mWorld[3] );
+    return pair<vec3, vec3>( vec3( camera.mWorld[3] ), glm::normalize( mat3( camera.mWorld ) * along ) );
+}
+
+vec3 Viewport::GroundAt( const EditorCamera& editorCamera, vec2 mouse, vec2 corner, vec2 size )
+{
+    const auto [origin, direction] = RayAt( editorCamera, mouse, corner, size );
     if ( direction.y >= -1e-4f )
         return editorCamera.mFocus;
     return origin + direction * ( -origin.y / direction.y );
 }
 
-void Viewport::Tools()
+void Viewport::Tools( bool terrain )
 {
     const auto tool = [&]( const char* label, GizmoTool which, const char* keys ) {
         const bool on = mTool == which;
@@ -906,6 +930,11 @@ void Viewport::Tools()
             ImGui::EndPopup();
         }
     }
+    if ( terrain )
+    {
+        ImGui::SameLine();
+        toggle( "Sculpt", mSculpt, "B: shape the terrain with a brush" );
+    }
     if ( mGamePlayed )
     {
         ImGui::SameLine();
@@ -913,6 +942,190 @@ void Viewport::Tools()
             mFreeCamera = false;
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Back to the game's own camera, the game's input with it" );
+    }
+}
+
+f32 AmountOf( const SculptBrush& brush, f32 dt )
+{
+    const f32 strength = clamp( brush.mStrength, 0.0f, 1.0f );
+    // A large brush raises a large hill in the time a small one does a small.
+    if ( brush.mTool == BrushTool::Raise or brush.mTool == BrushTool::Lower )
+        return strength * brush.mRadius * dt;
+    return 1.0f - exp( -strength * 12.0f * dt );
+}
+
+opt<pair<Entity, AssetId>> Viewport::TrySculpted( const Document& document ) const
+{
+    const Entity active = document.GetSelection().Active();
+    const Scene& scene = document.GetScene();
+    if ( not mSculpt or active == Entity::Null or not scene.Alive( active ) )
+        return nullopt;
+    const auto terrainMaybe = scene.TryGet<Terrain>( active );
+    if ( not terrainMaybe or not terrainMaybe->mAsset )
+        return nullopt;
+    return pair<Entity, AssetId>( active, terrainMaybe->mAsset );
+}
+
+void Viewport::Sculpt( Document& document, const EditorCamera& camera, pair<Entity, AssetId> terrain )
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool started =
+        ImGui::IsItemActivated() and ImGui::IsMouseClicked( ImGuiMouseButton_Left ) and not io.KeyAlt and not Steers();
+    if ( not started and not mStrokeMaybe and ( not ImGui::IsItemHovered() or Steers() ) )
+        return;
+    const auto openMaybe = mProject.GetWorkspace().GetTerrains().TryOpen( terrain.second );
+    if ( not openMaybe )
+        return;
+    const TerrainAsset& ground = **openMaybe;
+    const mat4 world = ComputeWorldMatrix( document.GetScene(), terrain.first );
+    const mat4 toGround = glm::inverse( world );
+    const auto [origin, direction] = RayAt( camera, vec2( io.MousePos.x, io.MousePos.y ), mCorner, mSize );
+    const vec3 from( toGround * vec4( origin, 1.0f ) );
+    const vec3 along( toGround * vec4( direction, 0.0f ) );
+    const auto hitMaybe = ground.TryHit( from, glm::normalize( along ), camera.ToRenderCamera().mFar );
+    if ( not hitMaybe )
+        return;
+    const vec3 place( world * vec4( *hitMaybe, 1.0f ) );
+
+    // Where it lies, over the ground: its edge, and what it does most to.
+    const mat4 toClip = ViewProjectionOf( camera, mSize );
+    const f32 scale = max( glm::length( vec3( world[0] ) ), 1e-6f );
+    ImDrawList& draw = *ImGui::GetWindowDrawList();
+    for ( const f32 share : { 1.0f, 0.5f } )
+    {
+        constexpr int cSides = 48;
+        opt<ImVec2> lastMaybe;
+        for ( int side = 0; side <= cSides; ++side )
+        {
+            const f32 angle = static_cast<f32>( side ) / cSides * 6.2831853f;
+            const vec2 at = vec2( hitMaybe->x, hitMaybe->z ) +
+                            vec2( cos( angle ), sin( angle ) ) * ( mBrush.mRadius / scale * share );
+            const vec4 clip =
+                toClip * world * vec4( at.x, ground.TryHeightAt( at ).value_or( hitMaybe->y ), at.y, 1.0f );
+            if ( clip.w <= 0.0f )
+            {
+                lastMaybe.reset();
+                continue;
+            }
+            const ImVec2 on( mCorner.x + ( clip.x / clip.w * 0.5f + 0.5f ) * mSize.x,
+                             mCorner.y + ( 0.5f - clip.y / clip.w * 0.5f ) * mSize.y );
+            if ( lastMaybe )
+                draw.AddLine( *lastMaybe, on, FadedAccent( share ), 2.0f );
+            lastMaybe = on;
+        }
+    }
+
+    if ( started )
+    {
+        mProject.GetWorkspace().Activate( document );
+        document.GetHistory().BeginGroup( "Terrain Brush" );
+        mStrokeMaybe = place.y;
+    }
+    if ( not mStrokeMaybe or not ImGui::IsMouseDown( ImGuiMouseButton_Left ) )
+        return;
+    SculptBrush brush = mBrush;
+    if ( io.KeyCtrl and brush.mTool == BrushTool::Raise )
+        brush.mTool = BrushTool::Lower;
+    else if ( io.KeyCtrl and brush.mTool == BrushTool::Lower )
+        brush.mTool = BrushTool::Raise;
+    const auto field = []( const char* name, Value value ) {
+        return ValueField{ .mName = *Name::TryFrom( name ), .mValue = std::move( value ) };
+    };
+    mProject.Run(
+        "terrain.brush",
+        Value::Record{ field( "entity", Value( PathOf( document.GetScene(), terrain.first ) ) ),
+                       field( "tool", Value( *Name::TryFrom( BrushName( brush.mTool ) ) ) ),
+                       field( "place", Value( vec3( place.x, *mStrokeMaybe, place.z ) ) ),
+                       field( "radius", Value( static_cast<f64>( brush.mRadius ) ) ),
+                       field( "amount", Value( static_cast<f64>( AmountOf( brush, min( io.DeltaTime, 0.1f ) ) ) ) ),
+                       field( "layer", Value( static_cast<f64>( brush.mLayer + 1 ) ) ) } );
+}
+
+void Viewport::SculptTools( Document& document, pair<Entity, AssetId> terrain )
+{
+    const auto choice = []( const char* label, bool on, const char* tip ) {
+        if ( on )
+            ImGui::PushStyleColor( ImGuiCol_Button, EditorColor::On() );
+        const bool pressed = ImGui::SmallButton( label );
+        if ( on )
+            ImGui::PopStyleColor();
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "%s", tip );
+        ImGui::SameLine();
+        return pressed;
+    };
+    const auto tool = [&]( const char* label, BrushTool which, const char* tip ) {
+        if ( choice( label, mBrush.mTool == which, tip ) )
+            mBrush.mTool = which;
+    };
+    tool( "Raise", BrushTool::Raise, "Pull the ground up; with ctrl, down" );
+    tool( "Lower", BrushTool::Lower, "Push the ground down; with ctrl, up" );
+    tool( "Smooth", BrushTool::Smooth, "Take the edges off" );
+    tool( "Flatten", BrushTool::Flatten, "Bring the ground to the height the stroke began at" );
+    tool( "Paint", BrushTool::Paint, "Cover the ground with a layer: a material of terrain.layers" );
+    const f32 width = ImGui::GetFontSize() * 7.0f;
+    ImGui::SetNextItemWidth( width );
+    ImGui::SliderFloat( "##radius", &mBrush.mRadius, 0.5f, 100.0f, "size %.1f m", ImGuiSliderFlags_Logarithmic );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Meters from the brush's middle to its edge: [ and ]" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( width );
+    ImGui::SliderFloat( "##strength", &mBrush.mStrength, 0.01f, 1.0f, "strength %.2f" );
+    ImGui::SameLine();
+
+    // The layers by their materials' names, those not chosen by number.
+    const Terrain& component = document.GetScene().Get<Terrain>( terrain.first );
+    const auto layerName = [&]( u32 layer ) {
+        const auto pathMaybe =
+            layer < component.mLayers.size() ? mProject.GetCatalog().TryPathOf( component.mLayers[layer] ) : nullopt;
+        if ( not pathMaybe )
+            return format( "{}", layer + 1 );
+        string_view stem = pathMaybe->View();
+        stem = stem.substr( stem.rfind( '/' ) + 1 );
+        return format( "{} {}", layer + 1, stem.substr( 0, stem.find( '.' ) ) );
+    };
+    if ( mBrush.mTool == BrushTool::Paint )
+        for ( u32 layer = 0; layer < cTerrainLayers; ++layer )
+            if ( choice( format( "{}##layer", layerName( layer ) ).c_str(), mBrush.mLayer == layer,
+                         "What the brush covers the ground with" ) )
+                mBrush.mLayer = layer;
+
+    const auto run = [&]( string_view id, Json::Object args ) {
+        args.push_back( Json::Member{ .mKey = "entity",
+                                      .mValue = Json( PathOf( document.GetScene(), terrain.first ).mPath.String() ) } );
+        mProject.GetWorkspace().Activate( document );
+        mProject.Run( id, Json( std::move( args ) ) );
+    };
+    const auto number = []( const char* name, f64 value ) {
+        return Json::Member{ .mKey = name, .mValue = Json( value ) };
+    };
+    if ( ImGui::SmallButton( "Hills..." ) )
+        ImGui::OpenPopup( "hills" );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Hills all over it, in place of what it has" );
+    if ( ImGui::BeginPopup( "hills" ) )
+    {
+        ImGui::DragFloat( "height, m", &mHills.mHeight, 0.5f, 0.0f, 1000.0f, "%.1f" );
+        ImGui::DragFloat( "size, m", &mHills.mSize, 1.0f, 1.0f, 5000.0f, "%.0f" );
+        ImGui::SliderFloat( "roughness", &mHills.mRoughness, 0.0f, 1.0f );
+        ImGui::DragInt( "seed", &mHills.mSeed );
+        if ( ImGui::Button( "Make" ) )
+            run( "terrain.hills", { number( "height", mHills.mHeight ), number( "size", mHills.mSize ),
+                                    number( "roughness", mHills.mRoughness ), number( "seed", mHills.mSeed ) } );
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if ( ImGui::SmallButton( "Slopes..." ) )
+        ImGui::OpenPopup( "slopes" );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "A layer painted wherever it is steep" );
+    if ( ImGui::BeginPopup( "slopes" ) )
+    {
+        ImGui::SliderFloat( "steeper than", &mSlopeAngle, 0.0f, 89.0f, "%.0f\xC2\xB0" );
+        for ( u32 layer = 0; layer < cTerrainLayers; ++layer )
+            if ( ImGui::Selectable( format( "Paint {}", layerName( layer ) ).c_str() ) )
+                run( "terrain.paint_slopes", { number( "layer", layer + 1 ), number( "angle", mSlopeAngle ) } );
+        ImGui::EndPopup();
     }
 }
 
@@ -983,6 +1196,12 @@ void Viewport::Keys( Document& document, EditorCamera& camera )
         mTool = GizmoTool::Turn;
     if ( ImGui::IsKeyPressed( ImGuiKey_R, false ) )
         mTool = GizmoTool::Scale;
+    if ( ImGui::IsKeyPressed( ImGuiKey_B, false ) )
+        mSculpt = not mSculpt;
+    if ( ImGui::IsKeyPressed( ImGuiKey_LeftBracket ) )
+        mBrush.mRadius = max( mBrush.mRadius / 1.15f, 0.5f );
+    if ( ImGui::IsKeyPressed( ImGuiKey_RightBracket ) )
+        mBrush.mRadius = min( mBrush.mRadius * 1.15f, 100.0f );
     if ( ImGui::IsKeyPressed( ImGuiKey_X, false ) )
         mLocal = not mLocal;
     if ( ImGui::IsKeyPressed( ImGuiKey_F, false ) )

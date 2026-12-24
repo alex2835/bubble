@@ -18,7 +18,7 @@ class Reflection;
 class Scene;
 
 // Models strewn over the ground: a wood, stones, flowers. The ground is the
-// entity's own model or, with none, the nearest up the tree that has one, so
+// entity's own model or terrain or, with none, the nearest up the tree that has one, so
 // one field carries as many of these as it has children. Where each stands
 // follows from these fields and the ground alone: the same on every machine
 // and in every run.
@@ -48,6 +48,9 @@ struct Scatter
     // The radius of the trunk nobody walks through, by its scale; 0 lets
     // them.
     f32 mTrunk = 0;
+    // Over a terrain: where its layer of this number is, from 1; 0 is all of
+    // it.
+    i32 mLayer = 0;
 };
 
 // One of them: where it stands, and which model it is.

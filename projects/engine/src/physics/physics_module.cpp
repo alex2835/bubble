@@ -5,6 +5,7 @@
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/scatter.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -31,11 +32,13 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/RegisterTypes.h>
@@ -278,7 +281,7 @@ bool HasCollider( const Scene& scene, Entity entity )
 {
     return scene.Has<BoxCollider>( entity ) or scene.Has<SphereCollider>( entity ) or
            scene.Has<CapsuleCollider>( entity ) or scene.Has<ConvexCollider>( entity ) or
-           scene.Has<MeshCollider>( entity ) or HasTrunks( scene, entity );
+           scene.Has<MeshCollider>( entity ) or TryTerrain( scene, entity ) or HasTrunks( scene, entity );
 }
 
 // The entity whose body a collider belongs to: the nearest with a
@@ -789,6 +792,28 @@ public:
                        .mDistance = hit.mFraction * glm::length( to - from ) };
     }
 
+    opt<RayHit> TrySphereCast( vec3 from, vec3 to, f32 radius, span<const Name> ignores ) override
+    {
+        BuildDirty();
+        JPH::SphereShape sphere( max( radius, 0.001f ) );
+        sphere.SetEmbedded();
+        const JPH::RShapeCast cast( &sphere, JPH::Vec3::sReplicate( 1.0f ),
+                                    JPH::RMat44::sTranslation( JPH::RVec3( ToJolt( from ) ) ), ToJolt( to - from ) );
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        mSystem.GetNarrowPhaseQuery().CastShape( cast, JPH::ShapeCastSettings(), JPH::RVec3::sZero(), collector, {},
+                                                 QueryLayers( mGroups, ignores ) );
+        if ( not collector.HadHit() )
+            return nullopt;
+        const JPH::ShapeCastResult& hit = collector.mHit;
+        const JPH::BodyLockRead lock( mSystem.GetBodyLockInterface(), hit.mBodyID2 );
+        if ( not lock.Succeeded() )
+            return nullopt;
+        return RayHit{ .mEntity = EntityOf( lock.GetBody().GetUserData() ),
+                       .mPoint = FromJolt( hit.mContactPointOn2 ),
+                       .mNormal = FromJolt( -hit.mPenetrationAxis.NormalizedOr( JPH::Vec3::sZero() ) ),
+                       .mDistance = hit.mFraction * glm::length( to - from ) };
+    }
+
     vector<Entity> OverlapSphere( vec3 centre, f32 radius, span<const Name> ignores ) override
     {
         BuildDirty();
@@ -948,6 +973,8 @@ private:
         // them as they are.
         if ( mBuilding )
             return;
+        for ( const Entity entity : mTerrains.Changed( mWorld.GetScene() ) )
+            MarkDirty( entity );
         for ( const Entity entity : mScatters.Changed( mWorld.GetScene() ) )
             MarkDirty( entity );
         if ( mDirty.empty() and mDirtyConstraints.empty() )
@@ -1747,6 +1774,12 @@ private:
                 made = std::move( **meshShapeMaybe );
             }
         }
+        if ( const auto terrainMaybe = TryTerrain( scene, entity ) )
+        {
+            colliders.push_back( "terrain" );
+            if ( not made )
+                made = HeightField( *terrainMaybe, scale );
+        }
         if ( HasTrunks( scene, entity ) )
         {
             colliders.push_back( "scatter" );
@@ -1821,6 +1854,18 @@ private:
         return opt<AssetRef<ModelAsset>>( std::move( modelRef ) );
     }
 
+    // The terrain's points, its squares cut as they are drawn.
+    static JPH::ShapeSettings::ShapeResult HeightField( const TerrainAsset& terrain, vec3 scale )
+    {
+        const f32 half = terrain.Size() * 0.5f;
+        JPH::HeightFieldShapeSettings settings( terrain.mHeights.data(), ToJolt( vec3( -half, 0.0f, -half ) * scale ),
+                                                ToJolt( vec3( terrain.mStep, 1.0f, terrain.mStep ) * scale ),
+                                                terrain.mSide );
+        // Half a centimeter off at most.
+        settings.mBitsPerSample = settings.CalculateBitsPerSampleForError( 0.005f );
+        return settings.Create();
+    }
+
     // The hull of the model's points, scaled; nothing while it loads.
     expected<opt<JPH::ShapeSettings::ShapeResult>, string> TryConvex( Entity entity,
                                                                       const AssetId& modelId,
@@ -1881,9 +1926,12 @@ private:
         const Pose pose = PoseOf( ComputeWorldMatrix( scene, entity ) );
         const auto bodyMaybe = scene.TryGet<RigidBody>( entity );
         const auto isMesh = [&scene]( Entity part ) {
-            return scene.Has<MeshCollider>( part ) and not scene.Has<BoxCollider>( part ) and
-                   not scene.Has<SphereCollider>( part ) and not scene.Has<CapsuleCollider>( part ) and
-                   not scene.Has<ConvexCollider>( part );
+            return ( scene.Has<MeshCollider>( part ) or TryTerrain( scene, part ) ) and
+                   not scene.Has<BoxCollider>( part ) and not scene.Has<SphereCollider>( part ) and
+                   not scene.Has<CapsuleCollider>( part ) and not scene.Has<ConvexCollider>( part );
+        };
+        const auto nameOf = [&scene]( Entity part ) {
+            return scene.Has<MeshCollider>( part ) ? "mesh_collider" : "terrain";
         };
 
         // The colliders that make the body: its own, and with a rigid_body
@@ -1903,8 +1951,8 @@ private:
         if ( bodyMaybe and not meshesAlone )
             motion = bodyMaybe->mKinematic or trigger ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
         else if ( bodyMaybe and not trigger )
-            LogError( "{}: a mesh_collider never moves: its rigid_body is not heard - a convex_collider moves",
-                      Describe( scene, entity ) );
+            LogError( "{}: a {} never moves: its rigid_body is not heard - a convex_collider moves",
+                      Describe( scene, entity ), nameOf( parts.front() ) );
 
         JPH::StaticCompoundShapeSettings compound;
         opt<JPH::RefConst<JPH::Shape>> single;
@@ -1914,8 +1962,8 @@ private:
         {
             if ( motion != JPH::EMotionType::Static and isMesh( part ) )
             {
-                LogError( "{}: a mesh_collider never moves: left out of {}'s body - a convex_collider moves",
-                          Describe( scene, part ), Describe( scene, entity ) );
+                LogError( "{}: a {} never moves: left out of {}'s body - a convex_collider moves",
+                          Describe( scene, part ), nameOf( part ), Describe( scene, entity ) );
                 continue;
             }
             auto shapeMaybe = TryShape( part, WorldScale( scene, part ) );
@@ -2311,6 +2359,7 @@ private:
     hmap<Entity, vector<Entity>> mInside;
     // Colliders whose models load.
     hmap<Entity, AssetRef<ModelAsset>> mWaiting;
+    TerrainWatch mTerrains;
     ScatterWatch mScatters;
     // The colliders that are parts of a body, and whose: a part's change or
     // end makes its body again.
@@ -2351,6 +2400,19 @@ PhysicsWorld& PhysicsOf( World& world )
 {
     throw LuaError( format( "{}: {} with nothing to move - a collider is missing, or it stands still",
                             Describe( world.GetScene(), entity ), what ) );
+}
+
+// A hit as scripts have it: nil for none.
+LuaValue ToLua( LuaState& lua, const opt<RayHit>& hitMaybe )
+{
+    if ( not hitMaybe )
+        return LuaValue();
+    LuaTable hit = lua.NewTable();
+    hit["entity"] = hitMaybe->mEntity;
+    hit["point"] = hitMaybe->mPoint;
+    hit["normal"] = hitMaybe->mNormal;
+    hit["distance"] = static_cast<f64>( hitMaybe->mDistance );
+    return LuaValue( hit );
 }
 
 // The layers a script tells a query to miss: { "player", "bullet" }.
@@ -2446,14 +2508,11 @@ void ScriptsOfPhysics( ScriptApi& api )
             physics["raycast"] = [&lua, &world]( vec3 from, vec3 to, opt<LuaTable> ignoresMaybe ) {
                 const auto hitMaybe =
                     PhysicsOf( world ).TryRaycast( from, to, LayersOf( ignoresMaybe, "physics.raycast" ) );
-                if ( not hitMaybe )
-                    return LuaValue();
-                LuaTable hit = lua.NewTable();
-                hit["entity"] = hitMaybe->mEntity;
-                hit["point"] = hitMaybe->mPoint;
-                hit["normal"] = hitMaybe->mNormal;
-                hit["distance"] = static_cast<f64>( hitMaybe->mDistance );
-                return LuaValue( hit );
+                return ToLua( lua, hitMaybe );
+            };
+            physics["sphere_cast"] = [&lua, &world]( vec3 from, vec3 to, f32 radius, opt<LuaTable> ignoresMaybe ) {
+                return ToLua( lua, PhysicsOf( world ).TrySphereCast(
+                                       from, to, radius, LayersOf( ignoresMaybe, "physics.sphere_cast" ) ) );
             };
             physics["overlap_sphere"] = [&lua, &world]( vec3 centre, f32 radius, opt<LuaTable> ignoresMaybe ) {
                 LuaTable touched = lua.NewTable();
@@ -2469,6 +2528,8 @@ void ScriptsOfPhysics( ScriptApi& api )
         "    raycast: (from: vector, to: vector, ignores: { string }?) -> { entity: entity, point: vector, normal: "
         "vector, distance: number "
         "}?,\n"
+        "    sphere_cast: (from: vector, to: vector, radius: number, ignores: { string }?) -> { entity: entity, "
+        "point: vector, normal: vector, distance: number }?,\n"
         "    overlap_sphere: (centre: vector, radius: number, ignores: { string }?) -> { entity },\n"
         "    gravity: () -> vector,\n"
         "}\n" );

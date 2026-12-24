@@ -1,5 +1,6 @@
 #pragma once
 #include "bubble/assets/asset_registry.hpp"
+#include "bubble/assets/terrain_asset.hpp"
 #include "bubble/editing/operators.hpp"
 #include "bubble/editing/workspace.hpp"
 #include "bubble/game/player_settings.hpp"
@@ -111,6 +112,9 @@ private:
     // both, so it goes first.
     Workspace mWorkspace;
     Operators mOperators;
+    // The terrains shaped here, held so that a level opened anew lies on
+    // them as they are.
+    hmap<AssetId, AssetRef<TerrainAsset>> mTerrains;
     // Last, so it goes first: its document is the workspace's.
     Scope<PlaySession> mPlay;
 };

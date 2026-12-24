@@ -55,4 +55,6 @@ void AddDataOperators( Operators& operators );
 // The active animation graph: graph.add_state, remove_state, rename_state,
 // add_transition, remove_transition, place.
 void AddGraphOperators( Operators& operators );
+// The ground of a level: terrain.create, brush, hills, paint_slopes.
+void AddTerrainOperators( Operators& operators );
 }

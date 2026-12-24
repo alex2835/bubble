@@ -120,13 +120,13 @@ projects/engine/include/bubble/
                               children turned by ParentOffset, mass_offset); collision (on the body's entity: layer - any name - and the
                               layers it ignores, CollisionGroups; trigger: on_trigger_enter/exit to both scripts, asked by
                               shape each step - characters are no Jolt bodies -; a still body's friction, 0.5 with none;
-                              raycast and overlap_sphere take layers to miss); ragdoll (physics_ragdoll: a skinned
+                              raycast, sphere_cast and overlap_sphere take layers to miss); ragdoll (physics_ragdoll: a skinned
                               model's bones as capsules - ModelJoint::mParent - held by a human's limits by Mixamo's bone names -
                               knees and elbows one-way hinges, facing from the toe - or swing/twist; on from the
                               pose it had, SkinPose written in Phase::Transforms after the animator's, push; let go, its entity
                               stands where the pelvis lies - on the ground under it, turned about the up: StandingPose -);
                               stepped in Phase::Physics on one thread, what moved written into transforms, contacts as
-                              ScriptCalls to on_collision; PhysicsWorld (a service: raycast, overlap_sphere,
+                              ScriptCalls to on_collision; PhysicsWorld (a service: raycast, sphere_cast, overlap_sphere,
                               velocities, characters, joints, vehicles, ragdolls); snapshots keep Jolt's state, bodies
                               made again under their ids, constraints in Jolt's order (KeyOf: entity + slot)
     navigation/               NavigationModule on Recast and Detour (src/navigation alone), added before the physics: navmesh
@@ -206,7 +206,14 @@ projects/engine/include/bubble/
                               post_process (a level's: exposure in stops, bloom and its
                               threshold, contrast, saturation, vignette, ambient occlusion and its radius), model (asset,
                               materials by mesh - an empty slot the model's own -, tint, casts_shadows, takes_decals), grass (over
-                              its entity's own model: density, height, colors, variation, distance, max_slope), scatter
+                              its entity's own model: density, height, colors, variation, distance, max_slope), terrain
+                              (terrain.hpp, src/render/terrain.cpp; the heights in assets/terrain_asset - .terrain, "BTER" -:
+                              pieces of 64 squares as models made in memory, up to four layers' materials put into one by
+                              shaders/terrain.wgsl; physics, navmesh, grass and scatter - their `layer` - take it by itself;
+                              shaped by editing's Terrains and terrain.* operators, the viewport's Sculpt - B -), water (a flat
+                              piece: src/render/gpu/gpu_water, water.wgsl, after the opaque in a pass of its own over a
+                              copy of the picture and its depth - water_behind.wgsl -; refraction, the picture's mirror
+                              then the sky's, foam, caustics; for the eye alone), scatter
                               (scatter.hpp, src/render/scatter.cpp: models strewn over the entity's own model or its nearest
                               parent's - density, scales, groves, lean, sink, seed -; PlacesOf works them out from the fields and
                               the ground alone, ScatterModule - before navigation and physics, in the editor too - keeps an

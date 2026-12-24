@@ -430,9 +430,20 @@ A value set by dragging: on_change( self, value ).
 
 ## Rendering
 
+### terrain
+
+Ground made of heights, shaped in the editor with brushes: hills, a valley, banks. It is walked on and collided with as it is - no collider -, and a navmesh, grass and scatters lie on it.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `asset` | terrain asset |  | The .terrain with its heights and what covers it |
+| `layers` | list, each a material asset |  | Up to four materials it is painted with, the first under all the rest: their color, color map, normal map and roughness |
+| `tile` | number | 4 | Meters a layer's image goes across before it repeats |
+| `casts_shadows` | on or off | on | Its hills shade the ground behind them |
+
 ### scatter
 
-Models strewn over the ground - a wood, stones, flowers -, thousands of them without an entity each. The ground is the entity's own model or, with none, the nearest parent's: give a field a child for each kind.
+Models strewn over the ground - a wood, stones, flowers -, thousands of them without an entity each. The ground is the entity's own model or terrain or, with none, the nearest parent's: give a field a child for each kind.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
@@ -449,6 +460,7 @@ Models strewn over the ground - a wood, stones, flowers -, thousands of them wit
 | `distance` | number | 200 | Meters from the camera they are seen to |
 | `casts_shadows` | on or off | on | Off for the small and many: grass, flowers |
 | `trunk` | number | 0 | The radius in meters of what nobody walks through, as high as the model; 0 lets them |
+| `layer` | whole number | 0 | On a terrain, only where this layer of it is painted, from 1; 0 all over |
 
 ### camera
 
@@ -555,6 +567,7 @@ Grass over the entity's own model, whatever its shape: a field, hills. Drawn by 
 | `variation` | number | 1 | How unlike each other the blades are: 0 a lawn, 1 a meadow with patches |
 | `distance` | number | 120 | Meters from the camera it is seen to |
 | `max_slope` | angle | 50° | It does not grow on steeper ground |
+| `layer` | whole number | 0 | On a terrain, only where this layer of it is painted, from 1; 0 all over |
 
 ### wind
 
@@ -566,6 +579,20 @@ The level's wind: it blows along the ground down the entity's -Z, in waves of gu
 | `speed` | number | 7 | Meters a second the gusts run at |
 | `gusts` | number | 0.75 | The share of it that comes in waves; the rest blows all the time |
 | `gust_size` | number | 14 | Meters from one wave to the next |
+
+### water
+
+A lake or a pool: a flat surface across its entity's X and Z. It shows what is under it, mirrors what stands over it and ripples in the level's `wind`. For the eye alone: nothing swims in it.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `width` | number | 20 | Meters along its X |
+| `length` | number | 20 | Meters along its Z |
+| `color` | color | 0.09, 0.3, 0.32, 1 | What its depths look like where the bottom is not seen |
+| `clarity` | number | 5 | Meters of it through which next to nothing is seen: a forest lake 3, a pool 20 |
+| `waves` | number | 0.5 | How rough its ripples are: 0 a mirror, 1 a breeze; a gust of the level's `wind` makes them rougher where it passes |
+| `wave_size` | number | 2.5 | Meters from one ripple to the next, the largest |
+| `foam` | number | 0.25 | How deep the water is, in meters, where the foam along its shore ends; 0, no foam |
 
 ## Lighting
 

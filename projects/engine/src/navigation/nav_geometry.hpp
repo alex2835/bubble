@@ -3,6 +3,7 @@
 #include "bubble/assets/model_asset.hpp"
 #include "bubble/core/name.hpp"
 #include "bubble/render/scatter.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/entity.hpp"
 #include "bubble/types/containers.hpp"
 #include "bubble/types/matrix.hpp"
@@ -31,6 +32,7 @@ struct ColliderKey
         Mesh,
         // A scatter's.
         Trunks,
+        Terrain,
     };
 
     Kind mKind = Kind::Box;
@@ -41,6 +43,9 @@ struct ColliderKey
     Name mLayer;
     // A scatter's, whose places are the world's already.
     Ref<const ScatterLayout> mTrunks = {};
+    // A terrain's, as it was when it last came to rest.
+    Ref<TerrainModels> mTerrain = {};
+    u32 mTerrainSettled = 0;
 
     friend bool operator==( const ColliderKey&, const ColliderKey& ) = default;
 };

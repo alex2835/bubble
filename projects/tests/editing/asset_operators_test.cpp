@@ -48,7 +48,7 @@ TEST_CASE( "asset.create writes a new file from its kind's template, and never o
 {
     Fixture f;
     for ( const string_view path : { "materials/red.mat", "prefabs/door.prefab", "levels/cave.scene",
-                                     "animations/door.anim", "scripts/door.luau" } )
+                                     "animations/door.anim", "scripts/door.luau", "terrains/hill.terrain" } )
     {
         const auto madeMaybe = f.Run( "asset.create", format( R"({{ "path": "{}" }})", path ) );
         REQUIRE_MESSAGE( madeMaybe, madeMaybe.error() );
@@ -58,7 +58,7 @@ TEST_CASE( "asset.create writes a new file from its kind's template, and never o
     CHECK( f.Run( "asset.create", R"({ "path": "materials/red.mat" })" ).error() ==
            "asset.create: materials/red.mat is there already" );
     CHECK( f.Run( "asset.create", R"({ "path": "notes.txt" })" ).error() ==
-           "asset.create: notes.txt: an asset is made as .mat, .prefab, .scene, .anim or .luau" );
+           "asset.create: notes.txt: an asset is made as .mat, .prefab, .scene, .anim, .terrain or .luau" );
 }
 
 TEST_CASE( "asset.rename moves a file with its .import; the catalog and an open document follow" )

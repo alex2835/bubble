@@ -9,8 +9,8 @@
 
 ## Первый лес
 
-1. Поставьте на уровень землю: модель холмов или плоскость, с `mesh_collider`,
-   чтобы по ней ходить.
+1. Поставьте на уровень землю: [террейн](terrain.md) или модель холмов с
+   `mesh_collider`, чтобы по ней ходить.
 2. Создайте у земли дочернюю сущность и добавьте ей `scatter`. Земля - это
    модель самой сущности, а если её нет, то ближайшего родителя.
 3. В `scatter.models` положите несколько моделей. Каждое место получит одну из
@@ -43,6 +43,7 @@ hills             transform, model, mesh_collider, grass
 - `scatter.density` - сколько мест на сто квадратных метров, то есть на
   площадку 10 на 10. Больше ста тысяч мест у одного `scatter` не бывает.
 - `scatter.min_scale` и `scatter.max_scale` - разброс размеров.
+- `scatter.layer` - на террейне: на каком из его слоёв оно растёт.
 - `scatter.max_slope` - круче этого уклона ничего не растёт.
 - `scatter.sink` утапливает модель в землю: на склоне под деревом не будет щели.
 - `scatter.seed` - не нравится, как встало, поставьте другое число.
@@ -66,7 +67,7 @@ hills             transform, model, mesh_collider, grass
 - `double_sided` - карточка видна с обеих сторон.
 - `cutout` или `transparent`? Листва, решётка, сетка - `cutout`: он быстрее,
   отбрасывает точную тень, и листья не путаются, какой из них ближе.
-  `transparent` - для стекла и воды, сквозь которые видно.
+  `transparent` - для стекла. Для воды есть свой компонент: [Вода](water.md).
 - `translucency` - сколько света проходит насквозь: лист против солнца светится.
 
 У моделей `.gltf` и `.glb` **Extract Materials** ставит `cutout` сам, если он
@@ -112,6 +113,6 @@ hills             transform, model, mesh_collider, grass
 
 ## Где взять модели
 
-Лес в проекте `features` (уровень `levels/meadow.scene`) - из набора
+Лес в проекте `features` (уровень `levels/forest.scene`) - из набора
 [Stylized Nature MegaKit](https://quaternius.itch.io/stylized-nature-megakit)
 Quaternius, свободного для любых целей (CC0).

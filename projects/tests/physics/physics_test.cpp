@@ -139,6 +139,25 @@ TEST_CASE( "A ray finds the first body it meets; an overlap, every body touching
     CHECK( downMaybe->mEntity == ground );
     CHECK_FALSE( physics.TryRaycast( vec3( 0.0f, 5.0f, 0.0f ), vec3( 0.0f, 10.0f, 0.0f ) ) );
 
+    // A ball stops its radius before what a ray meets, and at an edge a ray
+    // goes past.
+    const auto ballMaybe = physics.TrySphereCast( vec3( -5.0f, 0.5f, 0.0f ), vec3( 10.0f, 0.5f, 0.0f ), 0.25f );
+    REQUIRE( ballMaybe );
+    CHECK( ballMaybe->mEntity == near );
+    CHECK( ballMaybe->mPoint.x == doctest::Approx( -0.5f ).epsilon( 0.01 ) );
+    CHECK( ballMaybe->mNormal.x == doctest::Approx( -1.0f ).epsilon( 0.01 ) );
+    CHECK( ballMaybe->mDistance == doctest::Approx( 4.25f ).epsilon( 0.01 ) );
+    const vec3 beside( -5.0f, 0.5f, 0.6f );
+    const vec3 past( 3.0f, 0.5f, 0.6f );
+    CHECK_FALSE( physics.TryRaycast( beside, past ) );
+    const auto edgeMaybe = physics.TrySphereCast( beside, past, 0.25f );
+    REQUIRE( edgeMaybe );
+    CHECK( edgeMaybe->mEntity == near );
+    CHECK_FALSE( physics.TrySphereCast( beside + vec3( 0.0f, 0.0f, 0.3f ), past + vec3( 0.0f, 0.0f, 0.3f ), 0.25f ) );
+    const auto insideMaybe = physics.TrySphereCast( vec3( 0.0f, 0.5f, 0.0f ), vec3( 0.0f, 5.0f, 0.0f ), 0.25f );
+    REQUIRE( insideMaybe );
+    CHECK( insideMaybe->mDistance == 0.0f );
+
     const vector<Entity> touching = physics.OverlapSphere( vec3( 5.0f, 1.0f, 0.8f ), 0.5f );
     CHECK( touching == vector<Entity>{ far } );
 }
@@ -247,6 +266,8 @@ function on_start( self )
     record( string.format( "%g %g", v.x, v.y ) )
     local hit = physics.raycast( vector.create( 0, 10, 0 ), vector.create( 0, -10, 0 ) )
     record( hit and hit.entity.name or "nothing" )
+    local ball = physics.sphere_cast( vector.create( 9, 10, 0 ), vector.create( 9, -10, 0 ), 0.5 )
+    record( ball and string.format( "%s %.1f", ball.entity.name, ball.distance ) or "nothing" )
 end
 
 function on_collision( self, other, point, normal )
@@ -278,6 +299,7 @@ locals { landed = false }
     REQUIRE( recorded.size() >= 4 );
     CHECK( recorded[0] == "3 2" );
     CHECK( recorded[1] == "crate" );
+    CHECK( recorded[2] == "ground 9.5" );
     CHECK( ranges::count( recorded, "hit ground 1"s ) >= 1 );
     CHECK( ranges::count( recorded, "landed"s ) == 1 );
 }
@@ -346,6 +368,10 @@ function on_fixed_update( self: Self, dt: number )
     local fall = if body.on_ground then 0 else body.velocity.y + physics.gravity().y * dt
     body.velocity = vector.create( 0, fall, 0 ) + body.ground_velocity
     local hit = physics.raycast( vector.zero, vector.create( 0, -10, 0 ), { "glass" } )
+    local ball = physics.sphere_cast( vector.zero, vector.create( 0, -10, 0 ), 0.2, { "glass" } )
+    if ball and ball.distance < 1 then
+        hit = nil
+    end
     if hit then
         hit.entity.rigid_body:apply_impulse( hit.normal * self.jump )
     end

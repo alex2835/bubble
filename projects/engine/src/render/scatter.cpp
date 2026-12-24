@@ -3,6 +3,7 @@
 #include "bubble/core/profile.hpp"
 #include "bubble/core/random.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
@@ -262,7 +263,7 @@ public:
         const auto touch = [this]( Entity entity ) { Touch( entity ); };
         world.OnAdded<Scatter>( touch );
         for ( const Name field : { "models"_n, "density"_n, "min_scale"_n, "max_scale"_n, "patches"_n, "patch_size"_n,
-                                   "max_slope"_n, "lean"_n, "sink"_n, "seed"_n, "trunk"_n } )
+                                   "max_slope"_n, "lean"_n, "sink"_n, "seed"_n, "trunk"_n, "layer"_n } )
             world.OnChanged<Scatter>( field, touch );
         world.OnRemoved<Scatter>( [this]( Entity entity ) {
             mHeld.erase( entity );
@@ -277,6 +278,9 @@ public:
         world.OnAdded<Model>( touchUnder );
         world.OnRemoved<Model>( touchUnder );
         world.OnChanged<Model>( "asset"_n, touchUnder );
+        world.OnAdded<Terrain>( touchUnder );
+        world.OnRemoved<Terrain>( touchUnder );
+        world.OnChanged<Terrain>( "asset"_n, touchUnder );
         for ( const Name field : { "position"_n, "rotation"_n, "scale"_n } )
             world.OnChanged<Transform>( field, touchUnder );
         // Before a step's physics, and each frame for a world that has none.
@@ -292,6 +296,8 @@ private:
         // them moves the ground.
         vector<Entity> mOver;
         AssetRef<ModelAsset> mGround;
+        // What gives it, when it is a terrain.
+        Ref<TerrainModels> mTerrain;
         vector<AssetRef<ModelAsset>> mModels;
         // Their versions when the places were made: a reload makes them anew.
         vector<u32> mSeen;
@@ -308,12 +314,20 @@ private:
         // In an order every run has.
         vector<Entity> due;
         for ( const auto& [entity, held] : mHeld )
-            if ( held.mTouched or held.mOver != Over( entity ) or held.mSeen != VersionsOf( held ) )
+            if ( held.mTouched or held.mOver != Over( entity ) or held.mSeen != VersionsOf( held ) or
+                 ( held.mTerrain and held.mGround != GroundOf( held.mTerrain, entity ) ) )
                 due.push_back( entity );
         ranges::sort( due, {}, []( Entity entity ) { return static_cast<u32>( entity ); } );
         for ( const Entity entity : due )
             Make( entity );
         mGrounds.clear();
+    }
+
+    // The model of the terrain `ground` that the scatter stands on: nothing
+    // before it is made.
+    AssetRef<ModelAsset> GroundOf( const Ref<TerrainModels>& terrain, Entity scatter )
+    {
+        return terrain->Ground( LayerOf( mWorld.GetScene().Get<Scatter>( scatter ).mLayer ) );
     }
 
     // The entity and all it is under.
@@ -350,9 +364,13 @@ private:
         Entity ground = Entity::Null;
         for ( const Entity at : held.mOver )
             if ( const auto modelMaybe = scene.TryGet<Model>( at );
-                 ground == Entity::Null and modelMaybe and modelMaybe->mAsset )
+                 ground == Entity::Null and
+                 ( ( modelMaybe and modelMaybe->mAsset ) or scene.Has<TerrainRuntime>( at ) ) )
                 ground = at;
+        const auto terrainMaybe = ground == Entity::Null ? nullopt : scene.TryGet<TerrainRuntime>( ground );
+        held.mTerrain = terrainMaybe ? terrainMaybe->mModels : nullptr;
         held.mGround = ground == Entity::Null ? AssetRef<ModelAsset>()
+                       : terrainMaybe         ? GroundOf( held.mTerrain, entity )
                                               : mAssets.Load<ModelAsset>( scene.Get<Model>( ground ).mAsset );
         vector<AssetRef<ModelAsset>> modelRefs;
         for ( const AssetId& modelId : scatter.mModels )
@@ -389,7 +407,7 @@ private:
         {
             // Many a scatter has the same one, and looking it over is the
             // longest part.
-            auto& surface = mGrounds[ground];
+            auto& surface = mGrounds[pair<u32, i32>( static_cast<u32>( ground ), held.mTerrain ? scatter.mLayer : 0 )];
             if ( not surface )
                 surface = CreateScope<Ground>( *groundMaybe, ComputeWorldMatrix( scene, ground ) );
             ScatterLayout places = PlacesOn( scatter, *surface, models );
@@ -404,8 +422,9 @@ private:
     World& mWorld;
     AssetRegistry& mAssets;
     hmap<Entity, Held> mHeld;
-    // The grounds of those being made, by entity: gone once they are.
-    hmap<Entity, Scope<Ground>> mGrounds;
+    // The grounds of those being made, by entity and a terrain's layer: gone
+    // once they are.
+    map<pair<u32, i32>, Scope<Ground>> mGrounds;
 };
 }
 
@@ -413,7 +432,7 @@ void DescribeScatter( Reflection& reflection, ComponentTypes& componentTypes )
 {
     reflection.Type<Scatter>( "scatter" )
         .Note( "Models strewn over the ground - a wood, stones, flowers -, thousands of them without an "
-               "entity each. The ground is the entity's own model or, with none, the nearest parent's: "
+               "entity each. The ground is the entity's own model or terrain or, with none, the nearest parent's: "
                "give a field a child for each kind" )
         .Field<&Scatter::mModels>( "models",
                                    { .mTooltip = "Each place takes one of these", .mAssetKind = cModelKind.data() } )
@@ -450,7 +469,11 @@ void DescribeScatter( Reflection& reflection, ComponentTypes& componentTypes )
         .Field<&Scatter::mTrunk>( "trunk", { .mMin = 0,
                                              .mMax = 100,
                                              .mTooltip = "The radius in meters of what nobody walks "
-                                                         "through, as high as the model; 0 lets them" } );
+                                                         "through, as high as the model; 0 lets them" } )
+        .Field<&Scatter::mLayer>( "layer", { .mMin = 0,
+                                             .mMax = 4,
+                                             .mTooltip = "On a terrain, only where this layer of it is painted, from "
+                                                         "1; 0 all over" } );
     componentTypes.Add<Scatter>( "rendering" );
 }
 

@@ -2,6 +2,7 @@
 // template, a file renamed or deleted with its .import, a setting of how it
 // imports. None is a step of a document's history: undo takes back edits,
 // not files.
+#include "bubble/assets/terrain_asset.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/import/import_file.hpp"
 #include "bubble/import/model_materials.hpp"
@@ -83,11 +84,14 @@ Result RunCreate( Workspace& workspace, const OperatorArgs& args )
     const AssetPath& path = *pathMaybe;
     const auto found =
         ranges::find_if( cTemplates, [&]( const Template& made ) { return path.View().ends_with( made.mExtension ); } );
-    if ( found == cTemplates.end() )
-        return unexpected( format( "{}: an asset is made as .mat, .prefab, .scene, .anim or .luau", path.View() ) );
+    const bool terrain = path.View().ends_with( cTerrainExtension );
+    if ( found == cTemplates.end() and not terrain )
+        return unexpected(
+            format( "{}: an asset is made as .mat, .prefab, .scene, .anim, .terrain or .luau", path.View() ) );
     if ( Exists( workspace, path ) )
         return unexpected( format( "{} is there already", path.View() ) );
-    if ( auto writtenMaybe = workspace.GetFiles().TryWrite( path, found->mText ); not writtenMaybe )
+    const string text = terrain ? WriteTerrainAsset( MakeTerrain( 257, 1.0f ) ) : string( found->mText );
+    if ( auto writtenMaybe = workspace.GetFiles().TryWrite( path, text ); not writtenMaybe )
         return unexpected( format( "{}: {}", path.View(), writtenMaybe.error() ) );
     return {};
 }

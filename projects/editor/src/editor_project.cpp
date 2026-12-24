@@ -98,6 +98,9 @@ expected<void, string> EditorProject::TryStart( AudioDevice& audio )
     AddEngineImporters( mProject, mApp, std::move( *checkMaybe ) );
     RegisterEngineLoaders( mAssets );
     AddBuiltinOperators( mOperators );
+    mWorkspace.GetTerrains().SetListener( [this]( const AssetId& terrainId, const TerrainAsset& terrain ) {
+        mTerrains[terrainId] = mAssets.Set( terrainId, terrain );
+    } );
     AddPlayOperators();
     AddBuildOperator();
 
@@ -163,8 +166,17 @@ void EditorProject::Refresh()
     }
     Report( *refreshMaybe );
     for ( const AssetPath& path : refreshMaybe->mImported )
+    {
+        if ( const auto idMaybe = GetCatalog().TryIdOf( path ) )
+        {
+            // Shaped here and not saved yet, it stays as it is seen.
+            if ( mWorkspace.GetTerrains().IsDirty( *idMaybe ) )
+                continue;
+            mWorkspace.GetTerrains().Forget( *idMaybe );
+        }
         if ( auto reloadedMaybe = mAssets.TryReload( path ); not reloadedMaybe )
             LogError( "{}", reloadedMaybe.error() );
+    }
 }
 
 expected<void, string> EditorProject::TryOpenStartLevel()

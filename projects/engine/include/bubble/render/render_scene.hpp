@@ -211,6 +211,9 @@ struct Grass
     f32 mDistance = 120.0f;
     // It grows on no steeper ground; radians, edited as degrees.
     f32 mMaxSlope = 0.8726646f; // 50°
+    // Over a terrain: where its layer of this number is, from 1; 0 is all of
+    // it.
+    i32 mLayer = 0;
 };
 
 // The wind of a level, blowing down its entity's -Z over the ground, in
@@ -226,6 +229,27 @@ struct Wind
     f32 mGusts = 0.75f;
     // Meters from one to the next.
     f32 mGustSize = 14.0f;
+};
+
+// Still water - a lake, a pool -: a flat surface about its entity, across its
+// X and Z, that ripples in the level's wind. What is under it shows through,
+// the deeper the less, and what stands over it is mirrored. For the eye
+// alone: nothing swims in it.
+struct Water
+{
+    // Meters along its X and its Z; its transform's scale is on top of it.
+    f32 mWidth = 20.0f;
+    f32 mLength = 20.0f;
+    // What the light that comes back from its depths looks like.
+    Color mColor{ 0.09f, 0.3f, 0.32f };
+    // Meters of it next to nothing is seen through.
+    f32 mClarity = 5.0f;
+    // How rough its ripples are: 0 a mirror, 1 a breeze.
+    f32 mWaves = 0.5f;
+    // Meters from one to the next, the largest of them.
+    f32 mWaveSize = 2.5f;
+    // How deep it is where the foam along the shore ends; 0, no foam.
+    f32 mFoam = 0.25f;
 };
 
 enum class RenderLightKind : u8
@@ -312,6 +336,8 @@ struct RenderItem
     u32 mSkinCount = 0;
     bool mCastsShadows = true;
     bool mTakesDecals = true;
+    // Which of its entity's, for one drawn as several: a terrain's pieces.
+    u32 mPart = 0;
 };
 
 // A decal as the renderer takes it: its tint in linear light.
@@ -341,6 +367,19 @@ struct RenderScatter
     Ref<const ScatterLayout> mLayout;
     f32 mDistance = 0;
     bool mCastsShadows = true;
+};
+
+// A water as the renderer takes it.
+struct RenderWater
+{
+    mat4 mWorld{ 1.0f };
+    vec2 mSize{ 0.0f };
+    // In linear light.
+    vec3 mColor{ 0.0f };
+    f32 mClarity = 1;
+    f32 mWaves = 0;
+    f32 mWaveSize = 1;
+    f32 mFoam = 0;
 };
 
 // The wind as the renderer takes it.
@@ -403,6 +442,7 @@ struct RenderScene
     opt<PostProcess> mPostMaybe;
     vector<RenderGrass> mGrass;
     vector<RenderScatter> mScatters;
+    vector<RenderWater> mWaters;
     opt<RenderWind> mWindMaybe;
     vector<RenderParticle> mParticles;
     vector<RenderParticleGroup> mParticleGroups;

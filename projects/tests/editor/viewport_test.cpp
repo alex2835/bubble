@@ -7,6 +7,7 @@
 #include "bubble/editor/imgui_backend.hpp"
 #include "bubble/editor/viewport.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scene/prefab_link.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -394,6 +395,48 @@ TEST_CASE( "A click on the scene's UI over the picture picks the element there" 
     CHECK( rect.mTop == "150" );
     REQUIRE( view.mProject->Run( "edit.undo" ) );
     CHECK( view.GetScene().Get<UiRect>( panel ).mLeft == "20" );
+}
+
+TEST_CASE( "The brush shapes the terrain under the mouse while Sculpt is on, a stroke one step" )
+{
+    View view;
+    view.Frame();
+    view.mProject->Run( "terrain.create", *Json::TryParse( R"({ "size": 64 })" ) );
+    const Entity ground = *TryResolve( view.GetScene(), EntityPath{ Make( "/terrain" ) } );
+    const AssetId terrainId = view.GetScene().Get<Terrain>( ground ).mAsset;
+    const auto high = [&] {
+        return ranges::max( ( *view.mProject->GetWorkspace().GetTerrains().TryOpen( terrainId ) )->mHeights );
+    };
+    // The camera looks at the origin, down at the ground.
+    ViewOf( view.mProject->GetApp(), view.GetDocument() ).Camera().mPitch = -0.7f;
+    view.mViewport->SetSculpting( true );
+    view.MoveTo( ImVec2( cSize.x * 0.5f, cSize.y * 0.6f ) );
+    view.Button( true );
+    for ( int frame = 0; frame < 20; ++frame )
+        view.Frame();
+    view.Button( false );
+    view.Frame();
+    CHECK( high() > 0.5f );
+    // Still selected, not the cube the picture has there; and seen as it is
+    // now.
+    CHECK( view.GetDocument().GetSelection().Active() == ground );
+    CHECK( ranges::max( view.mProject->GetAssets().LoadNow<TerrainAsset>( terrainId ).TryGet()->mHeights ) == high() );
+    CHECK( view.GetDocument().GetHistory().UndoLabel() == "Terrain Brush" );
+
+    // With ctrl it is pushed down.
+    const f32 raised = high();
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Ctrl, true );
+    view.Button( true );
+    for ( int frame = 0; frame < 5; ++frame )
+        view.Frame();
+    view.Button( false );
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Ctrl, false );
+    view.Frame();
+    CHECK( high() < raised );
+    REQUIRE( view.mProject->Run( "edit.undo" ) );
+    CHECK( high() == raised );
+    REQUIRE( view.mProject->Run( "edit.undo" ) );
+    CHECK( high() == 0.0f );
 }
 
 TEST_CASE( "The right button flies the viewport's camera: the mouse turns it where it stands, the keys move it" )

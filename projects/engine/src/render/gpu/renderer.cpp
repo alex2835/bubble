@@ -16,6 +16,7 @@
 #include "gpu_particles.hpp"
 #include "gpu_post.hpp"
 #include "gpu_sky.hpp"
+#include "gpu_water.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 
 namespace bubble
@@ -455,6 +456,8 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
                                             mOptions.mSamples );
     mGrass =
         CreateScope<GpuGrass>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(), mOptions.mSamples );
+    mWater =
+        CreateScope<GpuWater>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(), mOptions.mSamples );
     mOutline = CreateScope<GpuOutline>( gpu, mPick.Get(), mFrameLayout.Get(), mObjectsLayout.Get(), mOptions.mSamples );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
                                             mSky->LightLayout(), mShadowFrameLayout.Get(), mOptions.mSamples );
@@ -731,12 +734,14 @@ void Renderer::Resize( RenderView& view, ivec2 size )
                                  .mFormat = cHdrFormat,
                                  .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
                                  .mLabel = "hdr" } );
-    view.mDepth = GpuTexture( mGpu, GpuTextureOptions{ .mSize = size,
-                                                       .mMips = 1,
-                                                       .mFormat = cDepthFormat,
-                                                       .mUsage = WGPUTextureUsage_RenderAttachment,
-                                                       .mSamples = mOptions.mSamples,
-                                                       .mLabel = "depth" } );
+    view.mDepth = GpuTexture(
+        mGpu, GpuTextureOptions{ .mSize = size,
+                                 .mMips = 1,
+                                 .mFormat = cDepthFormat,
+                                 // The water looks at it.
+                                 .mUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
+                                 .mSamples = mOptions.mSamples,
+                                 .mLabel = "depth" } );
     if ( mOptions.mSamples > 1 )
         view.mSamples = GpuTexture(
             mGpu, GpuTextureOptions{ .mSize = size,
@@ -1102,7 +1107,9 @@ u32 Renderer::LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32
     const vector<GpuLod>& lods = item.mModel.Meshes()[mesh].mLods;
     RenderView::LodChoice alone;
     RenderView::LodChoice& choice =
-        item.mScattered ? alone : view.mLods[( u64{ static_cast<u32>( item.mSource.mEntity ) } << 16 ) | mesh];
+        item.mScattered
+            ? alone
+            : view.mLods[( u64{ static_cast<u32>( item.mSource.mEntity ) } << 16 ) | ( item.mSource.mPart + mesh )];
     if ( choice.mFrame == view.mFrames )
         return choice.mLod;
     const u32 previous = choice.mFrame + 1 == view.mFrames ? choice.mLod : 0;
@@ -1407,11 +1414,13 @@ void Renderer::Draw( RenderView& view,
     const GpuCommandEncoderHandle encoder( wgpuDeviceCreateCommandEncoder( mGpu.Device(), nullptr ) );
     {
         const function<bool( vec3, vec3 )> inView = [&]( vec3 low, vec3 high ) { return Overlaps( seen, low, high ); };
+        view.mStats.mWaters = mWater->Prepare( scene, eye, inView );
         view.mStats.mGrassBlades = mGrass->Prepare(
             encoder.Get(), view.mGrass, scene,
             GpuGrass::Seen{ .mEye = eye, .mInView = inView, .mPixel = 1.0f / pixelsAtOne, .mShare = mOptions.mGrass },
             mAssets );
     }
+    const bool water = view.mStats.mWaters > 0;
     // The way each point of the screen looks: the camera's turn alone.
     RenderCamera turned = camera;
     turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
@@ -1505,19 +1514,22 @@ void Renderer::Draw( RenderView& view,
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
         depth.view = view.mDepth.View();
         depth.depthLoadOp = WGPULoadOp_Clear;
-        depth.depthStoreOp = WGPUStoreOp_Discard;
+        depth.depthStoreOp = water ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
         depth.depthClearValue = 0.0f;
         WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         descriptor.label = ToGpuString( "surfaces" );
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
         descriptor.depthStencilAttachment = &depth;
-        const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
+        GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
         if ( not view.mBackgroundMaybe )
             mSky->Draw( pass.Get(), view.mSkyLight );
-        wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
-        wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
-        wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );
+        const auto setGroups = [&] {
+            wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mFrameGroup.Get(), 0, nullptr );
+            wgpuRenderPassEncoderSetBindGroup( pass.Get(), 1, mObjectsGroup.Get(), 0, nullptr );
+            wgpuRenderPassEncoderSetBindGroup( pass.Get(), 3, view.mSkyLight.mGroup.Get(), 0, nullptr );
+        };
+        setGroups();
         // The decals over what is opaque, the transparent over them both.
         const span<const Batch> batches( mBatches );
         const auto opaque = static_cast<size_t>( ranges::count_if(
@@ -1525,6 +1537,22 @@ void Renderer::Draw( RenderView& view,
         drawBatches( pass.Get(), mDraws, mOrder, batches.first( opaque ), {} );
         DrawDecals( pass.Get(), drawn );
         mGrass->Draw( pass.Get() );
+        if ( water )
+        {
+            // It looks at what is drawn so far: a pass of its own copies
+            // that, and another goes on with the picture.
+            wgpuRenderPassEncoderEnd( pass.Get() );
+            mWater->Copy( encoder.Get(), view.mWater, view.mSamples ? view.mSamples : view.mHdr, view.mDepth,
+                          Projection( camera, target.mSize ) );
+            color.loadOp = WGPULoadOp_Load;
+            depth.depthLoadOp = WGPULoadOp_Undefined;
+            depth.depthStoreOp = WGPUStoreOp_Undefined;
+            depth.depthReadOnly = true;
+            descriptor.label = ToGpuString( "surfaces over water" );
+            pass = GpuRenderPassHandle( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
+            setGroups();
+            mWater->Draw( pass.Get(), view.mWater );
+        }
         drawBatches( pass.Get(), mDraws, mOrder, batches.subspan( opaque ), {} );
         mParticles->Draw( pass.Get() );
         if ( not mLineData.empty() )

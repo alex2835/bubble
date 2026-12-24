@@ -72,6 +72,8 @@ struct RenderStats
     // Blades of grass sent to the GPU, those among them it finds no ground
     // for as well.
     u64 mGrassBlades = 0;
+    // Pieces of water in the view; with none the picture is drawn in one pass.
+    u32 mWaters = 0;
     // A decal over a model's mesh, a call each.
     u32 mDecalDrawCalls = 0;
     // Models and meshes not drawn yet, what they need on its way: a file
@@ -87,6 +89,7 @@ class GpuOutline;
 class GpuParticles;
 class GpuPost;
 class GpuSky;
+class GpuWater;
 struct ShadowView;
 struct GpuMaterial;
 
@@ -212,6 +215,13 @@ public:
     };
 
     // A pick on its way back from the GPU: shared with the map's callback.
+    // The picture before the water, which it looks at: made for the first
+    // that is in view.
+    struct Water
+    {
+        GpuTexture mBehind;
+    };
+
     struct PickState;
 
 private:
@@ -239,6 +249,7 @@ private:
     SkyLight mSkyLight;
     Occlusion mOcclusion;
     vector<GrassGround> mGrass;
+    Water mWater;
     // Made at the first pick.
     GpuTexture mPickIds;
     GpuTexture mPickDepth;
@@ -469,6 +480,7 @@ private:
     Scope<GpuSky> mSky;
     Scope<GpuParticles> mParticles;
     Scope<GpuGrass> mGrass;
+    Scope<GpuWater> mWater;
     Scope<GpuPost> mPost;
     Scope<GpuOcclusion> mOcclusion;
     Scope<GpuOutline> mOutline;

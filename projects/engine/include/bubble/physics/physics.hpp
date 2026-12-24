@@ -264,6 +264,10 @@ public:
     // Bodies only: a character is not in the way of a ray, nor a trigger, nor
     // a body on a layer of `ignores`.
     virtual opt<RayHit> TryRaycast( vec3 from, vec3 to, span<const Name> ignores = {} ) = 0;
+    // The same for a ball `radius` large going that way, which no gap or edge
+    // narrower than it lets past: what a camera on an arm asks. mDistance is
+    // how far its middle went, 0 for one that began in a body.
+    virtual opt<RayHit> TrySphereCast( vec3 from, vec3 to, f32 radius, span<const Name> ignores = {} ) = 0;
     // The bodies touching a sphere, each once; the same ones left out.
     virtual vector<Entity> OverlapSphere( vec3 centre, f32 radius, span<const Name> ignores = {} ) = 0;
 
@@ -293,7 +297,7 @@ public:
 
 // The colliders, collision, rigid_body, character_controller and joint on Jolt, stepped in
 // Phase::Physics: what moved written to the entities' transforms, contacts
-// to their scripts' on_collision; physics.raycast and physics.overlap_sphere
+// to their scripts' on_collision; physics.raycast, sphere_cast and overlap_sphere
 // and the bodies' and characters' velocities for scripts. A world's
 // snapshot keeps Jolt's state, the bodies made again under their own ids.
 ModuleType PhysicsModule( AssetRegistry& assets );

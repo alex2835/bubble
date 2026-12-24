@@ -6,12 +6,14 @@
 #include "bubble/assets/model_asset.hpp"
 #include "bubble/assets/prefab_asset.hpp"
 #include "bubble/assets/shader_asset.hpp"
+#include "bubble/assets/terrain_asset.hpp"
 #include "bubble/assets/texture_asset.hpp"
 #include "bubble/audio/audio.hpp"
 #include "bubble/navigation/navigation.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/scatter.hpp"
+#include "bubble/render/terrain.hpp"
 #include "bubble/scripts/script_asset.hpp"
 #include "bubble/ui/ui.hpp"
 #include "bubble/world/game.hpp"
@@ -30,6 +32,7 @@ void AddEngineModules( App& app,
         localization = CreateRef<Localization>( assets );
     app.AddModule( TransformModule() );
     app.AddModule( ScriptModule( assets, std::move( scripts ) ) );
+    app.AddModule( TerrainModule( assets ) );
     app.AddModule( ScatterModule( assets ) );
     app.AddModule( NavigationModule( assets ) );
     app.AddModule( PhysicsModule( assets ) );
@@ -55,5 +58,6 @@ void RegisterEngineLoaders( AssetRegistry& assets )
     RegisterAnimationLoaders( assets );
     RegisterFontLoader( assets );
     RegisterLanguageLoader( assets );
+    RegisterTerrainLoader( assets );
 }
 }

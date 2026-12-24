@@ -5,6 +5,7 @@
 #include "bubble/assets/model_asset.hpp"
 #include "bubble/assets/prefab_asset.hpp"
 #include "bubble/assets/shader_asset.hpp"
+#include "bubble/assets/terrain_asset.hpp"
 #include "bubble/assets/texture_asset.hpp"
 #include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
@@ -182,6 +183,8 @@ string_view FileIcon( string_view path, string_view kind )
         return Icon::cScript;
     if ( kind == cShaderKind or path.ends_with( ".wgsl" ) )
         return Icon::cShader;
+    if ( kind == cTerrainKind or path.ends_with( cTerrainExtension ) )
+        return Icon::cMountain;
     return Icon::cFile;
 }
 
@@ -209,6 +212,8 @@ opt<ImVec4> KindColor( string_view path, string_view kind )
         return EditorColor::cKindScript;
     if ( kind == cShaderKind or path.ends_with( ".wgsl" ) )
         return EditorColor::cKindShader;
+    if ( kind == cTerrainKind or path.ends_with( cTerrainExtension ) )
+        return EditorColor::cKindTerrain;
     return nullopt;
 }
 
@@ -681,6 +686,7 @@ void AssetsPanel::BackgroundMenu()
             tuple<const char*, string_view, string_view>{ "New Prefab", "prefab", ".prefab" },
             tuple<const char*, string_view, string_view>{ "New Level", "level", ".scene" },
             tuple<const char*, string_view, string_view>{ "New Animation Graph", "animation", ".anim" },
+            tuple<const char*, string_view, string_view>{ "New Terrain", "terrain", cTerrainExtension },
             tuple<const char*, string_view, string_view>{ "New Script", "script", ".luau" },
             tuple<const char*, string_view, string_view>{ "New Language", "", cLanguageExtension } } )
         if ( ImGui::MenuItem( label ) )

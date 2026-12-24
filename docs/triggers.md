@@ -124,8 +124,89 @@ end
 `physics.overlap_sphere( центр, радиус, слои? )` возвращает все тела, которых
 касается сфера: взрыв, поиск целей.
 
+`physics.sphere_cast( откуда, куда, радиус, слои? )` - толстый луч: шар катится
+по прямой до первого тела. Отвечает как `raycast`, а `distance` - сколько прошёл
+центр шара. Тонкий луч проскакивает рядом с углом или в щель, шар - нет.
+
 Лучи и сферы находят **тела**: персонажей и триггеры они не видят. Луч,
 попавший в деталь составного тела, возвращает сущность с `rigid_body`.
+
+## Рецепт: камера не проваливается в стены
+
+Камера - дочерняя сущность игрока и стоит позади него. Каждый кадр от игрока к
+ней катится веер шаров:
+
+- **средний** говорит, докуда можно: где он остановился, дальше камере нельзя;
+- **боковые** предупреждают заранее. Чем ближе шар к середине, тем сильнее он
+  притягивает, поэтому у дерева камера подъезжает плавно, ещё до того, как ствол
+  её закроет, а не прыгает.
+
+```luau
+local P = props {
+    pivot_height = 1.4,
+    radius = 6,
+    margin = prop( 0.25, { min = 0.05, max = 1, tooltip = "meters off a wall" } ),
+    -- How far to a side the fan looks.
+    spread = prop( 0.7, { min = 0, max = 1.5, tooltip = "radians" } ),
+    -- Layers it looks through.
+    through = { "loose" },
+}
+local L = locals { l_yaw = 0, l_pitch = -0.3, l_distance = 6 }
+type Self = typeof( P ) & typeof( L ) & { entity: entity }
+
+local SIDE_BALLS = 8
+-- Up to this share of the spread a ball draws the camera in all the way.
+local FULL = 0.35
+
+local function behind( yaw: number, pitch: number ): vector
+    return vector.create( math.cos( pitch ) * math.sin( yaw ), -math.sin( pitch ), math.cos( pitch ) * math.cos( yaw ) )
+end
+
+local function room( self: Self, from: vector, back: vector ): number
+    local hit = physics.sphere_cast( from, from + back * self.radius, self.margin, self.through )
+    return if hit then hit.distance else self.radius
+end
+
+function on_update( self: Self, dt: number )
+    self.l_yaw -= input.axis( "look_x" )
+    self.l_pitch = math.clamp( self.l_pitch - input.axis( "look_y" ), -1.4, 0.6 )
+    local yaw, pitch = self.l_yaw, self.l_pitch
+    local pivot = vector.create( 0, self.pivot_height, 0 )
+    local player = self.entity.parent
+    if not player then
+        return
+    end
+
+    local from = player.transform.position + pivot
+    local most = room( self, from, behind( yaw, pitch ) )
+    local wanted = most
+    for step = 1, SIDE_BALLS do
+        local aside = step / ( SIDE_BALLS + 1 )
+        local past = math.max( 0, aside - FULL ) / ( 1 - FULL )
+        local ease = past * past * ( 3 - 2 * past )
+        for side = -1, 1, 2 do
+            local free = room( self, from, behind( yaw + side * aside * self.spread, pitch ) )
+            wanted = math.min( wanted, free + ( self.radius - free ) * ease )
+        end
+    end
+
+    -- Nearer quickly, back slowly, and never past the middle one.
+    local speed = if wanted < self.l_distance then 16 else 3
+    self.l_distance += ( wanted - self.l_distance ) * ( 1 - math.exp( -speed * dt ) )
+    self.l_distance = math.min( most, self.l_distance )
+    self.entity.transform.position = pivot + behind( yaw, pitch ) * self.l_distance
+    self.entity.transform.rotation = vector.create( pitch, yaw, 0 )
+end
+```
+
+- Игрок стоит в корне уровня и сам не поворачивается: поворачивается его модель,
+  иначе камеру унесёт вместе с ним.
+- Точка `pivot` должна быть внутри капсулы персонажа и дальше `margin` от её
+  края, иначе у стены шар начнёт путь уже в ней.
+- Мячам, гильзам и другой мелочи дайте `collision.layer` `loose`, чтобы камера
+  из-за них не дёргалась.
+- Камера не видит того, у чего нет коллайдера: листвы, травы, вывесок.
+- Семнадцать шаров в кадр - это около 0,06 мс даже в лесу.
 
 ## Трение и отскок пола
 
