@@ -521,6 +521,32 @@ A material laid over the models in a box, looking down the entity's -Z: a stain,
 | `angle` | angle | 70° | A surface turned from it by more has none of it: keeps it off the sides of what it lies on |
 | `order` | whole number | 0 | Of two in one place, the greater lies over the other |
 
+### grass
+
+Grass over the entity's own model, whatever its shape: a field, hills. Drawn by the GPU alone, with no model of its own; the level's wind moves it.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `density` | number | 250 | Blades on a square meter near the camera; farther there are fewer, and wider |
+| `height` | number | 0.6 | A blade's, in meters |
+| `width` | number | 0.025 | A blade's, in meters |
+| `color` | color | 0.52, 0.66, 0.24, 1 | At the tips |
+| `root_color` | color | 0.14, 0.24, 0.08, 1 | At the ground: near the ground's own color looks natural |
+| `variation` | number | 1 | How unlike each other the blades are: 0 a lawn, 1 a meadow with patches |
+| `distance` | number | 120 | Meters from the camera it is seen to |
+| `max_slope` | angle | 50° | It does not grow on steeper ground |
+
+### wind
+
+The level's wind: it blows along the ground down the entity's -Z, in waves of gusts, and moves the grass. The level's first counts.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `strength` | number | 0.5 | How far it lays the grass: 0.2 a breeze, 1 a strong wind |
+| `speed` | number | 7 | Meters a second the gusts run at |
+| `gusts` | number | 0.75 | The share of it that comes in waves; the rest blows all the time |
+| `gust_size` | number | 14 | Meters from one wave to the next |
+
 ## Lighting
 
 ### directional_light

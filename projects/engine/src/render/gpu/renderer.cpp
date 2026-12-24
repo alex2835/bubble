@@ -9,6 +9,7 @@
 #include "bubble/types/format.hpp"
 #include "gpu_fog.hpp"
 #include "gpu_fog_volume.hpp"
+#include "gpu_grass.hpp"
 #include "gpu_materials.hpp"
 #include "gpu_occlusion.hpp"
 #include "gpu_outline.hpp"
@@ -424,6 +425,8 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     mOcclusion = CreateScope<GpuOcclusion>( gpu );
     mParticles = CreateScope<GpuParticles>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(),
                                             mOptions.mSamples );
+    mGrass =
+        CreateScope<GpuGrass>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(), mOptions.mSamples );
     mOutline = CreateScope<GpuOutline>( gpu, mPick.Get(), mFrameLayout.Get(), mObjectsLayout.Get(), mOptions.mSamples );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
                                             mSky->LightLayout(), mOptions.mSamples );
@@ -1287,6 +1290,13 @@ void Renderer::Draw( RenderView& view,
         mUiVertices.Write( mGpu, 0, AsBytes( mUiVertexData ) );
 
     const GpuCommandEncoderHandle encoder( wgpuDeviceCreateCommandEncoder( mGpu.Device(), nullptr ) );
+    {
+        const function<bool( vec3, vec3 )> inView = [&]( vec3 low, vec3 high ) { return Overlaps( seen, low, high ); };
+        view.mStats.mGrassBlades = mGrass->Prepare(
+            encoder.Get(), view.mGrass, scene,
+            GpuGrass::Seen{ .mEye = eye, .mInView = inView, .mPixel = 1.0f / pixelsAtOne, .mShare = mOptions.mGrass },
+            mAssets );
+    }
     // The way each point of the screen looks: the camera's turn alone.
     RenderCamera turned = camera;
     turned.mWorld[3] = vec4( 0.0f, 0.0f, 0.0f, 1.0f );
@@ -1394,6 +1404,7 @@ void Renderer::Draw( RenderView& view,
             batches, [&]( const Batch& batch ) { return not mDraws[mOrder[batch.mDraw]].mMaterial.mTransparent; } ) );
         drawBatches( pass.Get(), mDraws, mOrder, batches.first( opaque ), {} );
         DrawDecals( pass.Get(), drawn );
+        mGrass->Draw( pass.Get() );
         drawBatches( pass.Get(), mDraws, mOrder, batches.subspan( opaque ), {} );
         mParticles->Draw( pass.Get() );
         if ( not mLineData.empty() )

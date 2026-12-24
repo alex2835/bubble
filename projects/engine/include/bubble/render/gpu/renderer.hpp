@@ -45,6 +45,8 @@ struct RendererOptions
     // Whether fog that glows has shafts of light in it: off, it is cheaper,
     // the sun's glow has no shadows and the lamps' is not there.
     bool mLightShafts = true;
+    // Of the blades grass has: fewer are wider, 0 is none.
+    f32 mGrass = 1.0f;
 
     friend bool operator==( const RendererOptions&, const RendererOptions& ) = default;
 };
@@ -67,6 +69,9 @@ struct RenderStats
     u32 mShadowViews = 0;
     // Whether the fog's light was worked out with its shadows.
     bool mLightShafts = false;
+    // Blades of grass sent to the GPU, those among them it finds no ground
+    // for as well.
+    u64 mGrassBlades = 0;
     // A decal over a model's mesh, a call each.
     u32 mDecalDrawCalls = 0;
     // Models and meshes not drawn yet, what they need on its way: a file
@@ -75,6 +80,7 @@ struct RenderStats
 };
 
 class GpuFogVolume;
+class GpuGrass;
 class GpuMaterials;
 class GpuOcclusion;
 class GpuOutline;
@@ -178,6 +184,19 @@ public:
         GpuBindGroupHandle mReadRough;
     };
 
+    // The ground under a model's grass, seen from above (gpu_grass): what it
+    // was drawn of, its box in the world and its height across it.
+    struct GrassGround
+    {
+        Entity mEntity;
+        AssetRef<ModelAsset> mModel;
+        u32 mVersion = 0;
+        mat4 mWorld{ 1.0f };
+        vec3 mLow{ 0.0f };
+        vec3 mSize{ 0.0f };
+        GpuTexture mHeights;
+    };
+
     // What its picture goes through on its way to the target (gpu_post):
     // the glow at half its size and on down, a level each.
     struct Post
@@ -219,6 +238,7 @@ private:
     Outline mOutline;
     SkyLight mSkyLight;
     Occlusion mOcclusion;
+    vector<GrassGround> mGrass;
     // Made at the first pick.
     GpuTexture mPickIds;
     GpuTexture mPickDepth;
@@ -444,6 +464,7 @@ private:
     Scope<GpuFogVolume> mFogVolume;
     Scope<GpuSky> mSky;
     Scope<GpuParticles> mParticles;
+    Scope<GpuGrass> mGrass;
     Scope<GpuPost> mPost;
     Scope<GpuOcclusion> mOcclusion;
     Scope<GpuOutline> mOutline;

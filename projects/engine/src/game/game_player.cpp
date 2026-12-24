@@ -25,6 +25,8 @@ RendererOptions OptionsOf( const PlayerSettings& settings )
     options.mSamples = settings.Flag( "antialiasing" ) ? options.mSamples : 1;
     options.mAmbientOcclusion = settings.Flag( "ambient_occlusion" );
     options.mLightShafts = settings.Flag( "light_shafts" );
+    const string& grass = settings.Choice( "grass" );
+    options.mGrass = grass == "low" ? 0.3f : grass == "medium" ? 0.6f : 1.0f;
     const string& shadows = settings.Choice( "shadows" );
     if ( shadows == "off" )
         options.mShadowCascades = options.mSpotShadows = options.mPointShadows = 0;

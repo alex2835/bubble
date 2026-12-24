@@ -189,6 +189,44 @@ struct Decal
     i32 mOrder = 0;
 };
 
+// Grass over its entity's model, whatever that is: a field, a hill. Its
+// blades are no model of their own: the renderer works them out as it draws
+// them, so a wide field costs what is near the eye. The first Wind of the
+// world lays it.
+struct Grass
+{
+    // Blades on a square meter near the eye; farther there are fewer, and
+    // wider.
+    f32 mDensity = 250.0f;
+    // Meters.
+    f32 mHeight = 0.6f;
+    f32 mWidth = 0.025f;
+    // At the tips, and at the ground.
+    Color mColor{ .mR = 0.52f, .mG = 0.66f, .mB = 0.24f, .mA = 1.0f };
+    Color mRootColor{ .mR = 0.14f, .mG = 0.24f, .mB = 0.08f, .mA = 1.0f };
+    // How unlike each other the blades are: their heights, leans, shades.
+    f32 mVariation = 1.0f;
+    // Meters from the eye it is seen to.
+    f32 mDistance = 120.0f;
+    // It grows on no steeper ground; radians, edited as degrees.
+    f32 mMaxSlope = 0.8726646f; // 50°
+};
+
+// The wind of a level, blowing down its entity's -Z over the ground, in
+// gusts that run along it in waves. A world's first counts; with none, the
+// air is still.
+struct Wind
+{
+    // How far it lays the grass: 1 is strong.
+    f32 mStrength = 0.5f;
+    // Meters a second the gusts go at.
+    f32 mSpeed = 7.0f;
+    // The share of it that comes in gusts; the rest blows all the time.
+    f32 mGusts = 0.75f;
+    // Meters from one to the next.
+    f32 mGustSize = 14.0f;
+};
+
 enum class RenderLightKind : u8
 {
     Directional,
@@ -286,6 +324,29 @@ struct RenderDecal
     i32 mOrder = 0;
 };
 
+// A model's grass as the renderer takes it. The model may be loading still.
+struct RenderGrass
+{
+    Entity mEntity;
+    AssetRef<ModelAsset> mModel;
+    mat4 mWorld{ 1.0f };
+    Grass mLook;
+};
+
+// The wind as the renderer takes it.
+struct RenderWind
+{
+    // In the world's X and Z, of unit length.
+    vec2 mWay{ 1.0f, 0.0f };
+    // How far its gusts have gone since the world began, and for how long:
+    // a wind that changes goes on from where it was.
+    vec2 mTravel{ 0.0f };
+    f32 mTime = 0;
+    f32 mStrength = 0;
+    f32 mGusts = 0;
+    f32 mGustSize = 1;
+};
+
 // One particle to draw, facing the camera (particles.hpp).
 struct RenderParticle
 {
@@ -330,6 +391,8 @@ struct RenderScene
     vector<RenderSkyZone> mSkyZones;
     opt<Fog> mFogMaybe;
     opt<PostProcess> mPostMaybe;
+    vector<RenderGrass> mGrass;
+    opt<RenderWind> mWindMaybe;
     vector<RenderParticle> mParticles;
     vector<RenderParticleGroup> mParticleGroups;
     // In the order their components lie; the game looks through the first.

@@ -43,6 +43,7 @@ public:
         world.OnRemoved<Decal>( [this]( Entity entity ) { mWorld.GetScene().Remove<DecalRuntime>( entity ); } );
         world.AddStep( Phase::Render, [this]( f32 dt ) {
             Gather();
+            BlowWind( dt );
             mParticles.Advance( dt, mScene );
         } );
         world.GetServices().Add( mScene );
@@ -119,6 +120,7 @@ private:
         mScene.mSkyZones.clear();
         mScene.mFogMaybe.reset();
         mScene.mPostMaybe.reset();
+        mScene.mGrass.clear();
         mScene.mParticles.clear();
         mScene.mParticleGroups.clear();
         mScene.mLines = mDebug.Take();
@@ -150,6 +152,10 @@ private:
                                                        .mTint = ToLinear( decal.mTint ),
                                                        .mAngle = decal.mAngle,
                                                        .mOrder = decal.mOrder } );
+        } );
+        scene.ForEach<ModelRuntime, Grass>( [&]( Entity entity, const ModelRuntime& runtime, const Grass& grass ) {
+            mScene.mGrass.push_back( RenderGrass{
+                .mEntity = entity, .mModel = runtime.mModel, .mWorld = WorldOf( entity ), .mLook = grass } );
         } );
         scene.ForEach<DirectionalLight>( [&]( Entity entity, const DirectionalLight& light ) {
             const mat4 world = WorldOf( entity );
@@ -228,9 +234,36 @@ private:
         } );
     }
 
+    // By the frames' own time: the grass moves in the editor too, where the
+    // world does not.
+    void BlowWind( f32 dt )
+    {
+        mScene.mWindMaybe.reset();
+        mWorld.GetScene().ForEach<Wind>( [&]( Entity entity, const Wind& wind ) {
+            if ( mScene.mWindMaybe )
+                return;
+            const vec3 forward = Forward( WorldOf( entity ) );
+            // Straight up or down it blows no way over the ground.
+            const vec2 way( forward.x, forward.z );
+            const f32 length = glm::length( way );
+            if ( length < 1e-4f )
+                return;
+            mWindTime += dt;
+            mWindTravel += way / length * wind.mSpeed * dt;
+            mScene.mWindMaybe = RenderWind{ .mWay = way / length,
+                                            .mTravel = mWindTravel,
+                                            .mTime = mWindTime,
+                                            .mStrength = max( wind.mStrength, 0.0f ),
+                                            .mGusts = clamp( wind.mGusts, 0.0f, 1.0f ),
+                                            .mGustSize = max( wind.mGustSize, 0.5f ) };
+        } );
+    }
+
     World& mWorld;
     AssetRegistry& mAssets;
     RenderScene mScene;
+    vec2 mWindTravel{ 0.0f };
+    f32 mWindTime = 0;
     DebugDraw mDebug;
     ParticleWorld mParticles;
 };
@@ -591,6 +624,47 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                           "off the sides of what it lies on" } )
                     .Field<&Decal::mOrder>( "order",
                                             { .mTooltip = "Of two in one place, the greater lies over the other" } );
+                reflection.Type<Grass>( "grass" )
+                    .Note( "Grass over the entity's own model, whatever its shape: a field, hills. Drawn by the GPU "
+                           "alone, with no model of its own; the level's wind moves it" )
+                    .Field<&Grass::mDensity>( "density", { .mMin = 0,
+                                                           .mMax = 1000,
+                                                           .mTooltip = "Blades on a square meter near the camera; "
+                                                                       "farther there are fewer, and wider" } )
+                    .Field<&Grass::mHeight>( "height", { .mMin = 0, .mMax = 5, .mTooltip = "A blade's, in meters" } )
+                    .Field<&Grass::mWidth>( "width", { .mMin = 0.001f, .mMax = 1, .mTooltip = "A blade's, in meters" } )
+                    .Field<&Grass::mColor>( "color", { .mFlags = FieldInfo::Color, .mTooltip = "At the tips" } )
+                    .Field<&Grass::mRootColor>(
+                        "root_color", { .mFlags = FieldInfo::Color,
+                                        .mTooltip = "At the ground: near the ground's own color looks natural" } )
+                    .Field<&Grass::mVariation>( "variation",
+                                                { .mMin = 0,
+                                                  .mMax = 1,
+                                                  .mFlags = FieldInfo::Slider,
+                                                  .mTooltip = "How unlike each other the blades are: 0 a lawn, 1 a "
+                                                              "meadow with patches" } )
+                    .Field<&Grass::mDistance>(
+                        "distance", { .mMin = 1, .mMax = 1000, .mTooltip = "Meters from the camera it is seen to" } )
+                    .Field<&Grass::mMaxSlope>( "max_slope", { .mMin = 0,
+                                                              .mMax = 90,
+                                                              .mFlags = FieldInfo::Angle,
+                                                              .mTooltip = "It does not grow on steeper ground" } );
+                reflection.Type<Wind>( "wind" )
+                    .Note( "The level's wind: it blows along the ground down the entity's -Z, in waves of gusts, and "
+                           "moves the grass. The level's first counts" )
+                    .Field<&Wind::mStrength>( "strength", { .mMin = 0,
+                                                            .mMax = 5,
+                                                            .mTooltip = "How far it lays the grass: 0.2 a breeze, 1 a "
+                                                                        "strong wind" } )
+                    .Field<&Wind::mSpeed>( "speed",
+                                           { .mMin = 0, .mMax = 100, .mTooltip = "Meters a second the gusts run at" } )
+                    .Field<&Wind::mGusts>( "gusts", { .mMin = 0,
+                                                      .mMax = 1,
+                                                      .mFlags = FieldInfo::Slider,
+                                                      .mTooltip = "The share of it that comes in waves; the rest "
+                                                                  "blows all the time" } )
+                    .Field<&Wind::mGustSize>(
+                        "gust_size", { .mMin = 0.5f, .mMax = 500, .mTooltip = "Meters from one wave to the next" } );
                 // Scripts draw too: debug_draw.line( from, to, color ).
                 reflection.Type<DebugDraw>( "debug_draw" )
                     .Service()
@@ -610,6 +684,8 @@ ModuleType RenderModule( AssetRegistry& assets )
                 componentTypes.Add<Particles>( "rendering" );
                 componentTypes.Add<Model>( "rendering" );
                 componentTypes.Add<Decal>( "rendering" );
+                componentTypes.Add<Grass>( "rendering" );
+                componentTypes.Add<Wind>( "rendering" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Render>( world, assets ); },
         .mScripts = &ScriptsOfRender,

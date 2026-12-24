@@ -17,6 +17,7 @@
 | `vsync` | `true`, `false` | `true` | кадры ждут монитор: картинка не рвётся, видеокарта не греется зря |
 | `render_scale` | от 0.5 до 1.5 | 1 | чёткость: во сколько раз сцена рисуется крупнее окна. Меньше 1 - быстрее и мыльнее. Интерфейс всегда чёткий |
 | `shadows` | `off`, `low`, `medium`, `high` | `high` | размер карт теней и сколько ламп их отбрасывает |
+| `grass` | `low`, `medium`, `high` | `high` | сколько [травы](grass.md): меньше - травинок меньше, но они шире |
 | `antialiasing` | `true`, `false` | `true` | сглаживание краёв |
 | `ambient_occlusion` | `true`, `false` | `true` | мягкие тени в углах, если они есть на уровне (`post_process`) |
 | `light_shafts` | `true`, `false` | `true` | [лучи света в тумане](lighting.md#лучи-в-тумане), если они есть на уровне (`fog`). Без них солнце подсвечивает туман ровно, без теней, а свечения ламп нет |
@@ -25,7 +26,7 @@
 | `volume_music`, `volume_sfx`, `volume_ui`, `volume_voice` | от 0 до 1 | 1 | громкость своей шины |
 
 Если игра тормозит, первыми помогают `render_scale` и `shadows`, потом
-`ambient_occlusion` и `light_shafts`.
+`ambient_occlusion`, `light_shafts` и `grass`.
 
 ## Из скрипта
 

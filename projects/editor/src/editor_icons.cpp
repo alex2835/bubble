@@ -50,6 +50,8 @@ string_view IconOf( const Scene& scene, Entity entity )
         return Icon::cRect;
     if ( scene.Has<Animator>( entity ) )
         return Icon::cAnimator;
+    if ( scene.Has<Grass>( entity ) )
+        return Icon::cSprout;
     if ( scene.Has<Model>( entity ) )
         return Icon::cBox;
     if ( scene.Has<AudioSource>( entity ) )
@@ -81,6 +83,8 @@ opt<string_view> TryMarkerOf( const Scene& scene, Entity entity )
         return Icon::cCloudOff;
     if ( scene.Has<Decal>( entity ) )
         return Icon::cSticker;
+    if ( scene.Has<Wind>( entity ) )
+        return Icon::cWind;
     if ( scene.Has<Camera>( entity ) )
         return Icon::cVideo;
     if ( scene.Has<AudioSource>( entity ) )
@@ -107,6 +111,7 @@ vector<Entity> MarkedEntities( const Scene& scene )
     add( scene.EntitiesWith<PointLight>() );
     add( scene.EntitiesWith<SkyZone>() );
     add( scene.EntitiesWith<Decal>() );
+    add( scene.EntitiesWith<Wind>() );
     add( scene.EntitiesWith<Camera>() );
     add( scene.EntitiesWith<AudioSource>() );
     add( scene.EntitiesWith<AudioListener>() );

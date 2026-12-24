@@ -78,6 +78,8 @@ span<const PlayerSetting> PlayerSettings::All()
                                       .mMin = 0,
                                       .mMax = 1,
                                       .mChoices = { "off", "low", "medium", "high" } } );
+        all.push_back( PlayerSetting{
+            .mName = "grass", .mDefault = "high"s, .mMin = 0, .mMax = 1, .mChoices = { "low", "medium", "high" } } );
         flag( "antialiasing", true );
         flag( "ambient_occlusion", true );
         flag( "light_shafts", true );

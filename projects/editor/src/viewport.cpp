@@ -43,6 +43,7 @@ Color SelectedColor()
 }
 constexpr Color cCollider{ .mR = 0.35f, .mG = 1.0f, .mB = 0.45f, .mA = 1.0f };
 constexpr Color cLight{ .mR = 1.0f, .mG = 0.9f, .mB = 0.4f, .mA = 1.0f };
+constexpr Color cWind{ .mR = 0.75f, .mG = 0.95f, .mB = 0.85f, .mA = 1.0f };
 constexpr Color cDecal{ .mR = 0.45f, .mG = 0.8f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cJoint{ .mR = 1.0f, .mG = 0.45f, .mB = 0.9f, .mA = 1.0f };
 // A navmesh: where its ground ends, and the lines within it; an agent's way.
@@ -584,6 +585,24 @@ void Viewport::Helpers( Document& document, World& world )
             Circle( draw, centre, u, v, cLight );
             for ( const vec3 side : { u, -u, v, -v } )
                 draw.Line( position, centre + side, cLight );
+        }
+        // The way it blows over the ground, whatever way it looks.
+        if ( scene.Has<Wind>( entity ) )
+        {
+            const vec2 along( forward.x, forward.z );
+            if ( glm::length( along ) > 1e-4f )
+            {
+                const vec3 way = glm::normalize( vec3( along.x, 0.0f, along.y ) );
+                const vec3 across( -way.z, 0.0f, way.x );
+                for ( const f32 beside : { -0.6f, 0.0f, 0.6f } )
+                {
+                    const vec3 from = position + across * beside;
+                    const vec3 tip = from + way * 2.5f;
+                    draw.Line( from, tip, cWind );
+                    draw.Line( tip, tip - way * 0.4f + across * 0.2f, cWind );
+                    draw.Line( tip, tip - way * 0.4f - across * 0.2f, cWind );
+                }
+            }
         }
         if ( scene.Has<DirectionalLight>( entity ) )
         {

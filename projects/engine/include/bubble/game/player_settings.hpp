@@ -42,7 +42,7 @@ public:
     PlayerSettings();
 
     // language, fullscreen, vsync, render_scale, shadows, antialiasing,
-    // ambient_occlusion, light_shafts, mouse_sensitivity, volume_master and one for each bus.
+    // ambient_occlusion, light_shafts, grass, mouse_sensitivity, volume_master and one for each bus.
     static span<const PlayerSetting> All();
 
     // The languages the game has, by code, beside "auto": what "language" may
