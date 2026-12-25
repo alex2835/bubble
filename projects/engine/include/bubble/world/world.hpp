@@ -59,7 +59,7 @@ struct StepMoves;
 
 // A world as it stands, copied in memory: what rewind goes back to, a
 // checkpoint. The scene's data (SceneSnapshot), the clock part-way to the
-// next step, the steps done, the Random, the events waiting and what the
+// next step, how fast it goes, the steps done, the Random, the events waiting and what the
 // modules keep beyond the components - all a world's future follows from
 // besides its input. Not a save: it lasts as long as App's types do.
 class WorldSnapshot
@@ -68,6 +68,7 @@ private:
     friend class World;
     WorldSnapshot( SceneSnapshot scene,
                    FixedClock clock,
+                   f32 timeScale,
                    Random random,
                    u64 steps,
                    vector<Events::Emitted> events,
@@ -75,6 +76,7 @@ private:
                    vector<Ref<const ModuleSnapshot>> modules )
         : mScene( std::move( scene ) ),
           mClock( clock ),
+          mTimeScale( timeScale ),
           mRandom( random ),
           mSteps( steps ),
           mEvents( std::move( events ) ),
@@ -85,6 +87,7 @@ private:
 
     SceneSnapshot mScene;
     FixedClock mClock;
+    f32 mTimeScale = 1;
     Random mRandom;
     u64 mSteps = 0;
     vector<Events::Emitted> mEvents;
@@ -143,6 +146,18 @@ public:
     // physics stand, and a menu still works.
     void SetPaused( bool paused ) { mPaused = paused; }
     bool Paused() const { return mPaused; }
+    // How fast the world's time goes against the real one: 0.25 is slow
+    // motion, 0 a frame held, up to cFastest. A step is as long as ever and
+    // comes less often, so what happens is the same and only takes longer;
+    // the frame's phases are given the world's time, but for the UI's and the
+    // sound's, which stay real, as everything is for a menu over a paused
+    // world. From the next frame on. Outside of 0 to cFastest it is a
+    // logic_error.
+    void SetTimeScale( f32 scale );
+    f32 TimeScale() const { return mTimeScale; }
+    static constexpr f32 cFastest = 16;
+    // The real seconds this frame took, whatever the world's own time does.
+    f32 RealDt() const { return mRealDt; }
     bool Editing() const { return mEditing; }
 
     // The world between two frames, copied. The data events waiting are
@@ -337,6 +352,8 @@ private:
     array<vector<function<void( f32 )>>, cPhases> mPhases;
     bool mRunning = false;
     bool mPaused = false;
+    f32 mTimeScale = 1;
+    f32 mRealDt = 0;
     u64 mSteps = 0;
     WorldInput mInput;
     Actions mStepActions;

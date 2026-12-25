@@ -46,6 +46,59 @@ TEST_CASE( "A script pauses its world, holds the cursor and asks to quit; paused
     CHECK( scripts.mRecorded.back() == "step" );
 }
 
+TEST_CASE( "A script slows the world's time and counts the real one, its waits taking the world's" )
+{
+    ScriptWorld scripts;
+    scripts.mApp.AddModule( GameModule() );
+    const AssetId script = scripts.Write( "scripts/slow.luau", R"(
+        locals { real = 0 }
+        function on_start( self )
+            game.set_time_scale( 0.1 )
+            start( function()
+                wait( 0.05 )
+                record( "waited" )
+            end )
+        end
+        function on_update( self, dt )
+            self.real += game.real_dt()
+            if self.real > 0.25 and game.time_scale() < 1 then
+                record( "back" )
+                game.set_time_scale( 1 )
+            end
+        end
+    )" );
+    Scene scene;
+    ScriptWorld::Add( scene, "slow", script );
+    World world( scripts.mApp, std::move( scene ) );
+    scripts.Load( world );
+    CHECK( world.TimeScale() == doctest::Approx( 0.1 ) );
+    for ( u32 i = 0; i < 9; ++i )
+        world.Frame( 0.03 );
+    CHECK( scripts.mRecorded == vector<string>{ "back" } );
+    CHECK( world.TimeScale() == 1.0f );
+    world.Frame( 0.06 );
+    CHECK( scripts.mRecorded == vector<string>{ "back", "waited" } );
+}
+
+TEST_CASE( "A time scale out of its range is an error saying what it may be" )
+{
+    LogWatch log;
+    ScriptWorld scripts;
+    scripts.mApp.AddModule( GameModule() );
+    const AssetId script = scripts.Write( "scripts/back.luau", R"(
+        function on_start( self )
+            game.set_time_scale( -1 )
+        end
+    )" );
+    Scene scene;
+    ScriptWorld::Add( scene, "back", script );
+    World world( scripts.mApp, std::move( scene ) );
+    scripts.Load( world );
+    CHECK( log.Saw( LogLevel::Error,
+                    { "back.luau:3:", "game.set_time_scale( -1 ): from 0 - time stands - to 16, 1 as it is" } ) );
+    CHECK( world.TimeScale() == 1.0f );
+}
+
 TEST_CASE( "A script asks for another level: the loop takes it once; a level not set is an error" )
 {
     ScriptWorld scripts;

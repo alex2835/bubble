@@ -30,7 +30,8 @@ private:
     bool mQuitAsked = false;
 };
 
-// Game, and scripts' game.pause( on ), game.paused(), game.lock_cursor( on ),
-// game.cursor_locked(), game.load_level( level ), game.quit().
+// Game, and scripts' game.pause( on ), game.paused(),
+// game.set_time_scale( scale ), game.time_scale(), game.real_dt() - the real
+// seconds of this frame -, game.lock_cursor( on ), game.cursor_locked(), game.load_level( level ), game.quit().
 ModuleType GameModule();
 }

@@ -301,7 +301,7 @@ projects/engine/include/bubble/
                               in Phase::Ui
     world/                    App (one a process: Jobs, reflection, component types, modules), World (a scene and its
                               modules: data events - added, changed, removed - delivered at the world's turns, before a step's physics too, the
-                              frame's phases in one list, FixedClock, StepBlend - the phases find what the last step moved
+                              frame's phases in one list, FixedClock, SetTimeScale - slow motion: steps as long, fewer of them; the UI and the sound stay real, RealDt -, StepBlend - the phases find what the last step moved
                               Alpha() of the way, in Transform itself, so scripts read what is drawn; back after them, what
                               they set staying; PutThere: an entity put somewhere, shown there at once; AtStep for a module that builds from the steps' own -, Services by type, Events queued - delivered
                               after each step's physics and before the frame's phases, a paused world's too -;
@@ -315,7 +315,7 @@ projects/engine/include/bubble/
                               TransformModule: WorldTransform each frame, through an entity's ParentOffset (a joint
                               it hangs on) when it has one; ProjectSettings (project.bubble: name, main language, start level,
                               actions; TryReadProjectSettings); Game (a service: what scripts ask of whatever runs
-                              the world - game.pause/paused, lock_cursor/cursor_locked, load_level - the loop makes a world of the
+                              the world - game.pause/paused, set_time_scale/time_scale/real_dt, lock_cursor/cursor_locked, load_level - the loop makes a world of the
                               level, scripts anew, their progress lasting -, quit -, GameModule)
     game/                     what plays a project, shared by a built game, the runner and the editor: engine_setup
                               (AddEngineModules, RegisterEngineLoaders), LevelLoader (a level by id, its prefabs), GamePlayer

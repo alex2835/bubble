@@ -360,6 +360,64 @@ TEST_CASE( "The same level plays the same at every step, whatever the frame rate
     CHECK( steady[40] - steady[39] > steady[10] - steady[9] );
 }
 
+TEST_CASE( "A world's time slows down and stands: fewer steps, each as long, and the UI and the sound stay real" )
+{
+    App app;
+    vector<f32> steps;
+    vector<f32> updates;
+    vector<f32> sounds;
+    app.AddModule( ModuleType{
+        .mName = "recorder",
+        .mDescribe = {},
+        .mCreate = [&]( World& world ) -> Scope<Module> {
+            world.AddStep( Phase::FixedUpdate, [&]( f32 dt ) { steps.push_back( dt ); } );
+            world.AddStep( Phase::Update, [&]( f32 dt ) { updates.push_back( dt ); } );
+            world.AddStep( Phase::Audio, [&]( f32 dt ) { sounds.push_back( dt ); } );
+            return CreateScope<Module>();
+        },
+    } );
+    World world( app, Scene() );
+    CHECK( world.TimeScale() == 1.0f );
+
+    // Eight frames of a step each: two steps, a quarter of the way to the
+    // next each frame.
+    world.SetTimeScale( 0.25f );
+    for ( u32 i = 1; i <= 8; ++i )
+    {
+        // A hair over, for the sums to reach a whole step.
+        world.Frame( 1.0001 / 60 );
+        CHECK( world.Alpha() == doctest::Approx( ( i % 4 ) * 0.25 ).epsilon( 0.01 ) );
+    }
+    CHECK( steps == vector<f32>{ 1.0f / 60, 1.0f / 60 } );
+    CHECK( updates.back() == doctest::Approx( 0.25 / 60 ).epsilon( 0.001 ) );
+    CHECK( sounds.back() == doctest::Approx( 1.0 / 60 ).epsilon( 0.001 ) );
+    CHECK( world.RealDt() == doctest::Approx( 1.0 / 60 ).epsilon( 0.001 ) );
+
+    // A frame held: the frames go on, nothing in them moves.
+    world.SetTimeScale( 0 );
+    world.Frame( 1 );
+    CHECK( world.Steps() == 2 );
+    CHECK( updates.back() == 0.0f );
+    CHECK( world.RealDt() == 1.0f );
+
+    // A menu over a paused world lives in real time.
+    world.SetPaused( true );
+    world.Frame( 0.5 );
+    CHECK( updates.back() == 0.5f );
+    world.SetPaused( false );
+
+    world.SetTimeScale( 2 );
+    const WorldSnapshot fast = world.Snapshot();
+    world.Frame( 1.0001 / 60 );
+    CHECK( world.Steps() == 4 );
+    world.SetTimeScale( 1 );
+    world.Restore( fast );
+    CHECK( world.TimeScale() == 2.0f );
+
+    CHECK_THROWS_AS( world.SetTimeScale( -1 ), logic_error );
+    CHECK_THROWS_AS( world.SetTimeScale( World::cFastest * 2 ), logic_error );
+}
+
 TEST_CASE( "A world restored from a snapshot goes on as the one it was taken from did" )
 {
     Fixture f;

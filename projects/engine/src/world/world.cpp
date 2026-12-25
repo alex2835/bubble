@@ -76,7 +76,10 @@ void World::Frame( f64 elapsed )
     BUBBLE_PROFILE_ZONE_NAMED( "World: frame" );
     if ( not( elapsed >= 0 ) )
         throw logic_error( format( "World::Frame( {} ): time goes forward", elapsed ) );
-    const u32 due = mPaused or mEditing ? 0 : mClock.Advance( elapsed );
+    mRealDt = static_cast<f32>( elapsed );
+    // As it was when the frame began: a step may change it for the next.
+    const f64 passed = mPaused ? elapsed : elapsed * mTimeScale;
+    const u32 due = mPaused or mEditing ? 0 : mClock.Advance( passed );
     for ( u32 i = 0; i < due; ++i )
     {
         const bool last = i + 1 == due;
@@ -97,11 +100,20 @@ void World::Frame( f64 elapsed )
     // an event the last frame's own code emitted - is heard now, paused or
     // not: a menu works while the game stands.
     mEvents.Deliver();
-    const f32 dt = static_cast<f32>( elapsed );
     for ( const Phase phase :
           { Phase::Update, Phase::Animation, Phase::Transforms, Phase::Ui, Phase::Audio, Phase::Render } )
-        Run( phase, dt );
+    {
+        const bool real = phase == Phase::Ui or phase == Phase::Audio;
+        Run( phase, static_cast<f32>( real ? elapsed : passed ) );
+    }
     mBlend->Hide( mScene );
+}
+
+void World::SetTimeScale( f32 scale )
+{
+    if ( not( scale >= 0 and scale <= cFastest ) )
+        throw logic_error( format( "World::SetTimeScale( {} ): from 0 to {}", scale, cFastest ) );
+    mTimeScale = scale;
 }
 
 void World::Step()
@@ -155,7 +167,7 @@ WorldSnapshot World::Snapshot()
     vector<Ref<const ModuleSnapshot>> modules;
     for ( const Scope<Module>& module : mModules )
         modules.push_back( module->TrySnapshot() );
-    return WorldSnapshot( SceneSnapshot( mScene, mApp.GetComponentTypes() ), mClock, mRandom, mSteps,
+    return WorldSnapshot( SceneSnapshot( mScene, mApp.GetComponentTypes() ), mClock, mTimeScale, mRandom, mSteps,
                           mEvents.CopyWaiting(), CreateRef<StepMoves>( mBlend->Moves() ), std::move( modules ) );
 }
 
@@ -177,6 +189,7 @@ void World::Restore( const WorldSnapshot& snapshot )
     // original's lay in the order of its history.
     snapshot.mScene.Reorder( mScene );
     mClock = snapshot.mClock;
+    mTimeScale = snapshot.mTimeScale;
     mRandom = snapshot.mRandom;
     mSteps = snapshot.mSteps;
     mBlend->SetMoves( *snapshot.mMoves );

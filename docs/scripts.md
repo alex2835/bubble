@@ -261,6 +261,46 @@ end
 `game.quit()` закрывает игру. Полный экран, громкость и клавиши - это
 [настройки игрока](settings.md): `settings.set( "fullscreen", true )`.
 
+### Скорость времени
+
+`game.set_time_scale( 0.25 )` замедляет весь мир вчетверо: физику, анимации, частицы,
+ветер, `wait` и `tween`. 1 - обычная скорость, 0 - кадр стоит, наибольшая - 16. Шаг
+остаётся той же длины и просто наступает реже, поэтому в замедлении происходит ровно
+то же самое, а движение остаётся плавным.
+
+| Что | Чьё время |
+| --- | --- |
+| `dt` в `on_fixed_update` и `on_update`, `wait`, `tween` | мира |
+| `game.real_dt()` | настоящее: сколько секунд занял кадр |
+| звук, раскладка интерфейса, меню на паузе | настоящее |
+
+Вернуть скорость назад должен тот, кто считает настоящие секунды, иначе замедление
+затянет само себя:
+
+```luau
+local L = locals { l_left = 0 }
+type Self = typeof( L ) & { entity: entity }
+
+function on_start( self: Self )
+    on( "slow_down", function( self: Self, seconds: number )
+        self.l_left = seconds
+        game.set_time_scale( 0.25 )
+    end )
+end
+
+function on_update( self: Self, dt: number )
+    if self.l_left > 0 and not game.paused() then
+        self.l_left -= game.real_dt()
+        if self.l_left <= 0 then
+            game.set_time_scale( 1 )
+        end
+    end
+end
+```
+
+Новый уровень начинается с обычной скорости. Поворот камеры стиком умножайте на
+`game.real_dt()`: рука игрока не замедляется. Сдвиг мыши умножать не нужно вовсе.
+
 ## Что помнить между уровнями и сохранения
 
 `progress` - таблица, которая переживает смену уровня. `save` пишет на диск.
