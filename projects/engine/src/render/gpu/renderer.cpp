@@ -1184,6 +1184,8 @@ void Renderer::Draw( RenderView& view,
     BUBBLE_PROFILE_ZONE();
     if ( target.mSize.x <= 0 or target.mSize.y <= 0 )
         return;
+    scene.mSeenFrom.push_back( RenderEye{
+        .mCamera = camera, .mAspect = static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ) } );
     // No GPU is sure to have a texture larger.
     constexpr f32 cMostPixels = 8192.0f;
     const vec2 whole( target.mSize );

@@ -115,6 +115,7 @@ private:
     {
         BUBBLE_PROFILE_ZONE_NAMED( "Render: gather" );
         Scene& scene = mWorld.GetScene();
+        mScene.mSeenFrom.clear();
         mScene.mItems.clear();
         mScene.mDecals.clear();
         mScene.mSkins.clear();

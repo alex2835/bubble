@@ -221,6 +221,25 @@ vector<string> EditorProject::ClipNames() const
     return names;
 }
 
+vector<string> EditorProject::ClipNames( const AssetPath& model ) const
+{
+    const auto idMaybe = GetCatalog().TryIdOf( model );
+    const auto bytesMaybe =
+        idMaybe ? GetFiles().TryRead( ImportedPath( *idMaybe, cClipsKind ) ) : unexpected( "no such model"s );
+    return bytesMaybe ? bubble::ClipNames( *bytesMaybe ) : vector<string>();
+}
+
+opt<f32> EditorProject::TryClipLength( string_view clip ) const
+{
+    for ( const AssetPath& path : GetCatalog().Paths() )
+        if ( Makes( path, cClipsKind ) )
+            if ( const auto idMaybe = GetCatalog().TryIdOf( path ) )
+                if ( const auto bytesMaybe = GetFiles().TryRead( ImportedPath( *idMaybe, cClipsKind ) ) )
+                    if ( const auto lengthMaybe = bubble::TryClipLength( *bytesMaybe, clip ) )
+                        return lengthMaybe;
+    return nullopt;
+}
+
 OptRef<PlaySession> EditorProject::TryPlaying()
 {
     return mPlay ? OptRef<PlaySession>( *mPlay ) : nullopt;

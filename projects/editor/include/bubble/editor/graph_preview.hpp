@@ -1,4 +1,5 @@
 #pragma once
+#include "bubble/animation/animation.hpp"
 #include "bubble/animation/animation_graph.hpp"
 #include "bubble/assets/model_asset.hpp"
 #include "bubble/editing/data_document.hpp"
@@ -8,6 +9,10 @@
 
 namespace bubble
 {
+// The model an entity of the scene shown plays the graph on, or the project's
+// first with clips.
+opt<AssetId> TryGraphModel( const EditorProject& project, const DataDocument& graph );
+
 // An animation graph played on a model, with no game playing: a world of
 // its own - every module, as the animator steps only where a game would -
 // with the model under a sun, its animator playing the graph as the
@@ -38,6 +43,20 @@ public:
     void Trigger( const string& name );
     // The state the animator plays; nothing before its first step.
     opt<string> TryState() const;
+    // The same of a layer; nothing for one it does not have.
+    opt<string> TryLayerState( const string& layer ) const;
+    // What it plays, how far through and how long.
+    opt<AnimationPlaying> TryPlaying() const;
+
+    // One clip alone instead of the graph: standing where the hand holds it,
+    // or going on from there; until the graph is asked for again.
+    void HoldClip( const string& clip, f32 phase );
+    void PlayClip( const string& clip );
+    void PlayGraph();
+    // The clip alone, or empty: the graph.
+    const string& ClipAlone() const { return mClip; }
+    bool ClipHeld() const { return mHeldMaybe.has_value(); }
+
     // Why the graph does not read; empty when it does.
     const string& Error() const { return mError; }
 
@@ -51,6 +70,8 @@ private:
     AssetRef<AnimationGraph> mGraph;
     u64 mShownVersion = ~u64( 0 );
     string mError;
+    string mClip;
+    opt<f32> mHeldMaybe;
     opt<AssetPath> mModelMaybe;
     hmap<string, f32> mParameters;
     vector<string> mTriggers;

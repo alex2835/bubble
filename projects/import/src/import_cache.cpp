@@ -41,11 +41,23 @@ expected<ImportOutcome, string> TryImportAsset( const ProjectFiles& files,
                          Hash( settings.Write() ) );
     if ( not importer.mDependsOn.empty() )
         key += format( " {:016x}", Hash( importer.mDependsOn ) );
+    hmap<AssetPath, string> more;
+    if ( importer.mMoreSources )
+        for ( const AssetPath& morePath : importer.mMoreSources( settings ) )
+        {
+            auto bytesMaybe = files.TryRead( morePath );
+            if ( not bytesMaybe )
+                return unexpected(
+                    format( "{}: its settings name {}: {}", path.View(), morePath.View(), bytesMaybe.error() ) );
+            key += format( " {:016x}", Hash( *bytesMaybe ) );
+            more.insert_or_assign( morePath, std::move( *bytesMaybe ) );
+        }
     key += '\n';
     if ( files.TryRead( KeyPath( assetId ) ) == key )
         return ImportOutcome::UpToDate;
 
-    auto importedMaybe = importer.mImport( *sourceMaybe, settings, path );
+    auto importedMaybe = importer.mImportWith ? importer.mImportWith( *sourceMaybe, settings, path, more )
+                                              : importer.mImport( *sourceMaybe, settings, path );
     if ( not importedMaybe )
         return unexpected( std::move( importedMaybe.error() ) );
     for ( const auto& [kind, bytes] : importedMaybe->mMore )

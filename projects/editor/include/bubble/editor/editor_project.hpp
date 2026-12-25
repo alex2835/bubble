@@ -55,6 +55,10 @@ public:
     // Every clip the project's models have, by name, in the order the
     // models and their clips come: what a graph's state may play.
     vector<string> ClipNames() const;
+    // One model's.
+    vector<string> ClipNames( const AssetPath& model ) const;
+    // How long one of them is, in seconds: the first model's that has it.
+    opt<f32> TryClipLength( string_view clip ) const;
     // The importer of the source at `path`; nothing for a file no importer
     // takes.
     OptRef<const Importer> TryImporterOf( const AssetPath& path ) const;
@@ -67,6 +71,7 @@ public:
     // The project's folder on disk; nothing for one in memory.
     OptRef<const OsPath> TryRoot() const;
     Workspace& GetWorkspace() { return mWorkspace; }
+    const Workspace& GetWorkspace() const { return mWorkspace; }
     const Operators& GetOperators() const { return mOperators; }
     // The game playing - play.start began it, play.stop ends it -; nothing
     // when none is.

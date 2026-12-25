@@ -314,6 +314,7 @@ Plays an animation graph (.anim) on the entity's model.
 | --- | --- | --- | --- |
 | `graph` | animation graph asset |  | The .anim file: its states, clips and transitions |
 | `speed` | number | 1 | 1 as made, 0 stands still |
+| `every_frame` | on or off | off | Posed each frame, though small on the screen or out of sight: where the game itself goes by its bones |
 
 In scripts besides:
 

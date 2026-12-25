@@ -1,5 +1,6 @@
 #pragma once
 #include "bubble/assets/material_asset.hpp"
+#include "bubble/assets/model_asset.hpp"
 #include "bubble/editing/data_document.hpp"
 #include "bubble/editor/editor_project.hpp"
 #include "bubble/render/material_layout.hpp"
@@ -105,8 +106,13 @@ private:
     void Material( DataDocument& document );
     void Graph( DataDocument& document );
     void GraphParameters( const Json& data );
+    // The layer on the canvas: how much of it there is, what it takes.
+    void GraphLayer( const Json& data, const string& name );
     void GraphState( const Json& data, const string& name, GraphView& view );
-    void GraphTransition( const Json& data, size_t index );
+    // A blend's points where they lie along its parameters, dragged by the
+    // mouse; the preview's parameters among them, set by it too.
+    void BlendSpace( const Json& blend, const string& base, GraphView& view );
+    void GraphTransition( const Json& data, size_t index, const GraphView& view );
     // A row of a table: its label, then its widget's cell.
     void RowLabel( const char* label );
     void MaterialFlag( const char* label, const string& path, opt<bool> own, bool inherited, bool based );
@@ -176,6 +182,15 @@ private:
     string mNewParameter;
     string mTypedClip;
     string mParameterName;
+    // A joint of a mask to come, the model whose joints are offered.
+    string mJointFilter;
+    AssetRef<ModelAsset> mJointsOf;
+    // The blend's point the mouse has hold of, the preview's parameters when
+    // none, and the space as it was when it was taken.
+    opt<size_t> mBlendPoint;
+    bool mBlendParameters = false;
+    vec2 mBlendLow{ 0.0f };
+    vec2 mBlendHigh{ 0.0f };
     // The widget an edit's step is open for: 0 when none is.
     u32 mHeld = 0;
     string mName;

@@ -2,6 +2,7 @@
 #include "bubble/types/containers.hpp"
 #include "bubble/types/number.hpp"
 #include "bubble/types/string.hpp"
+#include "bubble/types/utility.hpp"
 
 namespace bubble
 {
@@ -37,6 +38,8 @@ string WriteClipsAsset( const vector<ImportedClip>& clips );
 // The clips' names in a clips asset's bytes, in their order: what the
 // editor offers a state to play. None when the bytes do not read.
 vector<string> ClipNames( string_view bytes );
+// The length of one of them, in seconds.
+opt<f32> TryClipLength( string_view bytes, string_view clip );
 
 // Teaches the registry skeletons, clips and animation graphs: <id>.skeleton,
 // <id>.clips, <id>.animation_graph.

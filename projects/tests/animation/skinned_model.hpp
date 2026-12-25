@@ -123,9 +123,24 @@ struct RigJoint
     vec3 mAt{ 0.0f };
 };
 
-// A model of those joints, a few small triangles hung on them, and a clip,
-// "stand", that holds them as they are.
-inline string RigGlb( const vector<RigJoint>& rig )
+// A clip of a second for such a rig: its joints turned - each from how it
+// stands to `mTo` -, its first joint gone by `mTravel`.
+struct RigTurn
+{
+    size_t mJoint = 0;
+    quat mTo{ 1.0f, 0.0f, 0.0f, 0.0f };
+};
+struct RigClip
+{
+    string_view mName = "stand";
+    vector<RigTurn> mTurns = {};
+    vec3 mTravel{ 0.0f };
+};
+
+// A model of those joints, a few small triangles hung on them, and a clip:
+// "stand", when none is given, holds them as they are. Without the skin the
+// file is the clip alone.
+inline string RigGlb( const vector<RigJoint>& rig, const RigClip& clip = {}, bool skinned = true )
 {
     string bin;
     vector<string> views;
@@ -182,17 +197,33 @@ inline string RigGlb( const vector<RigJoint>& rig )
     }
     block( binds );
     block( vector<f32>{ 0, 1 } );
-    block( vector<f32>{ rig[0].mAt.x, rig[0].mAt.y, rig[0].mAt.z, rig[0].mAt.x, rig[0].mAt.y, rig[0].mAt.z } );
+    block( vector<f32>{ rig[0].mAt.x, rig[0].mAt.y, rig[0].mAt.z, rig[0].mAt.x + clip.mTravel.x,
+                        rig[0].mAt.y + clip.mTravel.y, rig[0].mAt.z + clip.mTravel.z } );
+    string samplers;
+    string channels;
+    string accessors;
+    for ( size_t at = 0; at < clip.mTurns.size(); ++at )
+    {
+        const auto& [joint, to] = clip.mTurns[at];
+        block( vector<f32>{ 0, 0, 0, 1, to.x, to.y, to.z, to.w } );
+        samplers += format( R"(, {{ "input": 6, "output": {} }})", 8 + at );
+        channels += format( R"(, {{ "sampler": {}, "target": {{ "node": {}, "path": "rotation" }} }})", at + 1, joint );
+        accessors += format( R"(, {{ "bufferView": {}, "componentType": 5126, "type": "VEC4", "count": 2 }})", 8 + at );
+    }
     string viewList;
     for ( const string& view : views )
         viewList += ( viewList.empty() ? "" : ", " ) + view;
-    string json = format( R"({{ "asset": {{ "version": "2.0" }}, "scene": 0, "scenes": [ {{ "nodes": [ 0, {1} ] }} ],
-  "nodes": [ {2}{{ "name": "skin", "mesh": 0, "skin": 0 }} ],
-  "meshes": [ {{ "primitives": [ {{ "attributes": {{ "POSITION": 0, "NORMAL": 1, "JOINTS_0": 2, "WEIGHTS_0": 3 }},
+    const string skin = format(
+        R"("meshes": [ {{ "primitives": [ {{ "attributes": {{ "POSITION": 0, "NORMAL": 1, "JOINTS_0": 2, "WEIGHTS_0": 3 }},
                                    "indices": 4 }} ] }} ],
-  "skins": [ {{ "joints": [ {3} ], "inverseBindMatrices": 5 }} ],
-  "animations": [ {{ "name": "stand", "samplers": [ {{ "input": 6, "output": 7 }} ],
-                     "channels": [ {{ "sampler": 0, "target": {{ "node": 0, "path": "translation" }} }} ] }} ],
+  "skins": [ {{ "joints": [ {} ], "inverseBindMatrices": 5 }} ],)",
+        joints );
+    // The last node is the skin's, or nothing's.
+    string json = format( R"({{ "asset": {{ "version": "2.0" }}, "scene": 0, "scenes": [ {{ "nodes": [ 0, {1} ] }} ],
+  "nodes": [ {2}{{ "name": "skin"{7} }} ],
+  {3}
+  "animations": [ {{ "name": "{8}", "samplers": [ {{ "input": 6, "output": 7 }}{9} ],
+                     "channels": [ {{ "sampler": 0, "target": {{ "node": 0, "path": "translation" }} }}{10} ] }} ],
   "buffers": [ {{ "byteLength": {4} }} ], "bufferViews": [ {5} ],
   "accessors": [
     {{ "bufferView": 0, "componentType": 5126, "type": "VEC3", "count": {0}, "min": [ 0, 0, 0 ], "max": [ 0.1, 0.1, 1 ] }},
@@ -202,8 +233,9 @@ inline string RigGlb( const vector<RigJoint>& rig )
     {{ "bufferView": 4, "componentType": 5123, "type": "SCALAR", "count": {0} }},
     {{ "bufferView": 5, "componentType": 5126, "type": "MAT4", "count": {6} }},
     {{ "bufferView": 6, "componentType": 5126, "type": "SCALAR", "count": 2, "min": [ 0 ], "max": [ 1 ] }},
-    {{ "bufferView": 7, "componentType": 5126, "type": "VEC3", "count": 2 }} ] }})",
-                          corners, rig.size(), nodes, joints, bin.size(), viewList, rig.size() );
+    {{ "bufferView": 7, "componentType": 5126, "type": "VEC3", "count": 2 }}{11} ] }})",
+                          corners, rig.size(), nodes, skinned ? skin : string(), bin.size(), viewList, rig.size(),
+                          skinned ? R"(, "mesh": 0, "skin": 0)" : "", clip.mName, samplers, channels, accessors );
     while ( json.size() % 4 != 0 )
         json += ' ';
     while ( bin.size() % 4 != 0 )

@@ -8,6 +8,7 @@
 #include "bubble/types/format.hpp"
 #include "bubble/types/matrix.hpp"
 #include "model_names.hpp"
+#include "retarget.hpp"
 #include <assimp/Importer.hpp>
 #include <assimp/config.h>
 #include <assimp/postprocess.h>
@@ -40,20 +41,46 @@ struct ModelSettings
     f32 mScale = 1;
     // The joint whose travel across the ground comes out of the clips.
     string mRootMotion;
+    // The files whose clips it plays too.
+    vector<AssetPath> mClipsFrom;
     // The project's materials by what the file calls them.
     hmap<string, AssetId> mMaterials;
 };
 
+// The files "clips_from" names: where the catalog has them, or where they
+// were. One that reads as none is TryReadSettings' to say.
+vector<AssetPath> ClipSources( const Json& settings, OptRef<const AssetCatalog> catalogMaybe )
+{
+    vector<AssetPath> sources;
+    const auto listMaybe = settings.TryAs<Json::Object>() ? settings.TryFind( "clips_from" ) : nullopt;
+    if ( not listMaybe or not listMaybe->TryAs<Json::Array>() )
+        return sources;
+    for ( const Json& named : *listMaybe->TryAs<Json::Array>() )
+    {
+        const auto textAt = [&]( string_view key ) -> string {
+            const auto textMaybe = named.TryAs<Json::Object>() ? named.TryFind( key ) : nullopt;
+            return textMaybe and textMaybe->TryAs<string>() ? *textMaybe->TryAs<string>() : string();
+        };
+        const auto idMaybe = AssetId::TryParse( textAt( "asset" ) );
+        if ( const auto pathMaybe = catalogMaybe and idMaybe ? catalogMaybe->TryPathOf( *idMaybe ) : nullopt )
+            sources.push_back( *pathMaybe );
+        else if ( const auto writtenMaybe = AssetPath::TryFrom( textAt( "path" ) ) )
+            sources.push_back( *writtenMaybe );
+    }
+    return sources;
+}
+
 expected<ModelSettings, string> TryReadSettings( const Json& json )
 {
     const ValueType number = ValueType::Of( ValueKind::Number );
-    const ValueType type =
-        ValueType::RecordOf( { { Name::Declare( "lods" ), ValueType::ListOf( number ) },
-                               { Name::Declare( "scale" ), number },
-                               { Name::Declare( "root_motion" ), ValueType::Of( ValueKind::Text ) },
-                               { Name::Declare( "materials" ),
-                                 ValueType::ListOf( ValueType::RecordOf(
-                                     { { Name::Declare( "name" ), ValueType::Of( ValueKind::Text ) },
+    const ValueType type = ValueType::RecordOf(
+        { { Name::Declare( "lods" ), ValueType::ListOf( number ) },
+          { Name::Declare( "scale" ), number },
+          { Name::Declare( "root_motion" ), ValueType::Of( ValueKind::Text ) },
+          { Name::Declare( "clips_from" ), ValueType::ListOf( ValueType::Of( ValueKind::Asset ) ) },
+          { Name::Declare( "materials" ),
+            ValueType::ListOf(
+                ValueType::RecordOf( { { Name::Declare( "name" ), ValueType::Of( ValueKind::Text ) },
                                        { Name::Declare( "material" ), ValueType::Of( ValueKind::Asset ) } } ) ) } } );
     const AssetCatalog none;
     auto valueMaybe = TryValueFromJson( json, type, "settings", none );
@@ -72,6 +99,9 @@ expected<ModelSettings, string> TryReadSettings( const Json& json )
             settings.mRootMotion = field.mValue.TryAs<Text>()->String();
             continue;
         }
+        // Paths, not ids: ClipSources'.
+        if ( field.mName == "clips_from"_n )
+            continue;
         if ( field.mName == "materials"_n )
         {
             for ( const Value& link : *field.mValue.TryAs<Value::List>() )
@@ -248,6 +278,13 @@ struct Rig
 
 using Bones = hmap<string, const aiBone*>;
 
+void AddNodes( const aiNode& node, Bones& bones )
+{
+    bones.try_emplace( node.mName.C_Str(), nullptr );
+    for ( u32 i = 0; i < node.mNumChildren; ++i )
+        AddNodes( *node.mChildren[i], bones );
+}
+
 // Every bone of every mesh by name, with the offset matrix of the first mesh
 // it moves: assimp's bones are a mesh's, and a mesh split by material is
 // several meshes.
@@ -257,6 +294,10 @@ Bones CollectBones( const aiScene& scene )
     for ( u32 m = 0; m < scene.mNumMeshes; ++m )
         for ( u32 b = 0; b < scene.mMeshes[m]->mNumBones; ++b )
             bones.try_emplace( scene.mMeshes[m]->mBones[b]->mName.C_Str(), scene.mMeshes[m]->mBones[b] );
+    // Clips alone: every node is the skeleton's, bound to nothing - those no
+    // clip moves too, a hand saying which way its arm points.
+    if ( scene.mNumMeshes == 0 and scene.mNumAnimations > 0 )
+        AddNodes( *scene.mRootNode, bones );
     return bones;
 }
 
@@ -308,7 +349,7 @@ expected<Rig, string> TryMakeRig( const aiScene& scene, const Bones& bones, f32 
                           .mParent = parents[j] == ozz::animation::Skeleton::kNoParent ? -1 : parents[j] };
         if ( parents[j] != ozz::animation::Skeleton::kNoParent )
             joint.mRest = rig.mJoints[parents[j]].mRest * joint.mRest;
-        if ( const auto bone = bones.find( joint.mName ); bone != bones.end() )
+        if ( const auto bone = bones.find( joint.mName ); bone != bones.end() and bone->second != nullptr )
             joint.mInverseBind = Scaled( ToMat4( bone->second->mOffsetMatrix ), scale );
         rig.mJointOf.try_emplace( joint.mName, static_cast<u16>( j ) );
         rig.mJoints.push_back( std::move( joint ) );
@@ -480,6 +521,13 @@ struct RootMotion
     i32 mJoint = 0;
     quat mParentTurn{ 1.0f, 0.0f, 0.0f, 0.0f };
     vec3 mParentScale{ 1.0f };
+    // Where the joint is and how it is turned, in its parent's space, when the
+    // body stands as its skin was bound: a file's nodes may be left in the pose
+    // of some clip, turned aside.
+    vec3 mAt{ 0.0f };
+    quat mTurn{ 1.0f, 0.0f, 0.0f, 0.0f };
+    // The body's height at rest: what a travel is long or short beside.
+    f32 mHeight = 1;
 };
 
 expected<RootMotion, string> TryRootMotion( const Rig& rig, string_view jointName )
@@ -495,7 +543,22 @@ expected<RootMotion, string> TryRootMotion( const Rig& rig, string_view jointNam
     }
     RootMotion motion;
     motion.mJoint = found->second;
+    f32 low = rig.mJoints.front().mRest[3].y;
+    f32 high = low;
+    for ( const ModelJoint& joint : rig.mJoints )
+    {
+        low = min( low, joint.mRest[3].y );
+        high = max( high, joint.mRest[3].y );
+    }
+    motion.mHeight = max( high - low, 1e-4f );
     const i16 parent = rig.mSkeleton->joint_parents()[found->second];
+    mat4 stands = BindPose( rig.mJoints )[found->second];
+    if ( parent != ozz::animation::Skeleton::kNoParent )
+        stands = glm::inverse( rig.mJoints[static_cast<size_t>( parent )].mRest ) * stands;
+    motion.mAt = vec3( stands[3] );
+    motion.mTurn =
+        glm::normalize( glm::quat_cast( mat3( glm::normalize( vec3( stands[0] ) ), glm::normalize( vec3( stands[1] ) ),
+                                              glm::normalize( vec3( stands[2] ) ) ) ) );
     if ( parent != ozz::animation::Skeleton::kNoParent )
     {
         const mat4& rest = rig.mJoints[static_cast<size_t>( parent )].mRest;
@@ -531,16 +594,43 @@ ozz::math::Quaternion ToOzz( const quat& q )
     return { q.x, q.y, q.z, q.w };
 }
 
+// Whether the root goes nowhere: it ends where it began, facing as it did, and
+// is never far from there. Dancing on the spot its hips sway and turn, and that
+// is the body's, not the way: taken out, the feet would slide.
+bool Sways( const RawAnimation::JointTrack& track, const RootMotion& motion )
+{
+    constexpr f32 cBack = 0.03f;
+    constexpr f32 cFar = 0.2f;
+    constexpr f32 cBackTurn = 0.17f;
+    constexpr f32 cFarTurn = 1.2f;
+    const vec3 up = glm::inverse( motion.mParentTurn ) * vec3( 0.0f, 1.0f, 0.0f );
+    for ( const auto& key : track.translations )
+    {
+        const auto& from = track.translations.front().value;
+        vec3 gone = motion.mParentTurn *
+                    ( vec3( key.value.x - from.x, key.value.y - from.y, key.value.z - from.z ) * motion.mParentScale );
+        gone.y = 0.0f;
+        const bool last = &key == &track.translations.back();
+        if ( glm::length( gone ) > motion.mHeight * ( last ? cBack : cFar ) )
+            return false;
+    }
+    for ( const auto& key : track.rotations )
+    {
+        const auto& from = track.rotations.front().value;
+        const quat turned = quat( key.value.w, key.value.x, key.value.y, key.value.z ) *
+                            glm::inverse( quat( from.w, from.x, from.y, from.z ) );
+        const f32 turn = 2.0f * acos( min( abs( TwistAbout( turned, up ).w ), 1.0f ) );
+        if ( turn > ( &key == &track.rotations.back() ? cBackTurn : cFarTurn ) )
+            return false;
+    }
+    return true;
+}
+
 // Takes the root's travel and turn out of the clip, which then plays on the
 // spot, and gives them as archived tracks: the travel, then the turn.
-pair<string, string> ExtractRoot( RawAnimation& raw,
-                                  const ozz::animation::Skeleton& skeleton,
-                                  const RootMotion& motion )
+pair<string, string> ExtractRoot( RawAnimation& raw, const RootMotion& motion )
 {
     RawAnimation::JointTrack& track = raw.tracks[static_cast<size_t>( motion.mJoint )];
-    const ozz::math::Transform rest = ozz::animation::GetJointRestPoseLocalSpace( skeleton, motion.mJoint );
-    const vec3 restAt( rest.translation.x, rest.translation.y, rest.translation.z );
-    const quat restTurn( rest.rotation.w, rest.rotation.x, rest.rotation.y, rest.rotation.z );
     const quat toModel = motion.mParentTurn;
     const quat fromModel = glm::inverse( toModel );
     const vec3 up = fromModel * vec3( 0.0f, 1.0f, 0.0f );
@@ -552,7 +642,7 @@ pair<string, string> ExtractRoot( RawAnimation& raw,
         const vec3 at( key.value.x, key.value.y, key.value.z );
         // Across the ground in the model's space - the parent's turn and
         // scale on it -, then back in the parent's to take it off.
-        vec3 travel = toModel * ( ( at - restAt ) * motion.mParentScale );
+        vec3 travel = toModel * ( ( at - motion.mAt ) * motion.mParentScale );
         travel.y = 0.0f;
         travels.keyframes.push_back( { Interpolation::kLinear, key.time / raw.duration, ToOzz( travel ) } );
         key.value = ToOzz( at - ( fromModel * travel ) / motion.mParentScale );
@@ -562,7 +652,7 @@ pair<string, string> ExtractRoot( RawAnimation& raw,
     for ( auto& key : track.rotations )
     {
         const quat turned( key.value.w, key.value.x, key.value.y, key.value.z );
-        quat twist = TwistAbout( turned * glm::inverse( restTurn ), up );
+        quat twist = TwistAbout( turned * glm::inverse( motion.mTurn ), up );
         // On the side of the key before, so they are eased between the short
         // way round.
         if ( glm::dot( twist, before ) < 0.0f )
@@ -577,10 +667,10 @@ pair<string, string> ExtractRoot( RawAnimation& raw,
     return { ArchiveOf( *build( travels ) ), ArchiveOf( *build( turns ) ) };
 }
 
-expected<ImportedClip, string> TryImportClip( const aiAnimation& animation,
-                                              const ozz::animation::Skeleton& skeleton,
-                                              f32 scale,
-                                              OptRef<const RootMotion> rootMaybe )
+// A clip as the file has it, keyed on the skeleton's joints.
+expected<RawAnimation, string> TryReadClip( const aiAnimation& animation,
+                                            const ozz::animation::Skeleton& skeleton,
+                                            f32 scale )
 {
     // 0 is "not said", and assimp's own viewers take 25 then.
     const f64 ticksPerSecond = animation.mTicksPerSecond != 0.0 ? animation.mTicksPerSecond : 25.0;
@@ -622,11 +712,17 @@ expected<ImportedClip, string> TryImportClip( const aiAnimation& animation,
     if ( not raw.Validate() )
         return unexpected( format( "its clip {} is not one ozz takes", raw.name.c_str() ) );
     DropHeldScale( raw, skeleton );
+    return raw;
+}
 
+expected<ImportedClip, string> TryBuildClip( RawAnimation raw,
+                                             const ozz::animation::Skeleton& skeleton,
+                                             OptRef<const RootMotion> rootMaybe )
+{
     // The root's travel out of the clip, which plays on the spot.
     pair<string, string> rootTracks;
-    if ( rootMaybe )
-        rootTracks = ExtractRoot( raw, skeleton, *rootMaybe );
+    if ( rootMaybe and not Sways( raw.tracks[static_cast<size_t>( rootMaybe->mJoint )], *rootMaybe ) )
+        rootTracks = ExtractRoot( raw, *rootMaybe );
 
     // Keys the interpolation gives back anyway go - a millimetre at the
     // joint, ozz's default -: glTF's exporters key every frame.
@@ -658,15 +754,10 @@ vec3 RestPosition( const ModelMesh& mesh, size_t vertex, const vector<mat4>& res
     return moved;
 }
 
-expected<ImportedAsset, string> TryImportModel( string_view source, const Json& settingsJson, const AssetPath& path )
+// A file as assimp reads it: `importer` keeps the scene. The error is
+// assimp's.
+expected<const aiScene*, string> TryReadScene( Assimp::Importer& importer, string_view source, const AssetPath& path )
 {
-    BUBBLE_PROFILE_ZONE();
-    const auto settingsMaybe = TryReadSettings( settingsJson );
-    if ( not settingsMaybe )
-        return unexpected( format( "{}: {}", path.View(), settingsMaybe.error() ) );
-    const ModelSettings& settings = *settingsMaybe;
-
-    Assimp::Importer importer;
     // FBX's pivots would be "$AssimpFbx$" nodes between every bone and its
     // parent - joints of the skeleton.
     importer.SetPropertyBool( AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false );
@@ -676,8 +767,85 @@ expected<ImportedAsset, string> TryImportModel( string_view source, const Json& 
                       aiProcess_ValidateDataStructure;
     const string hint( path.Extension().substr( 1 ) );
     const aiScene* scene = importer.ReadFileFromMemory( source.data(), source.size(), steps, hint.c_str() );
-    if ( scene == nullptr or ( scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE ) != 0 or scene->mRootNode == nullptr )
-        return unexpected( format( "{}: {}", path.View(), importer.GetErrorString() ) );
+    if ( scene == nullptr or scene->mRootNode == nullptr )
+        return unexpected( string( importer.GetErrorString() ) );
+    // With no mesh assimp calls it incomplete; its clips are whole.
+    const bool clipsAlone = scene->mNumMeshes == 0 and scene->mNumAnimations > 0;
+    if ( ( scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE ) != 0 and not clipsAlone )
+        return unexpected( scene->mNumMeshes == 0 ? "no triangles in it"s : string( importer.GetErrorString() ) );
+    return scene;
+}
+
+// A name no person gave: what Mixamo and Max call every clip.
+bool NamedByExporter( string_view clip )
+{
+    return clip.empty() or clip.find( "mixamo.com" ) != string_view::npos or clip.starts_with( "Take 0" ) or
+           clip == "Scene" or clip == "Unreal Take";
+}
+
+string_view StemOf( const AssetPath& path )
+{
+    const string_view text = path.View();
+    const size_t slash = text.rfind( '/' );
+    const string_view file = slash == string_view::npos ? text : text.substr( slash + 1 );
+    return file.substr( 0, file.rfind( '.' ) );
+}
+
+// The clips of another file, on this rig's joints.
+expected<vector<ImportedClip>, string> TryClipsFrom( string_view source,
+                                                     const AssetPath& path,
+                                                     const Rig& rig,
+                                                     OptRef<const RootMotion> rootMaybe )
+{
+    Assimp::Importer importer;
+    const auto sceneMaybe = TryReadScene( importer, source, path );
+    if ( not sceneMaybe )
+        return unexpected( sceneMaybe.error() );
+    const aiScene& scene = **sceneMaybe;
+    const Bones bones = CollectBones( scene );
+    if ( scene.mNumAnimations == 0 or bones.empty() )
+        return unexpected( "no clips of a skeleton in it"s );
+    const auto fromMaybe = TryMakeRig( scene, bones, 1.0f );
+    if ( not fromMaybe )
+        return unexpected( fromMaybe.error() );
+    vector<ImportedClip> clips;
+    for ( u32 a = 0; a < scene.mNumAnimations; ++a )
+    {
+        const auto rawMaybe = TryReadClip( *scene.mAnimations[a], *fromMaybe->mSkeleton, 1.0f );
+        if ( not rawMaybe )
+            return unexpected( rawMaybe.error() );
+        auto retargetedMaybe =
+            TryRetarget( *rawMaybe, RetargetSide{ .mSkeleton = *fromMaybe->mSkeleton, .mJoints = fromMaybe->mJoints },
+                         RetargetSide{ .mSkeleton = *rig.mSkeleton, .mJoints = rig.mJoints } );
+        if ( not retargetedMaybe )
+            return unexpected( retargetedMaybe.error() );
+        auto clipMaybe = TryBuildClip( std::move( *retargetedMaybe ), *rig.mSkeleton, rootMaybe );
+        if ( not clipMaybe )
+            return unexpected( clipMaybe.error() );
+        if ( NamedByExporter( clipMaybe->mName ) )
+            clipMaybe->mName = string( StemOf( path ) );
+        clips.push_back( std::move( *clipMaybe ) );
+    }
+    return clips;
+}
+
+expected<ImportedAsset, string> TryImportModel( string_view source,
+                                                const Json& settingsJson,
+                                                const AssetPath& path,
+                                                const vector<AssetPath>& clipSources,
+                                                const hmap<AssetPath, string>& more )
+{
+    BUBBLE_PROFILE_ZONE();
+    const auto settingsMaybe = TryReadSettings( settingsJson );
+    if ( not settingsMaybe )
+        return unexpected( format( "{}: {}", path.View(), settingsMaybe.error() ) );
+    const ModelSettings& settings = *settingsMaybe;
+
+    Assimp::Importer importer;
+    const auto sceneMaybe = TryReadScene( importer, source, path );
+    if ( not sceneMaybe )
+        return unexpected( format( "{}: {}", path.View(), sceneMaybe.error() ) );
+    const aiScene* scene = *sceneMaybe;
 
     const Bones bones = CollectBones( *scene );
     opt<Rig> rigMaybe;
@@ -738,6 +906,8 @@ expected<ImportedAsset, string> TryImportModel( string_view source, const Json& 
     {
         if ( not settings.mRootMotion.empty() )
             return unexpected( format( "{}: settings.root_motion: it has no skin, and so no skeleton", path.View() ) );
+        if ( not clipSources.empty() )
+            return unexpected( format( "{}: settings.clips_from: it has no skin, and so no skeleton", path.View() ) );
         return imported;
     }
     opt<RootMotion> rootMaybe;
@@ -751,8 +921,11 @@ expected<ImportedAsset, string> TryImportModel( string_view source, const Json& 
     vector<ImportedClip> clips;
     for ( u32 a = 0; a < scene->mNumAnimations; ++a )
     {
-        auto clipMaybe = TryImportClip( *scene->mAnimations[a], *rigMaybe->mSkeleton, settings.mScale,
-                                        rootMaybe ? OptRef<const RootMotion>( *rootMaybe ) : nullopt );
+        auto rawMaybe = TryReadClip( *scene->mAnimations[a], *rigMaybe->mSkeleton, settings.mScale );
+        if ( not rawMaybe )
+            return unexpected( format( "{}: {}", path.View(), rawMaybe.error() ) );
+        auto clipMaybe = TryBuildClip( std::move( *rawMaybe ), *rigMaybe->mSkeleton,
+                                       rootMaybe ? OptRef<const RootMotion>( *rootMaybe ) : nullopt );
         if ( not clipMaybe )
             return unexpected( format( "{}: {}", path.View(), clipMaybe.error() ) );
         // A clip is found by its name: every one has one, and no two the
@@ -765,13 +938,31 @@ expected<ImportedAsset, string> TryImportModel( string_view source, const Json& 
             clipMaybe->mName = format( "{}_{}", name, n );
         clips.push_back( std::move( *clipMaybe ) );
     }
+    for ( const AssetPath& from : clipSources )
+    {
+        auto moreMaybe = TryClipsFrom( more.at( from ), from, *rigMaybe,
+                                       rootMaybe ? OptRef<const RootMotion>( *rootMaybe ) : nullopt );
+        if ( not moreMaybe )
+            return unexpected(
+                format( "{}: settings.clips_from: {}: {}", path.View(), from.View(), moreMaybe.error() ) );
+        for ( ImportedClip& clip : *moreMaybe )
+        {
+            // Its own come first; another file's of the same name goes by
+            // the file's too, so that both can be played.
+            if ( ranges::contains( clips, clip.mName, &ImportedClip::mName ) )
+                clip.mName = format( "{}_{}", StemOf( from ), clip.mName );
+            if ( ranges::contains( clips, clip.mName, &ImportedClip::mName ) )
+                return unexpected( format( "{}: settings.clips_from: {}: there is a clip {} already", path.View(),
+                                           from.View(), clip.mName ) );
+            clips.push_back( std::move( clip ) );
+        }
+    }
     imported.mMore.emplace( string( cSkeletonKind ), WriteSkeletonAsset( ArchiveOf( *rigMaybe->mSkeleton ) ) );
     imported.mMore.emplace( string( cClipsKind ), WriteClipsAsset( clips ) );
     return imported;
 }
-}
 
-vector<Importer> ModelImporters()
+vector<Importer> ModelImportersIn( OptRef<const AssetCatalog> catalogMaybe )
 {
     vector<Importer> importers;
     for ( const string_view extension : { ".glb", ".gltf", ".fbx", ".obj" } )
@@ -779,24 +970,49 @@ vector<Importer> ModelImporters()
             .mExtension = string( extension ),
             .mKind = string( cModelKind ),
             .mMoreKinds = { string( cSkeletonKind ), string( cClipsKind ) },
-            .mVersion = 5,
-            .mImport = &TryImportModel,
-            .mSettings = {
-                ImportSetting{ .mName = "scale",
-                               .mType = ValueType::Of( ValueKind::Number ),
-                               .mDefault = Value( 1.0 ),
-                               .mTooltip = "How large it is in the game, as a share of the file's size" },
-                ImportSetting{ .mName = "lods",
-                               .mType = ValueType::ListOf( ValueType::Of( ValueKind::Number ) ),
-                               .mDefault = Value( Value::List{ Value( 0.5 ), Value( 0.25 ) } ),
-                               .mTooltip = "Simpler copies for what is far away, each a share of the triangles, "
-                                           "between 0 and 1" },
-                ImportSetting{ .mName = "root_motion",
-                               .mType = ValueType::Of( ValueKind::Text ),
-                               .mDefault = Value( *Text::TryFrom( "" ) ),
-                               .mTooltip = "The joint whose travel across the ground comes out of the clips, "
-                                           "for a state's root motion to move the entity by" } } } );
+            .mVersion = 6,
+            .mImport = []( string_view source, const Json& settings,
+                           const AssetPath& path ) { return TryImportModel( source, settings, path, {}, {} ); },
+            .mMoreSources = [catalogMaybe]( const Json& settings ) { return ClipSources( settings, catalogMaybe ); },
+            .mImportWith =
+                [catalogMaybe]( string_view source, const Json& settings, const AssetPath& path,
+                                const hmap<AssetPath, string>& more ) {
+                    return TryImportModel( source, settings, path, ClipSources( settings, catalogMaybe ), more );
+                },
+            .mSettings = { ImportSetting{ .mName = "scale",
+                                          .mType = ValueType::Of( ValueKind::Number ),
+                                          .mDefault = Value( 1.0 ),
+                                          .mTooltip = "How large it is in the game, as a share of the file's size" },
+                           ImportSetting{ .mName = "lods",
+                                          .mType = ValueType::ListOf( ValueType::Of( ValueKind::Number ) ),
+                                          .mDefault = Value( Value::List{ Value( 0.5 ), Value( 0.25 ) } ),
+                                          .mTooltip =
+                                              "Simpler copies for what is far away, each a share of the triangles, "
+                                              "between 0 and 1" },
+                           ImportSetting{ .mName = "root_motion",
+                                          .mType = ValueType::Of( ValueKind::Text ),
+                                          .mDefault = Value( *Text::TryFrom( "" ) ),
+                                          .mTooltip =
+                                              "The joint whose travel across the ground comes out of the clips, "
+                                              "for a state's root motion to move the entity by" },
+                           ImportSetting{ .mName = "clips_from",
+                                          .mType = ValueType::ListOf( ValueType::Of( ValueKind::Asset ) ),
+                                          .mDefault = Value( Value::List{} ),
+                                          .mTooltip =
+                                              "Other files whose clips it plays too, whatever body they were made for: "
+                                              "Mixamo's, one a file, are named by their files" } } } );
     return importers;
+}
+}
+
+vector<Importer> ModelImporters()
+{
+    return ModelImportersIn( nullopt );
+}
+
+vector<Importer> ModelImporters( const AssetCatalog& catalog )
+{
+    return ModelImportersIn( catalog );
 }
 }
 #endif

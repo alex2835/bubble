@@ -122,7 +122,10 @@ string ClipsAsset::Names() const
     return names.empty() ? "none" : names;
 }
 
-vector<string> ClipNames( string_view bytes )
+namespace
+{
+// Each clip's name and length; none when the bytes do not read.
+vector<pair<string, f32>> ClipsListed( string_view bytes )
 {
     BinaryReader reader( bytes );
     if ( bytes.empty() or not TryHeader( reader, cClipsMagic, "clips" ) )
@@ -130,17 +133,34 @@ vector<string> ClipNames( string_view bytes )
     const auto countMaybe = reader.TryU32();
     if ( not countMaybe )
         return {};
-    vector<string> names;
+    vector<pair<string, f32>> listed;
     for ( u32 c = 0; c < *countMaybe; ++c )
     {
         const auto nameMaybe = reader.TryText();
-        // The rest of it: its length, its archive, its root's two tracks.
-        if ( not nameMaybe or not reader.TryF32() or not reader.TryText() or not reader.TryText() or
-             not reader.TryText() )
+        const auto lengthMaybe = nameMaybe ? reader.TryF32() : nullopt;
+        // The rest of it: its archive, its root's two tracks.
+        if ( not lengthMaybe or not reader.TryText() or not reader.TryText() or not reader.TryText() )
             return {};
-        names.emplace_back( *nameMaybe );
+        listed.emplace_back( string( *nameMaybe ), *lengthMaybe );
     }
+    return listed;
+}
+}
+
+vector<string> ClipNames( string_view bytes )
+{
+    vector<string> names;
+    for ( auto& [name, length] : ClipsListed( bytes ) )
+        names.push_back( std::move( name ) );
     return names;
+}
+
+opt<f32> TryClipLength( string_view bytes, string_view clip )
+{
+    for ( const auto& [name, length] : ClipsListed( bytes ) )
+        if ( name == clip )
+            return length;
+    return nullopt;
 }
 
 string WriteSkeletonAsset( string_view skeletonArchive )

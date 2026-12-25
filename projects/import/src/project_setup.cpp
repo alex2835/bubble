@@ -16,7 +16,7 @@ void AddEngineImporters( ProjectAssets& project, App& app, ScriptCheck check )
     // Models and fonts are imported where their libraries are built: not on the web.
     vector<vector<Importer>> groups{ TextureImporters( app.GetJobs() ), SoundImporters() };
 #ifdef BUBBLE_IMPORT_MODELS
-    groups.push_back( ModelImporters() );
+    groups.push_back( ModelImporters( project.GetCatalog() ) );
 #endif
     for ( vector<Importer>& group : groups )
         for ( Importer& importer : group )

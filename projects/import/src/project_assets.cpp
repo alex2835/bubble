@@ -70,10 +70,19 @@ expected<ProjectRefresh, string> ProjectAssets::TryRefresh()
         const auto now = stamps.find( path );
         return before == mStampsMaybe->end() or now == stamps.end() or before->second != now->second;
     };
+    // Another source its settings name changed: a model's clips.
+    const auto moreChanged = [&]( const Importer& importer, const AssetPath& path ) {
+        if ( not importer.mMoreSources )
+            return false;
+        const auto textMaybe = mFiles.TryRead( ImportFileOf( path ) );
+        const auto fileMaybe = textMaybe ? TryParseImportFile( *textMaybe ) : unexpected( ""s );
+        return fileMaybe and ranges::any_of( importer.mMoreSources( fileMaybe->mSettings ), changed );
+    };
     for ( const AssetPath& path : mCatalog.Paths() )
     {
         const auto importerMaybe = mImporters.TryFind( path.Extension() );
-        if ( not importerMaybe or not( changed( path ) or changed( ImportFileOf( path ) ) ) )
+        if ( not importerMaybe or
+             not( changed( path ) or changed( ImportFileOf( path ) ) or moreChanged( *importerMaybe, path ) ) )
             continue;
         // An engine file - a prefab - keeps its id inside and has no .import,
         // so no settings either.

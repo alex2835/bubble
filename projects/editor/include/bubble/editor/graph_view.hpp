@@ -6,6 +6,12 @@
 
 namespace bubble
 {
+// The states and transitions shown: a layer's of the graph, or its own when
+// `layer` is empty; nothing when it has no such layer.
+OptRef<const Json> TryMachine( const Json& graph, string_view layer );
+// What comes before "states" in a path to them.
+string MachinePrefix( string_view layer );
+
 // What shows an animation graph's document: its states as nodes on a canvas
 // - the any state and the return beside them -, its transitions as links
 // from a node's right to another's left, each node where the document keeps
@@ -16,7 +22,9 @@ namespace bubble
 // game plays, the state an animator of this graph plays there - the one
 // selected in the game's tree, or the first - is lit; with none, the
 // preview's - the graph played on a model beside the canvas, its parameters
-// set by hand.
+// set by hand - or one clip of it, held by its time, with its events on a
+// line to drag. The graph's layers are tabs over the canvas, each a canvas
+// of its own.
 class GraphView final : public DocumentView
 {
 public:
@@ -25,6 +33,13 @@ public:
 
     // Its widgets, inside an ImGui window, as large as what is left of it.
     void Show( DataDocument& document );
+
+    // Whose states are on the canvas: a layer's, or empty for the graph's own.
+    const string& Layer() const { return mLayer; }
+    void ShowLayer( string layer );
+    // The middle of a layer's tab on the screen, as last drawn; "+" the one
+    // that adds a layer.
+    opt<vec2> TryTabOnScreen( string_view layer ) const;
 
     // What is selected on the canvas: one state by its name, or one
     // transition by its position from 1.
@@ -49,14 +64,28 @@ public:
     GraphPreview& Preview( const DataDocument& document );
     OptRef<GraphPreview> TryPreview();
     // The preview's widgets, in an ImGui window: the model it plays on, the
-    // parameters, the state.
+    // state, the parameters.
     void PreviewControls( const DataDocument& document );
+    // The time of the clip looked at, its events on it, as wide as the window;
+    // and how high that is.
+    void Timeline( const DataDocument& document );
+    f32 TimelineHeight() const;
+
+    // The clip on the timeline: the state's selected on the canvas, or the
+    // one that plays; one picked by hand while that state stays.
+    const string& TimelineClip() const { return mTimelineClip; }
+    // Where a share of the clip is on the timeline, on the screen.
+    vec2 TimelineAt( f32 share ) const;
 
 private:
     struct Canvas;
     struct Node;
 
     u32 IndexOf( const string& node );
+    Canvas& On() const;
+    void Layers( const DataDocument& document );
+    // An operator on the states shown: the layer named.
+    void RunHere( string_view op, Value::Record args );
     // The state an animator of the graph plays in the game, if one does.
     void Live( const DataDocument& document );
     void Nodes( const DataDocument& document, span<const Node> nodes );
@@ -70,18 +99,15 @@ private:
     void RunPending( DataDocument& document );
 
     EditorProject& mProject;
-    Scope<Canvas> mCanvas;
-    // A node's place among the canvas's ids, by its name: "*" first, then
-    // "return", then each state as it was first seen.
-    hmap<string, u32> mIndices;
-    vector<string> mNames;
-    // Where each node was put last - from the document or by the mouse -,
-    // where it is drawn, and its middle on the screen.
-    hmap<string, vec2> mPut;
-    hmap<string, vec2> mDrawn;
-    hmap<string, vec2> mOnScreen;
-    u64 mShownVersion = ~u64( 0 );
-    u32 mFramesShown = 0;
+    // One a layer, made as it is first shown; the graph's own under "".
+    hmap<string, Scope<Canvas>> mCanvases;
+    string mLayer;
+    // A layer asked for, until its tab is the one on.
+    opt<string> mShowLayerMaybe;
+    hmap<string, vec2> mTabs;
+    string mLayerName;
+    // One being added, shown once it is there.
+    string mAddedLayer;
     string mSelectedState;
     opt<size_t> mSelectedTransition;
     string mLiveState;
@@ -89,6 +115,18 @@ private:
     Scope<GraphPreview> mPreview;
     bool mPreviewShown = false;
     string mSelect;
+    // The timeline: its clip and its length, picked for which state, where it
+    // is drawn, and what the mouse has hold of there - an event, or the time.
+    string mTimelineClip;
+    f32 mTimelineLength = 0;
+    string mTimelineFor;
+    vec2 mTimelineLow{ 0.0f };
+    vec2 mTimelineHigh{ 0.0f };
+    opt<size_t> mDraggedEvent;
+    f32 mDraggedTo = 0;
+    bool mScrubbing = false;
+    size_t mMenuEvent = 0;
+    string mEventName;
     vec2 mMenuAt{ 0.0f };
     string mMenuNode;
     opt<size_t> mMenuLink;

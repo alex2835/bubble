@@ -92,7 +92,9 @@ projects/engine/include/bubble/
                               AnimationWorld (a service: set, trigger, state, joints, root motion); scripts'
                               animator:set/trigger, animator.state, layer_state, root_velocity, root_turn; the graph's
                               "layers": machines of their own over the body's, by a mask of joints or additive -
-                              src/animation/pose_layers -; a blend along one parameter or two - param_y, gradient
+                              src/animation/pose_layers -; a pose made as often as it is seen, by its size in the last picture -
+                              RenderScene::mSeenFrom, src/animation/pose_rate; animator.every_frame: always -; TryPlaying and TrySeek
+                              for an editor's timeline; a blend along one parameter or two - param_y, gradient
                               bands -; limb_ik: a hand or a foot brought to its entity, a descendant of the animated
                               one, after bone_attachments are placed; flinch: the body gives under a blow - flinch:hit -;
                               spring_bones (src/animation/spring_bones): cloaks and tails, chains whose bones pull at each
@@ -359,7 +361,11 @@ projects/import/include/bubble/import/
                               obj; meshoptimizer's ordering and LODs; a skin - its bones and every node over them -
                               as the model's joints and ozz's skeleton and clips beside it, a mesh with no bones on
                               the joint over it, root motion out of the clips as "root_motion" says - our own, the turn
-                              about the model's up by swing-twist, whichever way the file stands up -; not on the web
+                              about the model's up by swing-twist, whichever way the file stands up, a clip that comes
+                              back to where it began left whole -; "clips_from": other files' clips brought onto its
+                              skeleton - src/retarget: joints matched by name or by what of a body they are, limbs
+                              pointing where the clip's do -, the files read through Importer::mMoreSources and
+                              mImportWith, in the cache's key; not on the web
                               - BUBBLE_IMPORT_MODELS);
                               model_materials (TryExtractMaterials: a model's materials as .mat files in
                               <model>_materials beside it, packed textures unpacked, linked by name in the model's
@@ -387,7 +393,8 @@ projects/editing/include/bubble/editing/
                               graph.add_state, remove_state, rename_state - what names it follows -,
                               rename_parameter - its conditions, blends and speeds too -, set_events - a clip's
                               events whole, under the clip's own name -, add_transition,
-                              remove_transition, place in graph_operators.cpp; saved, undone, closed as a scene's
+                              remove_transition, place - each on a layer's states with "layer" -, add_layer,
+                              remove_layer, rename_layer, move_layer, set_mask in graph_operators.cpp; saved, undone, closed as a scene's
                               are); prefab
                               documents (.prefab, node ids
                               kept by Entity), a game played on a copy (IsPlayed: document.save and close refuse it), a prefab saved remakes the instances open (src/prefabs.cpp);
@@ -434,8 +441,11 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               editor's canvas, states as nodes where editor.states keeps them, transitions as links,
                               the mouse adding, drawing, moving, deleting through graph.*; what is selected for the
                               inspector; the state a game plays lit - LiveState -, or the preview's: GraphPreview, the
-                              graph as the document has it played on a model in a world of its own, its parameters
-                              set by hand), EditorCamera, Viewport (the active document's world in a
+                              graph as the document has it played on a model in a world of its own - one the scene
+                              plays it on, or the one with most of its clips -, its parameters
+                              set by hand; its layers as tabs over the canvas - TryMachine, MachinePrefix -; Timeline: a
+                              clip's time under them, dragged, its events moved, added, named; the inspector's
+                              BlendSpace: a blend of two parameters as points in a field), EditorCamera, Viewport (the active document's world in a
                               picture the panel's size, the camera on the mouse - the right button flies it, W, A, S,
                               D, Q, E, Shift, the wheel its speed, the cursor held: Steers, MouseMoved -; alt and the
                               left button go round the selection; the wheel toward what is under the mouse, through

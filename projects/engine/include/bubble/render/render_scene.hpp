@@ -292,6 +292,13 @@ struct RenderCamera
     f32 mFar = 1000.0f;
 };
 
+// A camera a world was drawn through, and its picture's width to its height.
+struct RenderEye
+{
+    RenderCamera mCamera;
+    f32 mAspect = 1;
+};
+
 // The sky as the renderer takes it: in linear light, times its intensity.
 struct RenderSky
 {
@@ -476,6 +483,10 @@ struct RenderScene
     f32 mTime = 0;
     // What the world's DebugDraw drew this frame.
     vector<DebugLine> mLines;
+    // Told back by the renderer, which only reads the rest: who has looked
+    // since this was gathered. What is far from them all, or out of sight, the
+    // next frame may do with less care - AnimationModule's poses.
+    mutable vector<RenderEye> mSeenFrom;
 };
 
 // The camera, light, sky and model components, and the RenderScene gathered

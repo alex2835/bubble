@@ -1,4 +1,5 @@
 #include "bubble/editor/inspector.hpp"
+#include "bubble/animation/animation_assets.hpp"
 #include "bubble/animation/animation_graph.hpp"
 #include "bubble/assets/material_asset.hpp"
 #include "bubble/assets/model_asset.hpp"
@@ -716,6 +717,33 @@ void Inspector::ImportSetting( const string& path, const struct ImportSetting& s
             }
             case ValueKind::List:
             {
+                // Files, one a row, each to choose; and one more.
+                if ( setting.mType.mElement and setting.mType.mElement->mKind == ValueKind::Asset )
+                {
+                    Value::List files = *shownMaybe->TryAs<Value::List>();
+                    for ( size_t at = 0; at <= files.size(); ++at )
+                    {
+                        const bool more = at == files.size();
+                        AssetId file = more                         ? AssetId()
+                                       : files[at].TryAs<AssetId>() ? *files[at].TryAs<AssetId>()
+                                                                    : AssetId();
+                        ImGui::SetNextItemWidth( -1.0f );
+                        const string row = format( "import.{}.{}", setting.mName, at );
+                        const bool chosen = AssetPicker( row, file, cClipsKind.data() );
+                        Shown( row );
+                        if ( not chosen )
+                            continue;
+                        if ( not file )
+                            files.erase( files.begin() + static_cast<ptrdiff_t>( at ) );
+                        else if ( more )
+                            files.push_back( Value( file ) );
+                        else
+                            files[at] = Value( file );
+                        set( Value( std::move( files ) ) );
+                        break;
+                    }
+                    break;
+                }
                 // Numbers, as a person writes them: "0.5, 0.25".
                 string text;
                 for ( const Value& element : *shownMaybe->TryAs<Value::List>() )
@@ -861,23 +889,32 @@ void Inspector::Graph( DataDocument& document )
         ImGui::TextWrapped( "%s: %s", document.GetPath().String().c_str(), graphMaybe.error().c_str() );
         ImGui::PopStyleColor();
     }
-    const vector<string> states = MemberNames( data, "states" );
+    const string& layer = view.Layer();
+    const auto machineMaybe = TryMachine( data, layer );
+    if ( not machineMaybe )
+        return;
+    const Json& machine = *machineMaybe;
+    if ( not layer.empty() )
+    {
+        ImGui::SeparatorText( format( "Layer {}", layer ).c_str() );
+        GraphLayer( data, layer );
+    }
+    const vector<string> states = MemberNames( machine, "states" );
     if ( TableOfFields( "graph" ) )
     {
         RowLabel( "Entry" );
-        const string entry = TryTextAt( data, "entry" ).value_or( states.empty() ? string() : states.front() );
+        const string entry = TryTextAt( machine, "entry" ).value_or( states.empty() ? string() : states.front() );
         if ( ImGui::BeginCombo( "##entry", entry.c_str() ) )
         {
             for ( const string& state : states )
                 if ( ImGui::Selectable( state.c_str(), state == entry ) and state != entry )
-                    DataSet( "entry", TextValue( state ) );
+                    DataSet( MachinePrefix( layer ) + "entry", TextValue( state ) );
             ImGui::EndCombo();
         }
-        Shown( "entry" );
+        Shown( MachinePrefix( layer ) + "entry" );
         ImGui::EndTable();
     }
-    ImGui::SeparatorText( "Parameters" );
-    GraphParameters( data );
+    // What is selected first: a graph may have many parameters.
     if ( const string& state = view.SelectedState(); not state.empty() and ranges::contains( states, state ) )
     {
         ImGui::SeparatorText( "State" );
@@ -886,10 +923,12 @@ void Inspector::Graph( DataDocument& document )
     else if ( const auto transitionMaybe = view.SelectedTransition() )
     {
         ImGui::SeparatorText( "Transition" );
-        GraphTransition( data, *transitionMaybe );
+        GraphTransition( data, *transitionMaybe, view );
     }
     else
         ImGui::TextDisabled( "Select a state or a transition on the graph" );
+    ImGui::SeparatorText( "Parameters" );
+    GraphParameters( data );
 }
 
 void Inspector::GraphParameters( const Json& data )
@@ -981,10 +1020,305 @@ void Inspector::GraphParameters( const Json& data )
     ImGui::EndDisabled();
 }
 
+void Inspector::GraphLayer( const Json& data, const string& name )
+{
+    const Json& layer = *TryMachine( data, name );
+    const string base = "layers." + name;
+    if ( not TableOfFields( "layer" ) )
+        return;
+    RowLabel( "Weight" );
+    const auto weightMaybe = TryMember( layer, "weight" );
+    const auto parameterMaybe = TryTextAt( layer, "weight" );
+    if ( not parameterMaybe )
+    {
+        f32 weight = weightMaybe and weightMaybe->TryAs<f64>() ? static_cast<f32>( *weightMaybe->TryAs<f64>() ) : 1.0f;
+        ImGui::SetNextItemWidth( ImGui::GetContentRegionAvail().x * 0.5f );
+        const bool changed = ImGui::SliderFloat( "##weight", &weight, 0.0f, 1.0f, "%.2f" );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "How much of the layer there is over what is under it" );
+        if ( changed )
+            DataSet( base + ".weight", Value( static_cast<f64>( weight ) ) );
+        Shown( base + ".weight" );
+        Hold( changed );
+        ImGui::SameLine();
+    }
+    ImGui::SetNextItemWidth( -1.0f );
+    if ( ImGui::BeginCombo( "##weight by", parameterMaybe ? parameterMaybe->c_str() : "a number" ) )
+    {
+        if ( ImGui::Selectable( "a number", not parameterMaybe ) and parameterMaybe )
+            DataSet( base + ".weight", Value( 1.0 ) );
+        for ( const string& number : NumberParameters( data ) )
+            if ( ImGui::Selectable( number.c_str(), parameterMaybe == number ) and parameterMaybe != number )
+                DataSet( base + ".weight", TextValue( number ) );
+        ImGui::EndCombo();
+    }
+
+    RowLabel( "Additive" );
+    const auto additiveMaybe = TryMember( layer, "additive" );
+    bool additive = additiveMaybe and additiveMaybe->TryAs<bool>() and *additiveMaybe->TryAs<bool>();
+    if ( ImGui::Checkbox( "##additive", &additive ) )
+        DataSet( base + ".additive", Value( additive ) );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Lays on how far its clips go from their first frame, rather than their poses" );
+    Shown( base + ".additive" );
+
+    // The joints it takes, each with all that hangs from it.
+    vector<pair<string, f64>> mask;
+    if ( const auto maskMaybe = TryMember( layer, "mask" ); maskMaybe and maskMaybe->TryAs<Json::Object>() )
+        for ( const Json::Member& joint : *maskMaybe->TryAs<Json::Object>() )
+            mask.emplace_back( joint.mKey, joint.mValue.TryAs<f64>() ? *joint.mValue.TryAs<f64>() : 0.0 );
+    const auto set = [&]( const vector<pair<string, f64>>& to ) {
+        Value::List list;
+        for ( const auto& [joint, weight] : to )
+            list.push_back( Value( Value::List{ TextValue( joint ), Value( weight ) } ) );
+        Run( "graph.set_mask", Args( { ValueField{ .mName = "layer"_n, .mValue = TextValue( name ) },
+                                       ValueField{ .mName = "joints"_n, .mValue = Value( std::move( list ) ) } } ) );
+    };
+    for ( size_t at = 0; at < mask.size(); ++at )
+    {
+        const string where = format( "{}.mask[{}]", base, at + 1 );
+        ImGui::PushID( where.c_str() );
+        RowLabel( at == 0 ? "Takes" : "" );
+        f32 weight = static_cast<f32>( mask[at].second );
+        ImGui::SetNextItemWidth( ImGui::GetFontSize() * 4.0f );
+        const bool changed = ImGui::DragFloat( "##much", &weight, 0.005f, 0.0f, 1.0f, "%.2f" );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "How much of it, and of all that hangs from it, the layer takes: 0 leaves it alone" );
+        if ( changed )
+        {
+            vector<pair<string, f64>> edited = mask;
+            edited[at].second = clamp( static_cast<f64>( weight ), 0.0, 1.0 );
+            set( edited );
+        }
+        Shown( where );
+        Hold( changed );
+        ImGui::SameLine();
+        ImGui::TextUnformatted( mask[at].first.c_str() );
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "x" ) )
+        {
+            vector<pair<string, f64>> edited = mask;
+            edited.erase( edited.begin() + static_cast<ptrdiff_t>( at ) );
+            set( edited );
+        }
+        ImGui::PopID();
+    }
+    RowLabel( mask.empty() ? "Takes" : "" );
+    if ( ImGui::BeginCombo( "##add joint", mask.empty() ? "the whole body: choose a part" : "one more joint" ) )
+    {
+        if ( ImGui::IsWindowAppearing() )
+        {
+            mJointFilter.clear();
+            // Of the model an entity plays the graph on, or of the first
+            // with clips.
+            if ( const auto dataMaybe = mProject.GetWorkspace().TryActiveData() )
+                if ( const auto modelMaybe = TryGraphModel( mProject, *dataMaybe ) )
+                    mJointsOf = mProject.GetAssets().Load<ModelAsset>( *modelMaybe );
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth( -1.0f );
+        const bool typed = ImGui::InputTextWithHint( "##joint", "a joint's name", &mJointFilter,
+                                                     ImGuiInputTextFlags_EnterReturnsTrue );
+        const auto add = [&]( const string& joint ) {
+            vector<pair<string, f64>> edited = mask;
+            edited.emplace_back( joint, 1.0 );
+            set( edited );
+            ImGui::CloseCurrentPopup();
+        };
+        const auto taken = [&]( const string& joint ) {
+            return ranges::contains( mask, joint, &pair<string, f64>::first );
+        };
+        if ( typed and not mJointFilter.empty() and not taken( mJointFilter ) )
+            add( mJointFilter );
+        if ( const auto modelMaybe = mJointsOf.TryGet() )
+        {
+            // As the skeleton hangs together.
+            vector<u32> depths;
+            for ( const ModelJoint& joint : modelMaybe->mJoints )
+            {
+                depths.push_back( joint.mParent >= 0 ? depths[static_cast<size_t>( joint.mParent )] + 1 : 0 );
+                if ( not Contains( joint.mName, mJointFilter ) )
+                    continue;
+                ImGui::BeginDisabled( taken( joint.mName ) );
+                const string label = string( mJointFilter.empty() ? depths.back() * 2 : 0, ' ' ) + joint.mName;
+                if ( ImGui::Selectable( label.c_str() ) )
+                    add( joint.mName );
+                ImGui::EndDisabled();
+            }
+        }
+        else
+            ImGui::TextDisabled( "No model of the project has clips: type a name" );
+        ImGui::EndCombo();
+    }
+    Shown( base + ".mask" );
+    ImGui::EndTable();
+}
+
+void Inspector::BlendSpace( const Json& blend, const string& base, GraphView& view )
+{
+    const auto pointsMaybe = TryMember( blend, "points" );
+    const auto listMaybe = pointsMaybe ? pointsMaybe->TryAs<Json::Array>() : nullopt;
+    const string along = TryTextAt( blend, "param" ).value_or( "" );
+    const auto secondMaybe = TryTextAt( blend, "param_y" );
+    struct Point
+    {
+        string mClip;
+        vec2 mAt{ 0.0f };
+    };
+    vector<Point> points;
+    for ( size_t at = 0; listMaybe and at < listMaybe->size(); ++at )
+    {
+        const auto valuesMaybe = ( *listMaybe )[at].TryAs<Json::Array>();
+        const auto number = [&]( size_t n ) {
+            return valuesMaybe and n < valuesMaybe->size() and ( *valuesMaybe )[n].TryAs<f64>()
+                       ? static_cast<f32>( *( *valuesMaybe )[n].TryAs<f64>() )
+                       : 0.0f;
+        };
+        points.push_back(
+            Point{ .mClip = valuesMaybe and not valuesMaybe->empty() and ( *valuesMaybe )[0].TryAs<string>()
+                                ? *( *valuesMaybe )[0].TryAs<string>()
+                                : string(),
+                   .mAt = vec2( number( 1 ), secondMaybe ? number( 2 ) : 0.0f ) } );
+    }
+    if ( points.empty() )
+        return;
+    // The points with room about them; as it was while one is dragged, or it
+    // would run from the mouse.
+    if ( not mBlendPoint )
+    {
+        mBlendLow = mBlendHigh = points.front().mAt;
+        for ( const Point& point : points )
+        {
+            mBlendLow = glm::min( mBlendLow, point.mAt );
+            mBlendHigh = glm::max( mBlendHigh, point.mAt );
+        }
+        const vec2 room = glm::max( ( mBlendHigh - mBlendLow ) * 0.15f, vec2( 0.25f ) );
+        mBlendLow -= room;
+        mBlendHigh += room;
+    }
+
+    const f32 unit = ImGui::GetFontSize();
+    const f32 wide = max( ImGui::GetContentRegionAvail().x, unit * 6.0f );
+    const vec2 size( wide, secondMaybe ? min( wide, unit * 14.0f ) : unit * 3.0f );
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton( "##space", ImVec2( size.x, size.y ) );
+    const bool hovered = ImGui::IsItemHovered();
+    // The second goes up the picture.
+    const auto toScreen = [&]( vec2 at ) {
+        const vec2 share = ( at - mBlendLow ) / ( mBlendHigh - mBlendLow );
+        return ImVec2( corner.x + share.x * size.x, corner.y + ( secondMaybe ? 1.0f - share.y : 0.6f ) * size.y );
+    };
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const vec2 mouseShare( ( mouse.x - corner.x ) / size.x, 1.0f - ( mouse.y - corner.y ) / size.y );
+    const vec2 under = mBlendLow + mouseShare * ( mBlendHigh - mBlendLow );
+
+    opt<size_t> nearestMaybe;
+    f32 nearest = unit * 0.7f;
+    for ( size_t at = 0; at < points.size(); ++at )
+    {
+        const ImVec2 place = toScreen( points[at].mAt );
+        if ( const f32 off = glm::length( vec2( place.x - mouse.x, secondMaybe ? place.y - mouse.y : 0.0f ) );
+             off < nearest )
+        {
+            nearest = off;
+            nearestMaybe = at;
+        }
+    }
+    const auto previewMaybe = view.PreviewShown() ? view.TryPreview() : OptRef<GraphPreview>();
+    if ( ImGui::IsItemActivated() )
+    {
+        mBlendPoint = nearestMaybe;
+        mBlendParameters = not nearestMaybe and previewMaybe;
+    }
+    bool changed = false;
+    if ( ImGui::IsItemActive() )
+    {
+        const auto written = []( f32 value ) { return round( static_cast<f64>( value ) * 100.0 ) / 100.0; };
+        if ( mBlendPoint and *mBlendPoint < points.size() and ImGui::IsMouseDragging( ImGuiMouseButton_Left, 2.0f ) )
+        {
+            const string point = format( "{}.blend.points[{}]", base, *mBlendPoint + 1 );
+            const auto move = [&]( u32 slot, f32 from, f32 to ) {
+                if ( abs( written( to ) - static_cast<f64>( from ) ) < 1e-6 )
+                    return;
+                DataSet( format( "{}[{}]", point, slot ), Value( written( to ) ) );
+                changed = true;
+            };
+            move( 2, points[*mBlendPoint].mAt.x, under.x );
+            if ( secondMaybe )
+                move( 3, points[*mBlendPoint].mAt.y, under.y );
+        }
+        else if ( mBlendParameters and previewMaybe )
+        {
+            previewMaybe->SetParameter( along, under.x );
+            if ( secondMaybe )
+                previewMaybe->SetParameter( *secondMaybe, under.y );
+        }
+    }
+    else
+    {
+        mBlendPoint.reset();
+        mBlendParameters = false;
+    }
+    Shown( base + ".blend.space" );
+    for ( size_t at = 0; at < points.size(); ++at )
+    {
+        const ImVec2 place = toScreen( points[at].mAt );
+        mWhere[format( "{}.blend.space[{}]", base, at + 1 )] = vec2( place.x, place.y );
+    }
+    Hold( changed );
+
+    ImDrawList& draw = *ImGui::GetWindowDrawList();
+    const ImVec2 far( corner.x + size.x, corner.y + size.y );
+    draw.PushClipRect( corner, far, true );
+    draw.AddRectFilled( corner, far, ImGui::GetColorU32( ImGuiCol_FrameBg ), 3.0f );
+    const ImU32 dim = ImGui::GetColorU32( ImGuiCol_Border );
+    const ImVec2 zero = toScreen( vec2( 0.0f ) );
+    draw.AddLine( ImVec2( corner.x, zero.y ), ImVec2( far.x, zero.y ), dim );
+    draw.AddLine( ImVec2( zero.x, corner.y ), ImVec2( zero.x, far.y ), dim );
+    const ImU32 faint = ImGui::GetColorU32( ImGuiCol_TextDisabled );
+    draw.AddText( ImVec2( far.x - ImGui::CalcTextSize( along.c_str() ).x - 4, far.y - unit - 2 ), faint,
+                  along.c_str() );
+    if ( secondMaybe )
+        draw.AddText( ImVec2( corner.x + 4, corner.y + 2 ), faint, secondMaybe->c_str() );
+    // Where names lie already: one that would lie over another shows when its
+    // point is under the mouse.
+    vector<ImVec4> named;
+    for ( size_t at = 0; at < points.size(); ++at )
+    {
+        const ImVec2 place = toScreen( points[at].mAt );
+        const bool lit = mBlendPoint ? mBlendPoint == at : hovered and nearestMaybe == at;
+        const ImU32 color = ImGui::GetColorU32( lit ? cSet : EditorColor::cKindGraph );
+        draw.AddCircleFilled( place, 4.5f, color );
+        const f32 length = ImGui::CalcTextSize( points[at].mClip.c_str() ).x;
+        const ImVec2 name( clamp( place.x - length * 0.5f, corner.x + 2, max( far.x - length - 2, corner.x + 2 ) ),
+                           place.y - unit - 6 );
+        const bool covered = ranges::any_of( named, [&]( const ImVec4& other ) {
+            return name.x < other.z and other.x < name.x + length and name.y < other.w and other.y < name.y + unit;
+        } );
+        if ( covered and not lit )
+            continue;
+        named.emplace_back( name.x, name.y, name.x + length, name.y + unit );
+        if ( covered )
+            draw.AddRectFilled( ImVec2( name.x - 2, name.y ), ImVec2( name.x + length + 2, name.y + unit ),
+                                ImGui::GetColorU32( ImGuiCol_PopupBg ) );
+        draw.AddText( name, ImGui::GetColorU32( lit ? cSet : EditorColor::cText ), points[at].mClip.c_str() );
+    }
+    if ( previewMaybe )
+    {
+        const ImVec2 now = toScreen(
+            vec2( previewMaybe->Parameter( along ), secondMaybe ? previewMaybe->Parameter( *secondMaybe ) : 0.0f ) );
+        draw.AddCircle( now, 7.0f, ImGui::GetColorU32( EditorColor::cLive ), 0, 2.0f );
+    }
+    draw.PopClipRect();
+    if ( hovered and not ImGui::IsItemActive() )
+        ImGui::SetTooltip( previewMaybe ? "Drag a point where its clip plays whole; elsewhere, the preview's parameters"
+                                        : "Drag a point where its clip plays whole" );
+}
+
 void Inspector::GraphState( const Json& data, const string& name, GraphView& view )
 {
-    const Json& state = *TryMember( data, "states" )->TryFind( name );
-    const string base = "states." + name;
+    const Json& state = *TryMember( *TryMachine( data, view.Layer() ), "states" )->TryFind( name );
+    const string base = MachinePrefix( view.Layer() ) + "states." + name;
     if ( not TableOfFields( "state" ) )
         return;
     // Renamed when the field is left: a rename rewrites what names it.
@@ -1000,7 +1334,8 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
     if ( ImGui::IsItemDeactivatedAfterEdit() and mStateName != name and detail::NameValid( mStateName ) )
     {
         Run( "graph.rename_state", Args( { ValueField{ .mName = "state"_n, .mValue = TextValue( name ) },
-                                           ValueField{ .mName = "name"_n, .mValue = TextValue( mStateName ) } } ) );
+                                           ValueField{ .mName = "name"_n, .mValue = TextValue( mStateName ) },
+                                           ValueField{ .mName = "layer"_n, .mValue = TextValue( view.Layer() ) } } ) );
         view.Select( mStateName );
     }
 
@@ -1064,6 +1399,34 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
         const auto pointsMaybe = TryMember( *blendMaybe, "points" );
         const auto listMaybe = pointsMaybe ? pointsMaybe->TryAs<Json::Array>() : nullopt;
         const size_t count = listMaybe ? listMaybe->size() : 0;
+        // A second parameter: each point gets a value along it, or loses it.
+        RowLabel( "and" );
+        const auto secondMaybe = TryTextAt( *blendMaybe, "param_y" );
+        if ( ImGui::BeginCombo( "##and", secondMaybe ? secondMaybe->c_str() : "nothing: along one" ) )
+        {
+            const auto each = [&]( const function<void( const string& )>& change ) {
+                for ( size_t at = 0; at < count; ++at )
+                    change( format( "{}.blend.points[{}][3]", base, at + 1 ) );
+            };
+            if ( ImGui::Selectable( "nothing: along one", not secondMaybe ) and secondMaybe )
+            {
+                mPendingStep = "Blend Along One";
+                DataRemove( base + ".blend.param_y" );
+                each( [&]( const string& path ) { DataRemove( path ); } );
+            }
+            for ( const string& number : numbers )
+                if ( ImGui::Selectable( number.c_str(), secondMaybe == number ) and secondMaybe != number )
+                {
+                    mPendingStep = "Blend Along Two";
+                    if ( not secondMaybe )
+                        each( [&]( const string& path ) { DataSet( path, Value( 0.0 ) ); } );
+                    DataSet( base + ".blend.param_y", TextValue( number ) );
+                }
+            ImGui::EndCombo();
+        }
+        Shown( base + ".blend.param_y" );
+        RowLabel( "" );
+        BlendSpace( *blendMaybe, base, view );
         for ( size_t at = 0; at < count; ++at )
         {
             const auto pointMaybe = ( *listMaybe )[at].TryAs<Json::Array>();
@@ -1122,6 +1485,17 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
         }
     }
 
+    RowLabel( "Start" );
+    const auto startMaybe = TryMember( state, "start" );
+    f32 start = startMaybe and startMaybe->TryAs<f64>() ? static_cast<f32>( *startMaybe->TryAs<f64>() ) : 0.0f;
+    const bool started = ImGui::SliderFloat( "##start", &start, 0.0f, 1.0f, "%.2f" );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "The share of the clip it begins at" );
+    if ( started )
+        DataSet( base + ".start", Value( static_cast<f64>( start ) ) );
+    Shown( base + ".start" );
+    Hold( started );
+
     RowLabel( "Loop" );
     const auto loopMaybe = TryMember( state, "loop" );
     bool loop = loopMaybe and loopMaybe->TryAs<bool>() ? *loopMaybe->TryAs<bool>() : true;
@@ -1164,14 +1538,14 @@ void Inspector::GraphState( const Json& data, const string& name, GraphView& vie
     ImGui::EndTable();
 }
 
-void Inspector::GraphTransition( const Json& data, size_t index )
+void Inspector::GraphTransition( const Json& data, size_t index, const GraphView& view )
 {
-    const auto transitionsMaybe = TryMember( data, "transitions" );
+    const auto transitionsMaybe = TryMember( *TryMachine( data, view.Layer() ), "transitions" );
     const auto listMaybe = transitionsMaybe ? transitionsMaybe->TryAs<Json::Array>() : nullopt;
     if ( not listMaybe or index < 1 or index > listMaybe->size() )
         return;
     const Json& transition = ( *listMaybe )[index - 1];
-    const string base = format( "transitions[{}]", index );
+    const string base = format( "{}transitions[{}]", MachinePrefix( view.Layer() ), index );
     const string from = TryTextAt( transition, "from" ).value_or( "?" );
     const string to = TryTextAt( transition, "to" ).value_or( "?" );
     ImGui::Text( "%s  ->  %s", from == "*" ? "any state" : from.c_str(), to.c_str() );

@@ -20,6 +20,7 @@
 #include "inertialization.hpp"
 #include "ozz_assets.hpp"
 #include "pose_layers.hpp"
+#include "pose_rate.hpp"
 #include "spring_bones.hpp"
 #include <cstring>
 #include <ozz/animation/runtime/blending_job.h>
@@ -236,6 +237,13 @@ struct AnimatorRuntime
     opt<BodyJoints> mBodyJointsMaybe;
     BodyState mBody;
     string mBodyLogged;
+    // Since its last pose; and since it was last due for one, which differs by
+    // where it began: animators of one rate are not posed in one frame.
+    f32 mUnposed = 0;
+    f32 mClock = 0;
+    // Whether this frame posed it, and by how much time.
+    bool mPosed = false;
+    f32 mPosedDt = 0;
 };
 
 // Spring bones' runtime: the chains of its model, and where they swing.
@@ -321,6 +329,9 @@ string DescribeValue( const AnimationValue& value )
         return *flag ? "true" : "false";
     return format( "{}", get<f32>( value ) );
 }
+
+// A clock that needs no more to be due: a pose at the next frame.
+constexpr f32 cDue = 1e6f;
 
 class Animation final : public Module, public AnimationWorld
 {
@@ -460,6 +471,36 @@ public:
         if ( state < 0 or static_cast<size_t>( state ) >= states.size() )
             return opt<string>();
         return opt<string>( states[static_cast<size_t>( state )].mName );
+    }
+
+    opt<AnimationPlaying> TryPlaying( Entity entity ) const override
+    {
+        const auto runtimeMaybe = mWorld.GetScene().TryGet<AnimatorRuntime>( entity );
+        if ( not runtimeMaybe or not runtimeMaybe->mReady or runtimeMaybe->mState.mState < 0 )
+            return nullopt;
+        const string_view clip =
+            LeadingClip( *runtimeMaybe->mGraph.TryGet(), runtimeMaybe->mState, runtimeMaybe->mState.mParameters );
+        const ClipsAsset& clips = *runtimeMaybe->mClips.TryGet();
+        const auto foundMaybe = clips.TryFind( clip );
+        if ( not foundMaybe )
+            return nullopt;
+        return AnimationPlaying{ .mClip = string( clip ),
+                                 .mPhase = runtimeMaybe->mState.mPhase,
+                                 .mDuration = clips.mClips[*foundMaybe].mDuration };
+    }
+
+    bool TrySeek( Entity entity, f32 phase ) override
+    {
+        const auto runtimeMaybe = mWorld.GetScene().TryGet<AnimatorRuntime>( entity );
+        if ( not runtimeMaybe or not runtimeMaybe->mReady or runtimeMaybe->mState.mState < 0 )
+            return false;
+        AnimationMachineState& state = runtimeMaybe->mState;
+        state.mPhase = state.mPhaseBefore = clamp( phase, 0.0f, 1.0f );
+        state.mPlayedFrom = state.mPlayedTo = state.mPhase;
+        state.mWrapped = state.mPlayedWrapped = false;
+        // Shown at once, though the game stands.
+        runtimeMaybe->mClock = cDue;
+        return true;
     }
 
     AnimationRootMotion RootMotion( Entity entity ) const override
@@ -850,6 +891,47 @@ private:
     // Each animator's pose between the last two steps, the skeletons
     // sampled side by side on Jobs' pool; then the skin poses, then what
     // hangs on joints.
+    u32 PosedCount() const override { return mPosedCount; }
+
+    // Whether an animator is posed this frame: by the size of its last pose on
+    // the screen, the last time the world was drawn.
+    bool Due( Entity entity, AnimatorRuntime& runtime, span<const RenderEye> eyes, f32 dt ) const
+    {
+        const Scene& scene = mWorld.GetScene();
+        runtime.mUnposed += dt;
+        runtime.mClock += dt;
+        const PoseBuffers& pose = *runtime.mPose;
+        f32 interval = 0;
+        if ( not pose.mSampledOnce )
+            // The first, and from here on its own turn.
+            runtime.mClock = cDue;
+        else if ( not eyes.empty() and not scene.Get<Animator>( entity ).mEveryFrame )
+        {
+            // About its joints, and the flesh around them.
+            constexpr f32 cAround = 1.15f;
+            vec3 low = vec3( pose.mModels.front()[3] );
+            vec3 high = low;
+            for ( const mat4& joint : pose.mModels )
+            {
+                low = glm::min( low, vec3( joint[3] ) );
+                high = glm::max( high, vec3( joint[3] ) );
+            }
+            const mat4 world = ComputeWorldMatrix( scene, entity );
+            const f32 scale = max( glm::length( vec3( world[0] ) ),
+                                   max( glm::length( vec3( world[1] ) ), glm::length( vec3( world[2] ) ) ) );
+            interval = PoseInterval( eyes, vec3( world * vec4( ( low + high ) * 0.5f, 1.0f ) ),
+                                     glm::distance( low, high ) * 0.5f * cAround * scale );
+        }
+        // The frame nearest to when it is due.
+        if ( runtime.mClock + dt * 0.5f < interval )
+            return false;
+        if ( runtime.mClock >= cDue )
+            runtime.mClock = static_cast<f32>( static_cast<u32>( entity ) % 8 ) / 8.0f * ( 1.0f / 30.0f );
+        else
+            runtime.mClock = clamp( runtime.mClock - interval, 0.0f, interval * 0.5f );
+        return true;
+    }
+
     void Pose( f32 dt )
     {
         // Nothing swings on or eases while the game stands.
@@ -859,6 +941,9 @@ private:
         Scene& scene = mWorld.GetScene();
         mPosing.clear();
         mFallen.clear();
+        const auto renderMaybe = mWorld.GetServices().TryGet<RenderScene>();
+        const span<const RenderEye> eyes =
+            renderMaybe ? span<const RenderEye>( renderMaybe->mSeenFrom ) : span<const RenderEye>();
         for ( const Entity entity : scene.EntitiesWith<Animator>() )
         {
             const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( entity );
@@ -866,9 +951,17 @@ private:
                 continue;
             const auto fallenMaybe = scene.TryGet<RagdollPose>( entity );
             const bool fallen = fallenMaybe and fallenMaybe->mActive;
+            runtimeMaybe->mPosed = false;
             if ( Prepare( entity, *runtimeMaybe ) )
             {
                 PoseBuffers& pose = *runtimeMaybe->mPose;
+                // One that fell lies as its bones do, each frame, and rises at
+                // once.
+                if ( not Due( entity, *runtimeMaybe, eyes, dt ) and not fallenMaybe )
+                    continue;
+                runtimeMaybe->mPosed = true;
+                runtimeMaybe->mPosedDt = runtimeMaybe->mUnposed;
+                runtimeMaybe->mUnposed = 0;
                 if ( fallen and fallenMaybe->mPoses.size() == pose.mModels.size() )
                 {
                     pose.mModels = fallenMaybe->mPoses;
@@ -895,11 +988,14 @@ private:
             for ( u32 at = begin; at < end; ++at )
             {
                 const AnimatorRuntime& runtime = reading.Get<AnimatorRuntime>( mPosing[at] );
-                Sample( runtime, *runtime.mPose, alpha, dt );
+                Sample( runtime, *runtime.mPose, alpha, runtime.mPosedDt );
             }
         } );
         for ( const Entity entity : mPosing )
-            CorrectBody( entity, scene.Get<AnimatorRuntime>( entity ), dt );
+        {
+            AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );
+            CorrectBody( entity, runtime, runtime.mPosedDt );
+        }
         // What hangs on joints may be what a limb reaches for, and may hang
         // on that limb.
         Attach();
@@ -909,6 +1005,7 @@ private:
             Attach();
         // One that fell too: what hangs on it swings.
         mPosing.insert( mPosing.end(), mFallen.begin(), mFallen.end() );
+        mPosedCount = static_cast<u32>( mPosing.size() );
         for ( const Entity entity : mPosing )
         {
             const AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );
@@ -1044,6 +1141,18 @@ private:
         const auto animatorMaybe = scene.TryGet<AnimatorRuntime>( entity );
         if ( animatorMaybe and ( not animatorMaybe->mReady or not animatorMaybe->mPose ) )
             return;
+        // They swing when the one who wears them is posed: over what time had
+        // gone.
+        Entity wearer = entity;
+        while ( scene.Alive( wearer ) and not scene.Has<AnimatorRuntime>( wearer ) )
+            wearer = ParentOf( scene, wearer );
+        if ( const auto wearerMaybe = scene.Alive( wearer ) ? scene.TryGet<AnimatorRuntime>( wearer ) : nullopt;
+             wearerMaybe and wearerMaybe->mReady and scene.Has<SpringRuntime>( entity ) )
+        {
+            if ( not wearerMaybe->mPosed )
+                return;
+            dt = wearerMaybe->mPosedDt;
+        }
         SpringRuntime& runtime = scene.Has<SpringRuntime>( entity ) ? scene.Get<SpringRuntime>( entity )
                                                                     : scene.Add<SpringRuntime>( entity );
         const AssetId modelId = ModelOf( entity );
@@ -1143,7 +1252,8 @@ private:
                 body = ParentOf( scene, body );
             const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( body );
             // A fallen one's hands hold nothing.
-            if ( not runtimeMaybe or not runtimeMaybe->mReady or not runtimeMaybe->mPose or
+            // One not posed this frame reaches as it did.
+            if ( not runtimeMaybe or not runtimeMaybe->mReady or not runtimeMaybe->mPose or not runtimeMaybe->mPosed or
                  ranges::contains( mFallen, body ) )
                 continue;
             const ModelAsset& model = *runtimeMaybe->mModel.TryGet();
@@ -1453,6 +1563,7 @@ private:
     vector<Entity> mPosing;
     // Those a ragdoll has.
     vector<Entity> mFallen;
+    u32 mPosedCount = 0;
     // The same: a pose before the body leans.
     vector<mat4> mFeet;
     hmap<Entity, string> mAttachmentLogged;
@@ -1535,7 +1646,10 @@ ModuleType AnimationModule( AssetRegistry& assets )
                     .Field<&Animator::mGraph>( "graph",
                                                { .mTooltip = "The .anim file: its states, clips and transitions",
                                                  .mAssetKind = cAnimationGraphKind.data() } )
-                    .Field<&Animator::mSpeed>( "speed", { .mTooltip = "1 as made, 0 stands still" } );
+                    .Field<&Animator::mSpeed>( "speed", { .mTooltip = "1 as made, 0 stands still" } )
+                    .Field<&Animator::mEveryFrame>(
+                        "every_frame", { .mTooltip = "Posed each frame, though small on the screen or out of sight: "
+                                                     "where the game itself goes by its bones" } );
                 reflection.Type<BoneAttachment>( "bone_attachment" )
                     .Note( "Hangs the entity on a bone of its parent's animated model: a sword in a hand" )
                     .Field<&BoneAttachment::mBone>( "bone", { .mTooltip = "The bone's name in the model" } );

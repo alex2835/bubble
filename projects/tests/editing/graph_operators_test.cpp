@@ -250,3 +250,77 @@ TEST_CASE( "A clip's events are set whole under the clip's own name, and go with
     CHECK( f.Why( "graph.set_events", R"({ "clip": "jump", "events": [ [ 1.5, "late" ] ] })" ) ==
            "events[1]: an event is [time, name], its time a share of the clip from 0 to 1" );
 }
+
+TEST_CASE( "A layer is added, renamed, moved and taken out with where its states were drawn, one step each" )
+{
+    Fixture f;
+    REQUIRE( f.Run( "graph.add_layer", R"({ "name": "upper" })" ) );
+    REQUIRE( f.Run( "graph.add_layer" ) );
+    CHECK( f.At( "layers" ) == R"({"upper":{"states":{"none":{}}},"layer":{"states":{"none":{}}}})" );
+    CHECK( f.Why( "graph.add_layer", R"({ "name": "upper" })" ) == "name: there is a layer upper already" );
+    CHECK( f.Why( "graph.add_layer", R"({ "name": "Upper Body" })" )
+               .starts_with( "name: 'Upper Body' is not a layer's name" ) );
+    REQUIRE( f.Run( "graph.place", R"({ "state": "none", "x": 10, "y": 20, "layer": "upper" })" ) );
+    CHECK( f.At( "editor.layers.upper.states.none" ) == "[10,20]" );
+    REQUIRE( f.Run( "graph.rename_layer", R"({ "layer": "upper", "name": "arms" })" ) );
+    CHECK( f.At( "layers" ) == R"({"arms":{"states":{"none":{}}},"layer":{"states":{"none":{}}}})" );
+    CHECK( f.At( "editor.layers.arms.states.none" ) == "[10,20]" );
+    REQUIRE( f.Run( "graph.move_layer", R"({ "layer": "arms", "index": 2 })" ) );
+    CHECK( f.At( "layers" ) == R"({"layer":{"states":{"none":{}}},"arms":{"states":{"none":{}}}})" );
+    CHECK( f.Why( "graph.move_layer", R"({ "layer": "arms", "index": 3 })" ) ==
+           "index: 3 is no layer's place (places: 1 to 2)" );
+    REQUIRE( f.Run( "graph.remove_layer", R"({ "layer": "arms" })" ) );
+    CHECK( f.At( "editor.layers.arms" ) == "-" );
+    CHECK( f.Why( "graph.remove_layer", R"({ "layer": "arms" })" ) == "layer: no layer arms (layers: layer)" );
+    REQUIRE( f.Run( "graph.remove_layer", R"({ "layer": "layer" })" ) );
+    CHECK( f.At( "layers" ) == "-" );
+    REQUIRE( f.Run( "edit.undo" ) );
+    REQUIRE( f.Run( "edit.undo" ) );
+    CHECK( f.At( "editor.layers.arms.states.none" ) == "[10,20]" );
+    CHECK( f.States() == vector<string>{ "idle", "fall", "land" } );
+}
+
+TEST_CASE( "A layer's states and transitions are changed as the graph's own, which stay as they are" )
+{
+    Fixture f;
+    const string body = f.At( "states" ) + f.At( "transitions" ) + f.At( "entry" );
+    REQUIRE( f.Run( "graph.add_layer", R"({ "name": "upper" })" ) );
+    // A name the body has too: the layer's is its own.
+    REQUIRE( f.Run( "graph.add_state", R"({ "name": "fall", "x": 5, "y": 6, "layer": "upper" })" ) );
+    REQUIRE( f.Run( "graph.add_transition", R"({ "from": "*", "to": "fall", "layer": "upper" })" ) );
+    REQUIRE( f.Run( "graph.add_transition", R"({ "from": "fall", "to": "none", "layer": "upper" })" ) );
+    REQUIRE( f.Run( "data.set", R"({ "path": "layers.upper.entry", "value": "fall" })" ) );
+    REQUIRE( f.Run( "graph.rename_state", R"({ "state": "fall", "name": "swing", "layer": "upper" })" ) );
+    CHECK( f.At( "layers.upper.states" ) == R"({"none":{},"swing":{}})" );
+    CHECK( f.At( "layers.upper.entry" ) == R"("swing")" );
+    CHECK( f.At( "layers.upper.transitions" ) ==
+           R"([{"from":"*","to":"swing","exit_time":1},{"from":"swing","to":"none","exit_time":1}])" );
+    CHECK( f.At( "editor.layers.upper.states.swing" ) == "[5,6]" );
+    CHECK( f.At( "states" ) + f.At( "transitions" ) + f.At( "entry" ) == body );
+    REQUIRE( f.Run( "graph.remove_transition", R"({ "index": 2, "layer": "upper" })" ) );
+    REQUIRE( f.Run( "graph.remove_state", R"({ "state": "swing", "layer": "upper" })" ) );
+    CHECK( f.At( "layers.upper.transitions" ) == "[]" );
+    CHECK( f.At( "layers.upper.entry" ) == "-" );
+    CHECK( f.At( "states" ) + f.At( "transitions" ) + f.At( "entry" ) == body );
+    CHECK( f.Why( "graph.add_state", R"({ "layer": "lower" })" ) == "layer: no layer lower (layers: upper)" );
+    CHECK( f.Why( "graph.remove_state", R"({ "state": "idle", "layer": "upper" })" ) ==
+           "state: no state idle (states: none)" );
+}
+
+TEST_CASE( "A layer's mask is set whole under the joints' own names; none is the whole body" )
+{
+    Fixture f;
+    REQUIRE( f.Run( "graph.add_layer", R"({ "name": "upper" })" ) );
+    REQUIRE( f.Run( "graph.set_mask",
+                    R"({ "layer": "upper", "joints": [ [ "mixamorig:Spine", 1 ], [ "Left Hand", 0.5 ] ] })" ) );
+    CHECK( f.At( "layers.upper.mask" ) == R"({"mixamorig:Spine":1,"LeftHand":0.5})" );
+    const auto graphMaybe = TryParseAnimationGraph( f.Data().GetData().Write() );
+    REQUIRE_MESSAGE( graphMaybe, graphMaybe.error() );
+    CHECK( graphMaybe->mLayers[0].mMask[1].mJoint == "Left Hand" );
+    CHECK( f.Why( "graph.set_mask", R"({ "layer": "upper", "joints": [ [ "Spine", 2 ] ] })" ) ==
+           "joints[1]: a mask's joint is [name, weight], how much of it the layer takes, 0 to 1" );
+    CHECK( f.Why( "graph.set_mask", R"({ "layer": "upper", "joints": [ [ "Spine", 1 ], [ "Spine", 0 ] ] })" ) ==
+           "joints[2]: Spine is there already" );
+    REQUIRE( f.Run( "graph.set_mask", R"({ "layer": "upper", "joints": [] })" ) );
+    CHECK( f.At( "layers.upper.mask" ) == "-" );
+}

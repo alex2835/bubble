@@ -62,7 +62,7 @@ struct Ui
         mInspector = CreateScope<Inspector>( *mProject );
         Editor::SetUpImGui( AppearancePreferences{}, 1.0f );
         ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-        ImGui::GetIO().DisplaySize = ImVec2( cCanvas.x + 400, cCanvas.y );
+        ImGui::GetIO().DisplaySize = ImVec2( cCanvas.x + 800, cCanvas.y );
         for ( int frame = 0; frame < 5; ++frame )
             Frame();
     }
@@ -82,6 +82,16 @@ struct Ui
         ImGui::Begin( "Viewport", nullptr, ImGuiWindowFlags_NoDecoration );
         View().Show( Shown() );
         ImGui::End();
+        // Beside the canvas, as the editor has them.
+        if ( View().PreviewShown() )
+        {
+            ImGui::SetNextWindowPos( ImVec2( cCanvas.x + 400, 0 ) );
+            ImGui::SetNextWindowSize( ImVec2( 400, cCanvas.y ) );
+            ImGui::Begin( "Preview", nullptr, ImGuiWindowFlags_NoDecoration );
+            View().PreviewControls( Shown() );
+            View().Timeline( Shown() );
+            ImGui::End();
+        }
         ImGui::SetNextWindowPos( ImVec2( cCanvas.x, 0 ) );
         ImGui::SetNextWindowSize( ImVec2( 400, cCanvas.y ) );
         ImGui::Begin( "Inspector", nullptr, ImGuiWindowFlags_NoDecoration );
@@ -300,4 +310,144 @@ TEST_CASE( "With no game playing, the preview plays the graph on a model, its pa
     ui.View().ShowPreview( false );
     ui.Frame();
     CHECK( ui.View().LiveState().empty() );
+}
+
+TEST_CASE( "A layer is a tab of its own: its states on the canvas, edited there and in the inspector" )
+{
+    Ui ui( { { "strip.glb", test::SkinnedGlb() } } );
+    const string body = ui.At( "states" ) + ui.At( "transitions" );
+    REQUIRE( ui.View().TryTabOnScreen( "+" ) );
+    ui.Click( *ui.View().TryTabOnScreen( "+" ) );
+    ui.Frame();
+    ui.Frame();
+    CHECK( ui.At( "layers" ) == R"({"layer":{"states":{"none":{}}}})" );
+    CHECK( ui.View().Layer() == "layer" );
+    // Its one state is on the canvas, the body's are not.
+    CHECK( ui.View().TryNodeAt( "none" ) );
+    CHECK_FALSE( ui.View().TryNodeAt( "idle" ) );
+
+    ui.Click( ui.OnScreen( "none" ) );
+    CHECK( ui.View().SelectedState() == "none" );
+    const auto loopMaybe = ui.mInspector->TryWhere( "layers.layer.states.none.loop" );
+    REQUIRE( loopMaybe );
+    ui.Click( *loopMaybe );
+    CHECK( ui.At( "layers.layer.states.none" ) == R"({"loop":false})" );
+    const auto additiveMaybe = ui.mInspector->TryWhere( "layers.layer.additive" );
+    REQUIRE( additiveMaybe );
+    ui.Click( *additiveMaybe );
+    CHECK( ui.At( "layers.layer.additive" ) == "true" );
+    CHECK( ui.At( "states" ) + ui.At( "transitions" ) == body );
+
+    // Its tab, and the body's.
+    ui.Click( *ui.View().TryTabOnScreen( "" ) );
+    ui.Frame();
+    CHECK( ui.View().Layer().empty() );
+    CHECK( ui.View().TryNodeAt( "idle" ) );
+    ui.View().ShowLayer( "layer" );
+    ui.Frame();
+    ui.Frame();
+    CHECK( ui.View().Layer() == "layer" );
+    // Undone away, the body is shown again.
+    while ( ui.Data().CanUndo() )
+        REQUIRE( ui.mProject->Run( "edit.undo" ) );
+    ui.Frame();
+    ui.Frame();
+    CHECK( ui.At( "layers" ) == "-" );
+    CHECK( ui.View().Layer().empty() );
+}
+
+TEST_CASE( "A blend's point is dragged where it lies, one step; along two parameters it moves both ways" )
+{
+    Ui ui;
+    REQUIRE( ui.mProject->Run(
+        "data.set",
+        *Json::TryParse( R"({ "path": "parameters", "value": { "side": 0, "ahead": 0, "grounded": true } })" ) ) );
+    REQUIRE( ui.mProject->Run( "data.set", *Json::TryParse( R"({ "path": "states.fall.blend", "value":
+        { "param": "side", "param_y": "ahead", "points": [ [ "a", -1, -1 ], [ "b", 0, 0 ], [ "c", 1, 1 ] ] } })" ) ) );
+    ui.View().Select( "fall" );
+    ui.Frame();
+    ui.Frame();
+    const auto pointMaybe = ui.mInspector->TryWhere( "states.fall.blend.space[2]" );
+    REQUIRE( pointMaybe );
+    const vec2 from = *pointMaybe;
+    ui.MoveTo( from );
+    ui.Button( true );
+    for ( int step = 1; step <= 4; ++step )
+        ui.MoveTo( from + vec2( 6.0f, -4.0f ) * static_cast<f32>( step ) );
+    ui.Button( false );
+    ui.Frame();
+    const auto pointAt = [&]( string_view slot ) {
+        return *ui.Data()
+                    .TryAt( *FieldPath::TryParse( format( "states.fall.blend.points[2][{}]", slot ) ) )
+                    ->TryAs<f64>();
+    };
+    CHECK( pointAt( "2" ) > 0.1 );
+    // Up the picture is on along the second.
+    CHECK( pointAt( "3" ) > 0.05 );
+    REQUIRE( ui.mProject->Run( "edit.undo" ) );
+    CHECK( ui.At( "states.fall.blend.points[2]" ) == R"(["b",0,0])" );
+}
+
+TEST_CASE( "The timeline holds a clip by its time; an event is added by a double click, dragged, one step" )
+{
+    Ui ui( { { "strip.glb", test::SkinnedGlb() } } );
+    DataDocument& hero = ui.Data();
+    REQUIRE( ui.mProject->Run( "data.set", *Json::TryParse( R"({ "path": "states.fall.clip", "value": "walk" })" ) ) );
+    GraphPreview& preview = ui.View().Preview( hero );
+    ui.View().ShowPreview( true );
+    const auto play = [&]( int frames ) {
+        for ( int frame = 0; frame < frames; ++frame )
+        {
+            preview.Frame( hero, 1.0 / 60 );
+            for ( int wait = 0; wait < 5000 and ui.mProject->GetAssets().LoadingCount() > 0; ++wait )
+            {
+                ui.mProject->GetApp().GetJobs().RunMainQueue();
+                this_thread::sleep_for( chrono::milliseconds( 1 ) );
+            }
+            ui.Frame();
+        }
+    };
+    play( 10 );
+    ui.View().Select( "fall" );
+    play( 3 );
+    CHECK( ui.View().TimelineClip() == "walk" );
+
+    // Taken hold of at its middle: the clip alone stands there.
+    ui.MoveTo( ui.View().TimelineAt( 0.5f ) );
+    ui.Button( true );
+    play( 3 );
+    ui.Button( false );
+    play( 2 );
+    CHECK( preview.ClipAlone() == "walk" );
+    REQUIRE( preview.TryPlaying() );
+    CHECK( preview.TryPlaying()->mClip == "walk" );
+    CHECK( preview.TryPlaying()->mPhase == doctest::Approx( 0.5f ).epsilon( 0.02 ) );
+    CHECK( ui.At( "events" ) == "-" );
+
+    ui.MoveTo( ui.View().TimelineAt( 0.25f ) );
+    for ( int click = 0; click < 2; ++click )
+    {
+        ui.Button( true );
+        ui.Button( false );
+    }
+    play( 2 );
+    const auto time = [&] { return *hero.TryAt( *FieldPath::TryParse( "events.walk[1][1]" ) )->TryAs<f64>(); };
+    REQUIRE( ui.At( "events.walk[1][2]" ) == R"("event")" );
+    CHECK( time() == doctest::Approx( 0.25 ).epsilon( 0.02 ) );
+
+    ui.MoveTo( ui.View().TimelineAt( static_cast<f32>( time() ) ) );
+    ui.Button( true );
+    ui.MoveTo( ui.View().TimelineAt( 0.4f ) );
+    ui.MoveTo( ui.View().TimelineAt( 0.75f ) );
+    ui.Button( false );
+    play( 2 );
+    CHECK( time() == doctest::Approx( 0.75 ).epsilon( 0.02 ) );
+    REQUIRE( ui.mProject->Run( "edit.undo" ) );
+    CHECK( time() == doctest::Approx( 0.25 ).epsilon( 0.02 ) );
+
+    // The graph again, from where it was asked.
+    preview.PlayGraph();
+    play( 5 );
+    CHECK( preview.ClipAlone().empty() );
+    CHECK( preview.TryState() == "idle"s );
 }

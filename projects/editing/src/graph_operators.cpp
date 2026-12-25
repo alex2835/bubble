@@ -1,7 +1,8 @@
 // The active animation graph as its editor changes it: states added, renamed
 // and taken out with everything that names them, transitions drawn between
 // them, where each is drawn, a parameter renamed wherever it is read, a
-// clip's events. Each operator is one step of the graph's
+// clip's events; its layers, each with states of its own - "layer" says whose,
+// the graph's own when it is not given. Each operator is one step of the graph's
 // document, its changes taken back together when one of them fails.
 #include "bubble/core/name.hpp"
 #include "bubble/types/algorithm.hpp"
@@ -50,9 +51,18 @@ OptRef<const Json::Object> TryObjectAt( const DataDocument& document, string_vie
     return jsonMaybe ? jsonMaybe->TryAs<Json::Object>() : nullopt;
 }
 
-OptRef<const Json::Array> TryTransitions( const DataDocument& document )
+// Whose states an operator changes: the graph's own, or a layer's.
+struct Machine
 {
-    const auto jsonMaybe = document.GetData().TryFind( "transitions" );
+    string mLayer;
+
+    // What comes before "states" and the rest in a path.
+    string Prefix() const { return mLayer.empty() ? string() : format( "layers.{}.", mLayer ); }
+};
+
+OptRef<const Json::Array> TryTransitions( const DataDocument& document, const Machine& machine )
+{
+    const auto jsonMaybe = document.TryAt( PathOf( machine.Prefix() + "transitions" ) );
     return jsonMaybe ? jsonMaybe->TryAs<Json::Array>() : nullopt;
 }
 
@@ -64,32 +74,64 @@ bool Names( const Json& object, string_view key, string_view name )
     return textMaybe and textMaybe->TryAs<string>() and *textMaybe->TryAs<string>() == name;
 }
 
-bool HasState( const DataDocument& document, string_view name )
-{
-    const auto statesMaybe = TryObjectAt( document, "states" );
-    return statesMaybe and
-           ranges::any_of( *statesMaybe, [&]( const Json::Member& member ) { return member.mKey == name; } );
-}
-
-string StateNames( const DataDocument& document )
+string KeysAt( const DataDocument& document, string_view path )
 {
     string names;
-    if ( const auto statesMaybe = TryObjectAt( document, "states" ) )
-        for ( const Json::Member& member : *statesMaybe )
+    if ( const auto objectMaybe = TryObjectAt( document, path ) )
+        for ( const Json::Member& member : *objectMaybe )
             names += ( names.empty() ? "" : ", " ) + member.mKey;
     return names.empty() ? "none" : names;
 }
 
-Result TryNoState( const DataDocument& document, string_view name )
+bool HasLayer( const DataDocument& document, string_view name )
 {
-    if ( not HasState( document, name ) )
-        return unexpected( format( "no state {} (states: {})", name, StateNames( document ) ) );
+    const auto layersMaybe = TryObjectAt( document, "layers" );
+    return layersMaybe and
+           ranges::any_of( *layersMaybe, [&]( const Json::Member& member ) { return member.mKey == name; } );
+}
+
+Result TryNoLayer( const DataDocument& document, string_view name )
+{
+    if ( not HasLayer( document, name ) )
+        return unexpected( format( "no layer {} (layers: {})", name, KeysAt( document, "layers" ) ) );
+    return {};
+}
+
+expected<Machine, string> TryMachine( const DataDocument& document, const OperatorArgs& args )
+{
+    const auto layerMaybe = args.TryGet<Text>( "layer"_n );
+    if ( not layerMaybe or layerMaybe->View().empty() )
+        return Machine{};
+    if ( auto thereMaybe = TryNoLayer( document, layerMaybe->View() ); not thereMaybe )
+        return unexpected( format( "layer: {}", thereMaybe.error() ) );
+    return Machine{ .mLayer = layerMaybe->String() };
+}
+
+// The entry the machine names, or none: the first state's then.
+bool IsEntry( const DataDocument& document, const Machine& machine, string_view state )
+{
+    const auto entryMaybe = document.TryAt( PathOf( machine.Prefix() + "entry" ) );
+    return entryMaybe and entryMaybe->TryAs<string>() and *entryMaybe->TryAs<string>() == state;
+}
+
+bool HasState( const DataDocument& document, const Machine& machine, string_view name )
+{
+    const auto statesMaybe = TryObjectAt( document, machine.Prefix() + "states" );
+    return statesMaybe and
+           ranges::any_of( *statesMaybe, [&]( const Json::Member& member ) { return member.mKey == name; } );
+}
+
+Result TryNoState( const DataDocument& document, const Machine& machine, string_view name )
+{
+    if ( not HasState( document, machine, name ) )
+        return unexpected(
+            format( "no state {} (states: {})", name, KeysAt( document, machine.Prefix() + "states" ) ) );
     return {};
 }
 
 // A new state's name: snake_case, not "return" - where a transition goes
 // back -, and no other state's.
-Result TryNewName( const DataDocument& document, string_view name )
+Result TryNewName( const DataDocument& document, const Machine& machine, string_view name )
 {
     if ( not detail::NameValid( name ) )
         return unexpected( format( "'{}' is not a state's name: a name is snake_case - a lowercase letter, then "
@@ -97,8 +139,19 @@ Result TryNewName( const DataDocument& document, string_view name )
                                    name ) );
     if ( name == "return" )
         return unexpected( "return is where a transition goes back to, not a state's name"s );
-    if ( HasState( document, name ) )
+    if ( HasState( document, machine, name ) )
         return unexpected( format( "there is a state {} already", name ) );
+    return {};
+}
+
+Result TryNewLayer( const DataDocument& document, string_view name )
+{
+    if ( not detail::NameValid( name ) )
+        return unexpected( format( "'{}' is not a layer's name: a name is snake_case - a lowercase letter, then "
+                                   "lowercase letters, digits and _",
+                                   name ) );
+    if ( HasLayer( document, name ) )
+        return unexpected( format( "there is a layer {} already", name ) );
     return {};
 }
 
@@ -121,14 +174,20 @@ Json Point( f64 x, f64 y )
 }
 
 // Where the editor keeps where it drew a node: a state's under its name,
-// the any state's and the return's apart, as they are no states.
-string PlacePath( string_view node )
+// the any state's and the return's apart, as they are no states; a layer's
+// under the layer.
+string PlacesPrefix( const Machine& machine )
+{
+    return machine.mLayer.empty() ? string( "editor." ) : format( "editor.layers.{}.", machine.mLayer );
+}
+
+string PlacePath( const Machine& machine, string_view node )
 {
     if ( node == "*" )
-        return "editor.any";
+        return PlacesPrefix( machine ) + "any";
     if ( node == "return" )
-        return "editor.return";
-    return format( "editor.states.{}", node );
+        return PlacesPrefix( machine ) + "return";
+    return format( "{}states.{}", PlacesPrefix( machine ), node );
 }
 
 // An object with one member's name changed where it stands: the order of
@@ -145,82 +204,101 @@ Json Renamed( const Json::Object& object, string_view from, string_view to )
 Result RunAddState( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
+    const auto machineMaybe = TryMachine( document, args );
+    if ( not machineMaybe )
+        return unexpected( machineMaybe.error() );
+    const Machine& machine = *machineMaybe;
+    const string prefix = machine.Prefix();
     const auto nameMaybe = args.TryGet<Text>( "name"_n );
     const string base = nameMaybe ? nameMaybe->String() : "state";
     string name = base;
     // Left to the operator, the name is the first free one; given, it is
     // that or an error.
-    for ( int suffix = 2; not nameMaybe and HasState( document, name ); ++suffix )
+    for ( int suffix = 2; not nameMaybe and HasState( document, machine, name ); ++suffix )
         name = format( "{}_{}", base, suffix );
-    if ( auto freeMaybe = TryNewName( document, name ); not freeMaybe )
+    if ( auto freeMaybe = TryNewName( document, machine, name ); not freeMaybe )
         return unexpected( format( "name: {}", freeMaybe.error() ) );
     const f64 x = args.TryGet<f64>( "x"_n ) ? *args.TryGet<f64>( "x"_n ) : 0.0;
     const f64 y = args.TryGet<f64>( "y"_n ) ? *args.TryGet<f64>( "y"_n ) : 0.0;
     return Step( document, format( "Add State {}", name ), [&]() -> Result {
-        if ( auto setMaybe = document.TrySet( PathOf( format( "states.{}", name ) ), Json( Json::Object{} ), "" );
+        if ( auto setMaybe =
+                 document.TrySet( PathOf( format( "{}states.{}", prefix, name ) ), Json( Json::Object{} ), "" );
              not setMaybe )
             return setMaybe;
-        return document.TrySet( PathOf( PlacePath( name ) ), Point( x, y ), "" );
+        return document.TrySet( PathOf( PlacePath( machine, name ) ), Point( x, y ), "" );
     } );
 }
 
 Result RunRemoveState( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
+    const auto machineMaybe = TryMachine( document, args );
+    if ( not machineMaybe )
+        return unexpected( machineMaybe.error() );
+    const Machine& machine = *machineMaybe;
+    const string prefix = machine.Prefix();
     const string state = args.TryGet<Text>( "state"_n )->String();
-    if ( auto thereMaybe = TryNoState( document, state ); not thereMaybe )
+    if ( auto thereMaybe = TryNoState( document, machine, state ); not thereMaybe )
         return unexpected( format( "state: {}", thereMaybe.error() ) );
-    if ( TryObjectAt( document, "states" )->size() == 1 )
+    if ( TryObjectAt( document, prefix + "states" )->size() == 1 )
         return unexpected( format( "{} is the graph's only state: a graph has a state at least", state ) );
     return Step( document, format( "Remove State {}", state ), [&]() -> Result {
         // The transitions from it and to it, from the last: a position taken
         // out moves those after it. The data is looked at again after each
         // change, which may have moved it.
-        for ( size_t at = TryTransitions( document ) ? TryTransitions( document )->size() : 0; at-- > 0; )
-            if ( Names( ( *TryTransitions( document ) )[at], "from", state ) or
-                 Names( ( *TryTransitions( document ) )[at], "to", state ) )
-                if ( auto removedMaybe = document.TryRemove( PathOf( format( "transitions[{}]", at + 1 ) ), "" );
+        for ( size_t at = TryTransitions( document, machine ) ? TryTransitions( document, machine )->size() : 0;
+              at-- > 0; )
+            if ( Names( ( *TryTransitions( document, machine ) )[at], "from", state ) or
+                 Names( ( *TryTransitions( document, machine ) )[at], "to", state ) )
+                if ( auto removedMaybe =
+                         document.TryRemove( PathOf( format( "{}transitions[{}]", prefix, at + 1 ) ), "" );
                      not removedMaybe )
                     return removedMaybe;
-        if ( Names( document.GetData(), "entry", state ) )
-            if ( auto removedMaybe = document.TryRemove( PathOf( "entry" ), "" ); not removedMaybe )
+        if ( IsEntry( document, machine, state ) )
+            if ( auto removedMaybe = document.TryRemove( PathOf( prefix + "entry" ), "" ); not removedMaybe )
                 return removedMaybe;
-        if ( document.TryAt( PathOf( PlacePath( state ) ) ) )
-            if ( auto removedMaybe = document.TryRemove( PathOf( PlacePath( state ) ), "" ); not removedMaybe )
+        if ( document.TryAt( PathOf( PlacePath( machine, state ) ) ) )
+            if ( auto removedMaybe = document.TryRemove( PathOf( PlacePath( machine, state ) ), "" ); not removedMaybe )
                 return removedMaybe;
-        return document.TryRemove( PathOf( format( "states.{}", state ) ), "" );
+        return document.TryRemove( PathOf( format( "{}states.{}", prefix, state ) ), "" );
     } );
 }
 
 Result RunRenameState( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
+    const auto machineMaybe = TryMachine( document, args );
+    if ( not machineMaybe )
+        return unexpected( machineMaybe.error() );
+    const Machine& machine = *machineMaybe;
+    const string prefix = machine.Prefix();
     const string state = args.TryGet<Text>( "state"_n )->String();
     const string name = args.TryGet<Text>( "name"_n )->String();
-    if ( auto thereMaybe = TryNoState( document, state ); not thereMaybe )
+    if ( auto thereMaybe = TryNoState( document, machine, state ); not thereMaybe )
         return unexpected( format( "state: {}", thereMaybe.error() ) );
     if ( name == state )
         return {};
-    if ( auto freeMaybe = TryNewName( document, name ); not freeMaybe )
+    if ( auto freeMaybe = TryNewName( document, machine, name ); not freeMaybe )
         return unexpected( format( "name: {}", freeMaybe.error() ) );
     return Step( document, format( "Rename State {} to {}", state, name ), [&]() -> Result {
-        if ( auto setMaybe =
-                 document.TrySet( PathOf( "states" ), Renamed( *TryObjectAt( document, "states" ), state, name ), "" );
+        if ( auto setMaybe = document.TrySet( PathOf( prefix + "states" ),
+                                              Renamed( *TryObjectAt( document, prefix + "states" ), state, name ), "" );
              not setMaybe )
             return setMaybe;
-        const size_t count = TryTransitions( document ) ? TryTransitions( document )->size() : 0;
+        const size_t count = TryTransitions( document, machine ) ? TryTransitions( document, machine )->size() : 0;
         for ( size_t at = 0; at < count; ++at )
             for ( const string_view key : { "from", "to" } )
-                if ( Names( ( *TryTransitions( document ) )[at], key, state ) )
-                    if ( auto setMaybe =
-                             document.TrySet( PathOf( format( "transitions[{}].{}", at + 1, key ) ), Json( name ), "" );
+                if ( Names( ( *TryTransitions( document, machine ) )[at], key, state ) )
+                    if ( auto setMaybe = document.TrySet(
+                             PathOf( format( "{}transitions[{}].{}", prefix, at + 1, key ) ), Json( name ), "" );
                          not setMaybe )
                         return setMaybe;
-        if ( Names( document.GetData(), "entry", state ) )
-            if ( auto setMaybe = document.TrySet( PathOf( "entry" ), Json( name ), "" ); not setMaybe )
+        if ( IsEntry( document, machine, state ) )
+            if ( auto setMaybe = document.TrySet( PathOf( prefix + "entry" ), Json( name ), "" ); not setMaybe )
                 return setMaybe;
-        if ( const auto placesMaybe = TryObjectAt( document, "editor.states" ) )
-            return document.TrySet( PathOf( "editor.states" ), Renamed( *placesMaybe, state, name ), "" );
+        if ( const auto placesMaybe = TryObjectAt( document, PlacesPrefix( machine ) + "states" ) )
+            return document.TrySet( PathOf( PlacesPrefix( machine ) + "states" ), Renamed( *placesMaybe, state, name ),
+                                    "" );
         return {};
     } );
 }
@@ -377,13 +455,18 @@ Result RunSetEvents( Workspace& workspace, const OperatorArgs& args )
 Result RunAddTransition( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
+    const auto machineMaybe = TryMachine( document, args );
+    if ( not machineMaybe )
+        return unexpected( machineMaybe.error() );
+    const Machine& machine = *machineMaybe;
+    const string prefix = machine.Prefix();
     const string from = args.TryGet<Text>( "from"_n )->String();
     const string to = args.TryGet<Text>( "to"_n )->String();
     if ( from != "*" )
-        if ( auto thereMaybe = TryNoState( document, from ); not thereMaybe )
+        if ( auto thereMaybe = TryNoState( document, machine, from ); not thereMaybe )
             return unexpected( format( "from: {}", thereMaybe.error() ) );
     if ( to != "return" )
-        if ( auto thereMaybe = TryNoState( document, to ); not thereMaybe )
+        if ( auto thereMaybe = TryNoState( document, machine, to ); not thereMaybe )
             return unexpected( format( "to: {}", thereMaybe.error() ) );
     if ( from == "*" and to == "return" )
         return unexpected( "from any state there is no return: return goes back to where a state was entered from"s );
@@ -391,34 +474,154 @@ Result RunAddTransition( Workspace& workspace, const OperatorArgs& args )
                                    Json::Member{ .mKey = "to", .mValue = Json( to ) },
                                    Json::Member{ .mKey = "exit_time", .mValue = Json( cDrawnExitTime ) } } );
     const string label = format( "Add Transition {} to {}", from, to );
-    if ( const auto transitionsMaybe = TryTransitions( document ) )
-        return document.TrySet( PathOf( format( "transitions[{}]", transitionsMaybe->size() + 1 ) ),
+    if ( const auto transitionsMaybe = TryTransitions( document, machine ) )
+        return document.TrySet( PathOf( format( "{}transitions[{}]", prefix, transitionsMaybe->size() + 1 ) ),
                                 std::move( transition ), label );
-    return document.TrySet( PathOf( "transitions" ), Json( Json::Array{ std::move( transition ) } ), label );
+    return document.TrySet( PathOf( prefix + "transitions" ), Json( Json::Array{ std::move( transition ) } ), label );
 }
 
 Result RunRemoveTransition( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
+    const auto machineMaybe = TryMachine( document, args );
+    if ( not machineMaybe )
+        return unexpected( machineMaybe.error() );
+    const Machine& machine = *machineMaybe;
+    const string prefix = machine.Prefix();
     const f64 index = *args.TryGet<f64>( "index"_n );
-    const auto transitionsMaybe = TryTransitions( document );
+    const auto transitionsMaybe = TryTransitions( document, machine );
     const size_t count = transitionsMaybe ? transitionsMaybe->size() : 0;
     if ( index < 1 or index > static_cast<f64>( count ) or index != static_cast<f64>( static_cast<size_t>( index ) ) )
         return unexpected( format( "index: {} is no transition's (transitions: 1 to {})", index, count ) );
-    return document.TryRemove( PathOf( format( "transitions[{}]", static_cast<size_t>( index ) ) ),
+    return document.TryRemove( PathOf( format( "{}transitions[{}]", prefix, static_cast<size_t>( index ) ) ),
                                format( "Remove Transition {}", static_cast<size_t>( index ) ) );
 }
 
 Result RunPlace( Workspace& workspace, const OperatorArgs& args )
 {
     DataDocument& document = Graph( workspace );
+    const auto machineMaybe = TryMachine( document, args );
+    if ( not machineMaybe )
+        return unexpected( machineMaybe.error() );
+    const Machine& machine = *machineMaybe;
+    const string prefix = machine.Prefix();
     const string node = args.TryGet<Text>( "state"_n )->String();
     if ( node != "*" and node != "return" )
-        if ( auto thereMaybe = TryNoState( document, node ); not thereMaybe )
+        if ( auto thereMaybe = TryNoState( document, machine, node ); not thereMaybe )
             return unexpected( format( "state: {}", thereMaybe.error() ) );
-    return document.TrySet( PathOf( PlacePath( node ) ),
+    return document.TrySet( PathOf( PlacePath( machine, node ) ),
                             Point( *args.TryGet<f64>( "x"_n ), *args.TryGet<f64>( "y"_n ) ),
                             format( "Move {}", node ) );
+}
+
+// A new layer over the others, lying still: it plays nothing until its
+// states are given clips.
+Result RunAddLayer( Workspace& workspace, const OperatorArgs& args )
+{
+    DataDocument& document = Graph( workspace );
+    const auto nameMaybe = args.TryGet<Text>( "name"_n );
+    const string base = nameMaybe ? nameMaybe->String() : "layer";
+    string name = base;
+    for ( int suffix = 2; not nameMaybe and HasLayer( document, name ); ++suffix )
+        name = format( "{}_{}", base, suffix );
+    if ( auto freeMaybe = TryNewLayer( document, name ); not freeMaybe )
+        return unexpected( format( "name: {}", freeMaybe.error() ) );
+    Json layer( Json::Object{ Json::Member{
+        .mKey = "states",
+        .mValue = Json( Json::Object{ Json::Member{ .mKey = "none", .mValue = Json( Json::Object{} ) } } ) } } );
+    return document.TrySet( PathOf( format( "layers.{}", name ) ), std::move( layer ), format( "Add Layer {}", name ) );
+}
+
+Result RunRemoveLayer( Workspace& workspace, const OperatorArgs& args )
+{
+    DataDocument& document = Graph( workspace );
+    const string layer = args.TryGet<Text>( "layer"_n )->String();
+    if ( auto thereMaybe = TryNoLayer( document, layer ); not thereMaybe )
+        return unexpected( format( "layer: {}", thereMaybe.error() ) );
+    return Step( document, format( "Remove Layer {}", layer ), [&]() -> Result {
+        const string places = format( "editor.layers.{}", layer );
+        if ( document.TryAt( PathOf( places ) ) )
+            if ( auto removedMaybe = document.TryRemove( PathOf( places ), "" ); not removedMaybe )
+                return removedMaybe;
+        // The last takes "layers" with it.
+        const bool last = TryObjectAt( document, "layers" )->size() == 1;
+        return document.TryRemove( PathOf( last ? string( "layers" ) : format( "layers.{}", layer ) ), "" );
+    } );
+}
+
+Result RunRenameLayer( Workspace& workspace, const OperatorArgs& args )
+{
+    DataDocument& document = Graph( workspace );
+    const string layer = args.TryGet<Text>( "layer"_n )->String();
+    const string name = args.TryGet<Text>( "name"_n )->String();
+    if ( auto thereMaybe = TryNoLayer( document, layer ); not thereMaybe )
+        return unexpected( format( "layer: {}", thereMaybe.error() ) );
+    if ( name == layer )
+        return {};
+    if ( auto freeMaybe = TryNewLayer( document, name ); not freeMaybe )
+        return unexpected( format( "name: {}", freeMaybe.error() ) );
+    return Step( document, format( "Rename Layer {} to {}", layer, name ), [&]() -> Result {
+        for ( const string_view path : { "layers", "editor.layers" } )
+            if ( const auto layersMaybe = TryObjectAt( document, path ) )
+                if ( auto setMaybe = document.TrySet( PathOf( path ), Renamed( *layersMaybe, layer, name ), "" );
+                     not setMaybe )
+                    return setMaybe;
+        return {};
+    } );
+}
+
+// Layers lie one on another in the file's order: the last is on top.
+Result RunMoveLayer( Workspace& workspace, const OperatorArgs& args )
+{
+    DataDocument& document = Graph( workspace );
+    const string layer = args.TryGet<Text>( "layer"_n )->String();
+    if ( auto thereMaybe = TryNoLayer( document, layer ); not thereMaybe )
+        return unexpected( format( "layer: {}", thereMaybe.error() ) );
+    Json::Object layers = *TryObjectAt( document, "layers" );
+    const f64 index = *args.TryGet<f64>( "index"_n );
+    if ( index < 1 or index > static_cast<f64>( layers.size() ) or
+         index != static_cast<f64>( static_cast<size_t>( index ) ) )
+        return unexpected( format( "index: {} is no layer's place (places: 1 to {})", index, layers.size() ) );
+    const auto found = ranges::find( layers, layer, &Json::Member::mKey );
+    if ( static_cast<size_t>( found - layers.begin() ) + 1 == static_cast<size_t>( index ) )
+        return {};
+    Json::Member moved = std::move( *found );
+    layers.erase( found );
+    layers.insert( layers.begin() + ( static_cast<ptrdiff_t>( index ) - 1 ), std::move( moved ) );
+    return document.TrySet( PathOf( "layers" ), Json( std::move( layers ) ), format( "Move Layer {}", layer ) );
+}
+
+// A layer's mask whole: [ [joint, how much of it], ... ], kept under the
+// joints' own names - a model's, which no path reaches -; none is the whole
+// body.
+Result RunSetMask( Workspace& workspace, const OperatorArgs& args )
+{
+    DataDocument& document = Graph( workspace );
+    const string layer = args.TryGet<Text>( "layer"_n )->String();
+    if ( auto thereMaybe = TryNoLayer( document, layer ); not thereMaybe )
+        return unexpected( format( "layer: {}", thereMaybe.error() ) );
+    const Value::List& list = *args.TryGet<Value::List>( "joints"_n );
+    Json::Object mask;
+    for ( size_t at = 0; at < list.size(); ++at )
+    {
+        const auto pairMaybe = list[at].TryAs<Value::List>();
+        const auto jointMaybe = pairMaybe and pairMaybe->size() == 2 ? ( *pairMaybe )[0].TryAs<Text>() : nullopt;
+        const auto weightMaybe = pairMaybe and pairMaybe->size() == 2 ? ( *pairMaybe )[1].TryAs<f64>() : nullopt;
+        if ( not jointMaybe or jointMaybe->View().empty() or not weightMaybe or
+             not( *weightMaybe >= 0 and *weightMaybe <= 1 ) )
+            return unexpected( format(
+                "joints[{}]: a mask's joint is [name, weight], how much of it the layer takes, 0 to 1", at + 1 ) );
+        if ( ranges::contains( mask, jointMaybe->View(), &Json::Member::mKey ) )
+            return unexpected( format( "joints[{}]: {} is there already", at + 1, jointMaybe->View() ) );
+        mask.push_back( Json::Member{ .mKey = jointMaybe->String(), .mValue = Json( *weightMaybe ) } );
+    }
+    const string path = format( "layers.{}.mask", layer );
+    const string label = format( "Set Mask of {}", layer );
+    if ( not mask.empty() )
+        return document.TrySet( PathOf( path ), Json( std::move( mask ) ), label );
+    if ( document.TryAt( PathOf( path ) ) )
+        return document.TryRemove( PathOf( path ), label );
+    return {};
 }
 
 Operator GraphOperator( string id,
@@ -437,15 +640,17 @@ Operator GraphOperator( string id,
 
 void AddGraphOperators( Operators& operators )
 {
-    operators.Add(
-        GraphOperator( "graph.add_state", "Add State",
-                       { Arg( "name", ValueKind::Text ), Arg( "x", ValueKind::Number ), Arg( "y", ValueKind::Number ) },
-                       RunAddState ) );
-    operators.Add( GraphOperator( "graph.remove_state", "Remove State", { Arg( "state", ValueKind::Text, cRequired ) },
+    operators.Add( GraphOperator( "graph.add_state", "Add State",
+                                  { Arg( "name", ValueKind::Text ), Arg( "x", ValueKind::Number ),
+                                    Arg( "y", ValueKind::Number ), Arg( "layer", ValueKind::Text ) },
+                                  RunAddState ) );
+    operators.Add( GraphOperator( "graph.remove_state", "Remove State",
+                                  { Arg( "state", ValueKind::Text, cRequired ), Arg( "layer", ValueKind::Text ) },
                                   RunRemoveState ) );
-    operators.Add( GraphOperator(
-        "graph.rename_state", "Rename State",
-        { Arg( "state", ValueKind::Text, cRequired ), Arg( "name", ValueKind::Text, cRequired ) }, RunRenameState ) );
+    operators.Add( GraphOperator( "graph.rename_state", "Rename State",
+                                  { Arg( "state", ValueKind::Text, cRequired ),
+                                    Arg( "name", ValueKind::Text, cRequired ), Arg( "layer", ValueKind::Text ) },
+                                  RunRenameState ) );
     operators.Add( GraphOperator(
         "graph.set_events", "Set Events",
         { Arg( "clip", ValueKind::Text, cRequired ),
@@ -458,15 +663,34 @@ void AddGraphOperators( Operators& operators )
         GraphOperator( "graph.rename_parameter", "Rename Parameter",
                        { Arg( "parameter", ValueKind::Text, cRequired ), Arg( "name", ValueKind::Text, cRequired ) },
                        RunRenameParameter ) );
-    operators.Add( GraphOperator(
-        "graph.add_transition", "Add Transition",
-        { Arg( "from", ValueKind::Text, cRequired ), Arg( "to", ValueKind::Text, cRequired ) }, RunAddTransition ) );
+    operators.Add( GraphOperator( "graph.add_transition", "Add Transition",
+                                  { Arg( "from", ValueKind::Text, cRequired ), Arg( "to", ValueKind::Text, cRequired ),
+                                    Arg( "layer", ValueKind::Text ) },
+                                  RunAddTransition ) );
     operators.Add( GraphOperator( "graph.remove_transition", "Remove Transition",
-                                  { Arg( "index", ValueKind::Number, cRequired ) }, RunRemoveTransition ) );
+                                  { Arg( "index", ValueKind::Number, cRequired ), Arg( "layer", ValueKind::Text ) },
+                                  RunRemoveTransition ) );
     operators.Add(
         GraphOperator( "graph.place", "Move",
                        { Arg( "state", ValueKind::Text, cRequired ), Arg( "x", ValueKind::Number, cRequired ),
-                         Arg( "y", ValueKind::Number, cRequired ) },
+                         Arg( "y", ValueKind::Number, cRequired ), Arg( "layer", ValueKind::Text ) },
                        RunPlace ) );
+    operators.Add( GraphOperator( "graph.add_layer", "Add Layer", { Arg( "name", ValueKind::Text ) }, RunAddLayer ) );
+    operators.Add( GraphOperator( "graph.remove_layer", "Remove Layer", { Arg( "layer", ValueKind::Text, cRequired ) },
+                                  RunRemoveLayer ) );
+    operators.Add( GraphOperator(
+        "graph.rename_layer", "Rename Layer",
+        { Arg( "layer", ValueKind::Text, cRequired ), Arg( "name", ValueKind::Text, cRequired ) }, RunRenameLayer ) );
+    operators.Add( GraphOperator(
+        "graph.move_layer", "Move Layer",
+        { Arg( "layer", ValueKind::Text, cRequired ), Arg( "index", ValueKind::Number, cRequired ) }, RunMoveLayer ) );
+    operators.Add( GraphOperator(
+        "graph.set_mask", "Set Mask",
+        { Arg( "layer", ValueKind::Text, cRequired ),
+          // [ [joint, weight], ... ]: each a pair of a text and a number.
+          OperatorArg{ .mName = Declare( "joints" ),
+                       .mType = ValueType::ListOf( ValueType::ListOf( ValueType::Of( ValueKind::Any ) ) ),
+                       .mRequired = cRequired } },
+        RunSetMask ) );
 }
 }

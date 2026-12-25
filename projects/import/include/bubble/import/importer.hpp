@@ -60,6 +60,17 @@ struct Importer
     // first: "scripts/player.luau:3: Expected ...".
     function<expected<ImportedAsset, string>( string_view source, const Json& settings, const AssetPath& path )>
         mImport;
+    // For an importer that reads other sources of the project beside its own,
+    // its settings naming them: a model's clips from other files. Which, by
+    // the settings; they are in the cache's key by their bytes, and one that
+    // changes has the source imported again.
+    function<vector<AssetPath>( const Json& settings )> mMoreSources = {};
+    // Instead of mImport then: `more` has the bytes of each, by its path.
+    function<expected<ImportedAsset, string>( string_view source,
+                                              const Json& settings,
+                                              const AssetPath& path,
+                                              const hmap<AssetPath, string>& more )>
+        mImportWith = {};
     // What its settings are, for the editor; the importer reads them itself.
     vector<ImportSetting> mSettings = {};
 };

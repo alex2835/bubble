@@ -760,22 +760,40 @@ void Editor::AssetWindows()
                 GraphView& view = GraphViewOf( mProject, *document );
                 if ( view.PreviewShown() )
                 {
-                    // The canvas, and the graph played on a model beside it.
-                    const ImVec2 area = ImGui::GetContentRegionAvail();
+                    // The canvas, and the graph played on a model beside it,
+                    // over the parameters set by hand; the clip's time under
+                    // both, as wide as there is room.
+                    ImVec2 area = ImGui::GetContentRegionAvail();
+                    area.y = max( area.y - view.TimelineHeight(), area.y * 0.5f );
                     if ( ImGui::BeginChild( "canvas", ImVec2( area.x * 0.6f, area.y ) ) )
                         view.Show( *document );
                     ImGui::EndChild();
                     ImGui::SameLine( 0.0f, 0.0f );
-                    if ( ImGui::BeginChild( "preview", ImVec2( 0.0f, area.y ) ) )
+                    ImGui::BeginGroup();
+                    if ( ImGui::BeginChild( "preview", ImVec2( 0.0f, area.y * 0.55f ) ) )
                     {
                         if ( ClickedInWindow() )
                             workspace.Activate( *document );
-                        view.PreviewControls( *document );
                         Scope<WorldPicture>& picture = mPictures[document];
                         if ( not picture )
                             picture = CreateScope<WorldPicture>( mGpu, mRenderer );
                         picture->Show( view.Preview( *document ).Camera() );
                         mPictured.push_back( document );
+                    }
+                    ImGui::EndChild();
+                    if ( ImGui::BeginChild( "controls", ImVec2( 0.0f, area.y * 0.45f ) ) )
+                    {
+                        if ( ClickedInWindow() )
+                            workspace.Activate( *document );
+                        view.PreviewControls( *document );
+                    }
+                    ImGui::EndChild();
+                    ImGui::EndGroup();
+                    if ( ImGui::BeginChild( "time", ImVec2( 0.0f, 0.0f ) ) )
+                    {
+                        if ( ClickedInWindow() )
+                            workspace.Activate( *document );
+                        view.Timeline( *document );
                     }
                     ImGui::EndChild();
                 }

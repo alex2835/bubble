@@ -9,9 +9,12 @@
 #include "bubble/animation/animation_assets.hpp"
 #include "bubble/import/animation_graph_importer.hpp"
 #include "bubble/import/import_cache.hpp"
+#include "bubble/import/import_file.hpp"
+#include "bubble/import/project_assets.hpp"
 #include "bubble/import/script_importer.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
+#include "bubble/scene/engine_file.hpp"
 #include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_declarations.hpp"
 #include "bubble/scripts/script_module.hpp"
@@ -86,6 +89,21 @@ struct AnimationFixture
                 return Import( path, std::move( source ), importer, settings );
         FAIL( "no importer for ", path );
         return {};
+    }
+
+    // What a model of these settings says when it does not import.
+    string ErrorOfModel( string_view path, string source, string_view settings )
+    {
+        mFiles[string( path )] = std::move( source );
+        const AssetPath assetPath = *AssetPath::TryFrom( path );
+        for ( const Importer& importer : ModelImporters() )
+            if ( assetPath.Extension() == importer.mExtension )
+            {
+                const auto importedMaybe = TryImportAsset( ProjectFiles::InMemory( mFiles ), importer, assetPath,
+                                                           AssetId::Generate(), *Json::TryParse( settings ) );
+                return importedMaybe ? string() : importedMaybe.error();
+            }
+        return "no importer";
     }
 
     AssetId Strip() { return ImportModel( "models/strip.glb", SkinnedGlb() ); }
@@ -1096,3 +1114,198 @@ TEST_CASE( "A graph made again goes on from its state by name; one that lost it 
     f.Steps( world, 3 );
     CHECK( animation.TryState( strip ) == "rest"s );
 }
+
+#ifdef BUBBLE_IMPORT_MODELS
+TEST_CASE(
+    "A body small on the screen is posed less often, one out of sight seldom, and one the game goes by each frame" )
+{
+    AnimationFixture f;
+    const AssetId model = f.Strip();
+    const AssetId graph = f.Graph( "anims/bend.anim", R"({ "states": { "bend": { "clip": "bend" } } })" );
+    Scene scene;
+    const Entity near = AnimationFixture::Animated( scene, model, graph, vec3( 0, 0, -4 ), "near" );
+    const Entity far = AnimationFixture::Animated( scene, model, graph, vec3( 0, 0, -60 ), "far" );
+    const Entity behind = AnimationFixture::Animated( scene, model, graph, vec3( 0, 0, 10 ), "behind" );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    const AnimationWorld& animation = world.Get<AnimationWorld>();
+    RenderScene& drawn = world.Get<RenderScene>();
+    // A second of frames, as drawn by a camera at the origin looking along
+    // -Z, and how many times each body moved.
+    const auto count = [&]( bool looked ) {
+        array<u32, 4> posed{};
+        array<opt<mat4>, 3> before;
+        for ( u32 frame = 0; frame < 60; ++frame )
+        {
+            if ( looked )
+                drawn.mSeenFrom.push_back( RenderEye{ .mCamera = {}, .mAspect = 1.6f } );
+            f.Frames( world, 1 );
+            posed[3] += animation.PosedCount();
+            const array<Entity, 3> bodies{ near, far, behind };
+            for ( size_t body = 0; body < 3; ++body )
+            {
+                const auto jointMaybe = animation.TryJoint( bodies[body], "upper" );
+                posed[body] += jointMaybe != before[body] ? 1 : 0;
+                before[body] = jointMaybe;
+            }
+        }
+        return posed;
+    };
+    // No one looked: each frame all of them.
+    CHECK( count( false )[3] == 180 );
+
+    const array<u32, 4> looked = count( true );
+    CHECK( looked[0] >= 58 );
+    CHECK( looked[1] >= 11 );
+    CHECK( looked[1] <= 14 );
+    CHECK( looked[2] >= 9 );
+    CHECK( looked[2] <= 12 );
+    CHECK( looked[3] < 90 );
+    // And it bends as far as the clip has it by then, not slower.
+    CHECK( AngleZ( *animation.TryJoint( far, "upper" ) ) ==
+           doctest::Approx( AngleZ( *animation.TryJoint( near, "upper" ) ) ).epsilon( 0.15 ) );
+
+    world.GetScene().Get<Animator>( behind ).mEveryFrame = true;
+    CHECK( count( true )[2] >= 58 );
+}
+
+namespace
+{
+// A body of a skeleton's own names and rest: legs under the hips, the spine,
+// a neck, and arms out along `arm` - level for a T, down for an A.
+vector<RigJoint> Body( const vector<string_view>& names, vec3 arm, f32 size )
+{
+    const vec3 out = arm * 0.3f * size;
+    const vec3 other( -out.x, out.y, out.z );
+    return { { names[0], -1, vec3( 0, 1.0f, 0 ) * size },
+             { names[1], 0, vec3( 0, 0.2f, 0 ) * size },
+             { names[2], 1, vec3( 0, 0.4f, 0 ) * size },
+             { names[3], 1, vec3( 0.2f, 0.3f, 0 ) * size },
+             { names[4], 3, out },
+             { names[5], 4, out },
+             { names[6], 1, vec3( -0.2f, 0.3f, 0 ) * size },
+             { names[7], 6, other },
+             { names[8], 7, other },
+             { names[9], 0, vec3( 0.1f, 0, 0 ) * size },
+             { names[10], 9, vec3( 0, -0.5f, 0 ) * size },
+             { names[11], 10, vec3( 0, -0.5f, 0 ) * size },
+             { names[12], 0, vec3( -0.1f, 0, 0 ) * size },
+             { names[13], 12, vec3( 0, -0.5f, 0 ) * size },
+             { names[14], 13, vec3( 0, -0.5f, 0 ) * size } };
+}
+
+const vector<string_view> cMixamo{ "mixamorig:Hips",       "mixamorig:Spine",        "mixamorig:Neck",
+                                   "mixamorig:LeftArm",    "mixamorig:LeftForeArm",  "mixamorig:LeftHand",
+                                   "mixamorig:RightArm",   "mixamorig:RightForeArm", "mixamorig:RightHand",
+                                   "mixamorig:LeftUpLeg",  "mixamorig:LeftLeg",      "mixamorig:LeftFoot",
+                                   "mixamorig:RightUpLeg", "mixamorig:RightLeg",     "mixamorig:RightFoot" };
+const vector<string_view> cUnreal{ "pelvis", "spine_01",   "neck_01",    "upperarm_l", "lowerarm_l",
+                                   "hand_l", "upperarm_r", "lowerarm_r", "hand_r",     "thigh_l",
+                                   "calf_l", "foot_l",     "thigh_r",    "calf_r",     "foot_r" };
+}
+
+TEST_CASE( "A model plays clips of other files, on its own skeleton: arms where they point there, a stride as long as "
+           "its legs" )
+{
+    // Mixamo's file with no skin: a T, twice as tall; the left arm brought
+    // straight ahead, the hips half a meter on.
+    AnimationFixture f;
+    const quat ahead = glm::angleAxis( -glm::half_pi<f32>(), vec3( 0, 1, 0 ) );
+    const string wave =
+        RigGlb( Body( cMixamo, vec3( 1, 0, 0 ), 2.0f ),
+                RigClip{ .mName = "mixamo.com", .mTurns = { { 3, ahead } }, .mTravel = vec3( 0, 0, 1.0f ) }, false );
+    f.mFiles["clips/wave.glb"] = wave;
+    // Its own: an A, with Unreal's names.
+    const string body = RigGlb( Body( cUnreal, glm::normalize( vec3( 1, -1, 0 ) ), 1.0f ) );
+    const AssetId model = f.ImportModel(
+        "models/body.glb", body,
+        R"({ "clips_from": [ { "asset": "0123456789abcdef0123456789abcdef", "path": "clips/wave.glb" } ] })" );
+    CHECK( ClipNames( f.mFiles.at( ImportedPath( model, cClipsKind ).String() ) ) ==
+           vector<string>{ "stand", "wave" } );
+
+    const AssetId graph = f.Graph( "wave.anim", R"({ "states": { "wave": { "clip": "wave", "loop": false } } })" );
+    Scene scene;
+    const Entity entity = AnimationFixture::Animated( scene, model, graph );
+    World world( f.mApp, std::move( scene ) );
+    f.Settle( world );
+    f.Steps( world, 90 );
+    const AnimationWorld& animation = world.Get<AnimationWorld>();
+    const auto at = [&]( string_view joint ) { return vec3( ( *animation.TryJoint( entity, joint ) )[3] ); };
+    // Straight ahead, though it rests down and out; the other out to the
+    // side, as the T has it.
+    const vec3 left = glm::normalize( at( "hand_l" ) - at( "upperarm_l" ) );
+    CHECK( glm::distance( left, vec3( 0, 0, 1 ) ) < 0.02f );
+    const vec3 right = glm::normalize( at( "hand_r" ) - at( "upperarm_r" ) );
+    CHECK( glm::distance( right, vec3( -1, 0, 0 ) ) < 0.02f );
+    // Its own arm's length, half the travel for legs half as long.
+    CHECK( glm::distance( at( "hand_l" ), at( "upperarm_l" ) ) == doctest::Approx( 0.6f ).epsilon( 0.01 ) );
+    CHECK( at( "pelvis" ).z == doctest::Approx( 0.5f ).epsilon( 0.02 ) );
+    CHECK( at( "pelvis" ).y == doctest::Approx( 1.0f ).epsilon( 0.01 ) );
+    CHECK( glm::normalize( at( "foot_l" ) - at( "thigh_l" ) ).y < -0.999f );
+}
+
+TEST_CASE( "A clip that ends where it began keeps its hips' sway: only what goes somewhere is root motion" )
+{
+    AnimationFixture f;
+    const auto pelvisOf = [&]( string_view name, f32 travel ) {
+        const string body =
+            RigGlb( Body( cUnreal, vec3( 1, 0, 0 ), 1.0f ), RigClip{ .mTravel = vec3( travel, 0, 0 ) } );
+        const AssetId model = f.ImportModel( format( "models/{}.glb", name ), body, R"({ "root_motion": "pelvis" })" );
+        const AssetId graph = f.Graph( format( "anims/{}.anim", name ),
+                                       R"({ "states": { "stand": { "clip": "stand", "loop": false } } })" );
+        Scene scene;
+        const Entity entity = AnimationFixture::Animated( scene, model, graph );
+        World world( f.mApp, std::move( scene ) );
+        f.Settle( world );
+        f.Steps( world, 90 );
+        return ( *world.Get<AnimationWorld>().TryJoint( entity, "pelvis" ) )[3].x;
+    };
+    CHECK( pelvisOf( "sways", 0.04f ) == doctest::Approx( 0.04f ).epsilon( 0.05 ) );
+    CHECK( abs( pelvisOf( "walks", 0.8f ) ) < 0.01f );
+}
+
+TEST_CASE( "A model is imported again when a file its clips come from changes, wherever that file is now" )
+{
+    hmap<string, string> files{ { "models/body.glb", RigGlb( Body( cUnreal, vec3( 1, 0, 0 ), 1.0f ) ) },
+                                { "clips/wave.glb", RigGlb( Body( cMixamo, vec3( 1, 0, 0 ), 2.0f ),
+                                                            RigClip{ .mName = "wave" }, false ) } };
+    ProjectAssets project( ProjectFiles::InMemory( files ), Importers(), cEngineFileExtensions );
+    for ( Importer& importer : ModelImporters( project.GetCatalog() ) )
+        project.AddImporter( std::move( importer ) );
+    REQUIRE( project.TryRefresh() );
+    const AssetPath body = *AssetPath::TryFrom( "models/body.glb" );
+    const AssetId bodyId = *project.GetCatalog().TryIdOf( body );
+    const auto clips = [&] { return ClipNames( files.at( ImportedPath( bodyId, cClipsKind ).String() ) ); };
+    CHECK( clips() == vector<string>{ "stand" } );
+
+    // By its id: where the settings have it has long been left.
+    ImportFile settings{ .mId = bodyId };
+    settings.mSettings = *Json::TryParse(
+        format( R"({{ "clips_from": [ {{ "asset": "{}", "path": "old/place.glb" }} ] }})",
+                project.GetCatalog().TryIdOf( *AssetPath::TryFrom( "clips/wave.glb" ) )->ToString() ) );
+    files["models/body.glb.import"] = WriteImportFile( settings );
+    const auto namedMaybe = project.TryRefresh();
+    REQUIRE( namedMaybe );
+    CHECK( namedMaybe->mErrors.empty() );
+    CHECK( clips() == vector<string>{ "stand", "wave" } );
+
+    files["clips/wave.glb"] = RigGlb( Body( cMixamo, vec3( 1, 0, 0 ), 2.0f ), RigClip{ .mName = "salute" }, false );
+    const auto changedMaybe = project.TryRefresh();
+    REQUIRE( changedMaybe );
+    CHECK( ranges::contains( changedMaybe->mImported, body ) );
+    CHECK( clips() == vector<string>{ "stand", "salute" } );
+}
+
+TEST_CASE( "Clips of a file with no body in common are refused, the joints of both named" )
+{
+    AnimationFixture f;
+    f.mFiles["clips/crane.glb"] = RigGlb( { { "Boom", -1, vec3( 0 ) }, { "Hook", 0, vec3( 0, 1, 0 ) } }, {}, false );
+    const string error = f.ErrorOfModel(
+        "models/body.glb", RigGlb( Body( cUnreal, vec3( 1, 0, 0 ), 1.0f ) ),
+        R"({ "clips_from": [ { "asset": "0123456789abcdef0123456789abcdef", "path": "clips/crane.glb" } ] })" );
+    CAPTURE( error );
+    CHECK( error.starts_with( "models/body.glb: settings.clips_from: clips/crane.glb: its skeleton has "
+                              "no body in common with this one (its joints: ROOT, Boom, Hook, skin; this one's: "
+                              "ROOT, pelvis, " ) );
+}
+#endif

@@ -9,6 +9,86 @@
 
 namespace bubble
 {
+namespace
+{
+vector<AssetPath> ModelsWithClips( const EditorProject& project )
+{
+    vector<AssetPath> models;
+    for ( const AssetPath& path : project.GetCatalog().Paths() )
+        if ( project.Makes( path, cClipsKind ) )
+            models.push_back( path );
+    ranges::sort( models, []( const AssetPath& a, const AssetPath& b ) { return a.View() < b.View(); } );
+    return models;
+}
+
+// Every clip a graph names, its layers' too.
+void ClipsIn( const Json& part, hset<string>& clips )
+{
+    if ( const auto listMaybe = part.TryAs<Json::Array>() )
+        for ( const Json& element : *listMaybe )
+            ClipsIn( element, clips );
+    const auto objectMaybe = part.TryAs<Json::Object>();
+    if ( not objectMaybe )
+        return;
+    for ( const Json::Member& member : *objectMaybe )
+    {
+        const auto pointsMaybe = member.mKey == "points" ? member.mValue.TryAs<Json::Array>() : nullopt;
+        if ( const auto clipMaybe = member.mKey == "clip" ? member.mValue.TryAs<string>() : nullopt )
+            clips.insert( *clipMaybe );
+        else if ( not pointsMaybe )
+            ClipsIn( member.mValue, clips );
+        else
+            for ( const Json& point : *pointsMaybe )
+                if ( const auto partsMaybe = point.TryAs<Json::Array>(); partsMaybe and not partsMaybe->empty() )
+                    if ( const auto nameMaybe = partsMaybe->front().TryAs<string>() )
+                        clips.insert( *nameMaybe );
+    }
+}
+
+// The model that has most of a graph's clips, the first by path of those alike.
+opt<AssetPath> TryFitting( const EditorProject& project, const DataDocument& graph )
+{
+    hset<string> wanted;
+    ClipsIn( graph.GetData(), wanted );
+    opt<AssetPath> bestMaybe;
+    i64 most = -1;
+    for ( const AssetPath& path : ModelsWithClips( project ) )
+    {
+        const vector<string> clips = project.ClipNames( path );
+        const i64 has = ranges::count_if( clips, [&]( const string& clip ) { return wanted.contains( clip ); } );
+        if ( has <= most )
+            continue;
+        most = has;
+        bestMaybe = path;
+    }
+    return bestMaybe;
+}
+
+// Which entity of the scene shown it is.
+opt<Entity> TryPlayer( const EditorProject& project, const DataDocument& graph )
+{
+    const auto graphIdMaybe = project.GetCatalog().TryIdOf( graph.GetPath() );
+    const auto shownMaybe = project.GetWorkspace().TryShownScene();
+    if ( not graphIdMaybe or not shownMaybe )
+        return nullopt;
+    const Scene& scene = shownMaybe->GetScene();
+    for ( const Entity entity : scene.EntitiesWith<Animator>() )
+        if ( const auto modelMaybe = scene.TryGet<Model>( entity );
+             modelMaybe and scene.Get<Animator>( entity ).mGraph == *graphIdMaybe and
+             project.GetCatalog().TryPathOf( modelMaybe->mAsset ) )
+            return entity;
+    return nullopt;
+}
+}
+
+opt<AssetId> TryGraphModel( const EditorProject& project, const DataDocument& graph )
+{
+    if ( const auto entityMaybe = TryPlayer( project, graph ) )
+        return project.GetWorkspace().TryShownScene()->GetScene().Get<Model>( *entityMaybe ).mAsset;
+    const auto fittingMaybe = TryFitting( project, graph );
+    return fittingMaybe ? project.GetCatalog().TryIdOf( *fittingMaybe ) : nullopt;
+}
+
 GraphPreview::GraphPreview( EditorProject& project, const DataDocument& document ) : mProject( project )
 {
     // In the registry before the world loads it: the rest pose until the
@@ -29,12 +109,7 @@ GraphPreview::GraphPreview( EditorProject& project, const DataDocument& document
 
 vector<AssetPath> GraphPreview::Models() const
 {
-    vector<AssetPath> models;
-    for ( const AssetPath& path : mProject.GetCatalog().Paths() )
-        if ( mProject.Makes( path, cClipsKind ) )
-            models.push_back( path );
-    ranges::sort( models, []( const AssetPath& a, const AssetPath& b ) { return a.View() < b.View(); } );
-    return models;
+    return ModelsWithClips( mProject );
 }
 
 OptRef<const AssetPath> GraphPreview::TryModel() const
@@ -45,27 +120,17 @@ OptRef<const AssetPath> GraphPreview::TryModel() const
 void GraphPreview::PickModel( const DataDocument& document )
 {
     // As the scene shown has it: the model, and its materials with it.
-    if ( const auto graphIdMaybe = mProject.GetCatalog().TryIdOf( document.GetPath() ) )
-        if ( const auto shownMaybe = mProject.GetWorkspace().TryShownScene() )
-        {
-            const Scene& scene = shownMaybe->GetScene();
-            for ( const Entity entity : scene.EntitiesWith<Animator>() )
-            {
-                const auto modelMaybe = scene.TryGet<Model>( entity );
-                if ( scene.Get<Animator>( entity ).mGraph != *graphIdMaybe or not modelMaybe )
-                    continue;
-                if ( const auto pathMaybe = mProject.GetCatalog().TryPathOf( modelMaybe->mAsset ) )
-                {
-                    mModelMaybe = *pathMaybe;
-                    Scene& own = mWorld->GetScene();
-                    own.Add<Model>( mSubject, *modelMaybe );
-                    own.Add<Animator>( mSubject, Animator{ .mGraph = mGraphId, .mSpeed = 1 } );
-                    return;
-                }
-            }
-        }
-    if ( const vector<AssetPath> models = Models(); not models.empty() )
-        SetModel( models.front() );
+    if ( const auto entityMaybe = TryPlayer( mProject, document ) )
+    {
+        const Model& model = mProject.GetWorkspace().TryShownScene()->GetScene().Get<Model>( *entityMaybe );
+        mModelMaybe = *mProject.GetCatalog().TryPathOf( model.mAsset );
+        Scene& own = mWorld->GetScene();
+        own.Add<Model>( mSubject, model );
+        own.Add<Animator>( mSubject, Animator{ .mGraph = mGraphId, .mSpeed = 1 } );
+        return;
+    }
+    if ( const auto fittingMaybe = TryFitting( mProject, document ) )
+        SetModel( *fittingMaybe );
 }
 
 void GraphPreview::SetModel( const AssetPath& path )
@@ -104,9 +169,51 @@ opt<string> GraphPreview::TryState() const
     return const_cast<World&>( *mWorld ).Get<AnimationWorld>().TryState( mSubject );
 }
 
+opt<string> GraphPreview::TryLayerState( const string& layer ) const
+{
+    return const_cast<World&>( *mWorld ).Get<AnimationWorld>().TryLayerState( mSubject, layer ).value_or( nullopt );
+}
+
+opt<AnimationPlaying> GraphPreview::TryPlaying() const
+{
+    return const_cast<World&>( *mWorld ).Get<AnimationWorld>().TryPlaying( mSubject );
+}
+
+void GraphPreview::HoldClip( const string& clip, f32 phase )
+{
+    PlayClip( clip );
+    mHeldMaybe = phase;
+}
+
+void GraphPreview::PlayClip( const string& clip )
+{
+    mHeldMaybe.reset();
+    if ( mClip == clip )
+        return;
+    mClip = clip;
+    // Named alike whatever clip it plays: held, the next one stands at the
+    // same share.
+    AnimationGraph alone;
+    AnimationState state;
+    state.mName = "clip";
+    state.mClip = clip;
+    alone.mStates.push_back( std::move( state ) );
+    mGraph = mProject.GetAssets().Set<AnimationGraph>( mGraphId, std::move( alone ) );
+}
+
+void GraphPreview::PlayGraph()
+{
+    if ( mClip.empty() )
+        return;
+    mClip.clear();
+    mHeldMaybe.reset();
+    // Read from the document again.
+    mShownVersion = ~u64( 0 );
+}
+
 void GraphPreview::Frame( const DataDocument& document, f64 elapsed )
 {
-    if ( document.Version() != mShownVersion )
+    if ( document.Version() != mShownVersion and mClip.empty() )
     {
         mShownVersion = document.Version();
         auto graphMaybe = TryParseAnimationGraph( document.GetData().Write() );
@@ -135,6 +242,11 @@ void GraphPreview::Frame( const DataDocument& document, f64 elapsed )
     for ( const string& trigger : mTriggers )
         (void)animation.TryTrigger( mSubject, trigger );
     mTriggers.clear();
+    Scene& scene = mWorld->GetScene();
+    if ( scene.Has<Animator>( mSubject ) )
+        scene.Get<Animator>( mSubject ).mSpeed = mHeldMaybe ? 0.0f : 1.0f;
+    if ( mHeldMaybe )
+        animation.TrySeek( mSubject, *mHeldMaybe );
     mWorld->Frame( elapsed );
 
     // Framed on the model once it has come.

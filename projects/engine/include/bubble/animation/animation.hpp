@@ -22,6 +22,9 @@ struct Animator
     AssetId mGraph;
     // How fast it all plays: 1 as made, 0 standing.
     f32 mSpeed = 1;
+    // Posed each frame, however small on the screen: where the game itself
+    // goes by its joints.
+    bool mEveryFrame = false;
 };
 
 // Hangs its entity on a joint of its parent's animated model - a sword in a
@@ -128,6 +131,13 @@ struct SpringBones
     bool mCollides = true;
 };
 
+struct AnimationPlaying
+{
+    string mClip;
+    f32 mPhase = 0;
+    f32 mDuration = 0;
+};
+
 // How fast the state an animator plays moves its entity, as its clips' root
 // went in the last step: in the world, metres a second, and turning about
 // the up axis, radians a second. Nothing for a state without root motion.
@@ -156,11 +166,21 @@ public:
     // The same of a layer of its graph. The error says there is no such
     // layer, and the ones there are.
     virtual expected<opt<string>, string> TryLayerState( Entity entity, string_view layer ) const = 0;
+    // The clip it plays now - of a blend, the one with most weight -, how far
+    // through it is and its length in seconds; nothing while it plays none.
+    virtual opt<AnimationPlaying> TryPlaying( Entity entity ) const = 0;
+    // The state it plays put at a share of its clip, 0 to 1, and no events of
+    // what lay between: an editor's hand on the clip's time. False before the
+    // animator plays.
+    virtual bool TrySeek( Entity entity, f32 phase ) = 0;
     // Nothing for an entity with no animator.
     virtual AnimationRootMotion RootMotion( Entity entity ) const = 0;
     // Where a joint is this frame, in the space of the model; nothing before
     // the animator plays, or for a joint its skeleton lacks.
     virtual opt<mat4> TryJoint( Entity entity, string_view joint ) const = 0;
+    // How many bodies the last frame posed: those small on the screen or out
+    // of sight are posed less often.
+    virtual u32 PosedCount() const = 0;
     // A blow at a point in the world, for its flinch: an impulse in N s, a
     // fist's about 40. False with no flinch, or before the animator plays.
     virtual bool TryFlinch( Entity entity, vec3 point, vec3 impulse ) = 0;
@@ -172,7 +192,8 @@ public:
 // animator eases out of how it lay. The graph's logic -
 // clips' time, transitions, events - goes on each fixed step, in
 // Phase::Physics; poses are sampled each frame between the last two steps,
-// in Phase::Animation, the models' skin poses (SkinPose) and attached
+// in Phase::Animation - fewer a second for a body small on the screen or out
+// of sight, as the last picture had it -, the models' skin poses (SkinPose) and attached
 // entities' places (ParentOffset) written for what comes after.
 ModuleType AnimationModule( AssetRegistry& assets );
 }
