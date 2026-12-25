@@ -720,6 +720,7 @@ public:
         mPartOf.clear();
         mCharacters.clear();
         mWaiting.clear();
+        mAwaited.clear();
         mInside.clear();
         mRestoringState.reset();
         mKeptIds.clear();
@@ -844,7 +845,7 @@ public:
     {
         const auto bodyMaybe = TryMovingBody( entity );
         if ( not bodyMaybe )
-            return nullopt;
+            return Awaited( entity ) ? opt<vec3>( mAwaited[entity].mVelocity ) : nullopt;
         return FromJolt( mSystem.GetBodyInterface().GetLinearVelocity( *bodyMaybe ) );
     }
 
@@ -853,14 +854,18 @@ public:
         const auto bodyMaybe = TryMovingBody( entity );
         if ( bodyMaybe )
             mSystem.GetBodyInterface().SetLinearVelocity( *bodyMaybe, ToJolt( velocity ) );
-        return bodyMaybe.has_value();
+        else if ( Awaited( entity ) )
+            mAwaited[entity].mVelocity = velocity;
+        else
+            return false;
+        return true;
     }
 
     opt<vec3> TryAngularVelocity( Entity entity ) override
     {
         const auto bodyMaybe = TryMovingBody( entity );
         if ( not bodyMaybe )
-            return nullopt;
+            return Awaited( entity ) ? opt<vec3>( mAwaited[entity].mAngular ) : nullopt;
         return FromJolt( mSystem.GetBodyInterface().GetAngularVelocity( *bodyMaybe ) );
     }
 
@@ -869,7 +874,11 @@ public:
         const auto bodyMaybe = TryMovingBody( entity );
         if ( bodyMaybe )
             mSystem.GetBodyInterface().SetAngularVelocity( *bodyMaybe, ToJolt( velocity ) );
-        return bodyMaybe.has_value();
+        else if ( Awaited( entity ) )
+            mAwaited[entity].mAngular = velocity;
+        else
+            return false;
+        return true;
     }
 
     bool TryAddImpulse( Entity entity, vec3 impulse ) override
@@ -877,7 +886,11 @@ public:
         const auto bodyMaybe = TryMovingBody( entity );
         if ( bodyMaybe )
             mSystem.GetBodyInterface().AddImpulse( *bodyMaybe, ToJolt( impulse ) );
-        return bodyMaybe.has_value();
+        else if ( Awaited( entity ) )
+            mAwaited[entity].mVelocity += impulse / max( mWorld.GetScene().Get<RigidBody>( entity ).mMass, 1e-3f );
+        else
+            return false;
+        return true;
     }
 
     bool TryAddForce( Entity entity, vec3 force ) override
@@ -885,7 +898,8 @@ public:
         const auto bodyMaybe = TryMovingBody( entity );
         if ( bodyMaybe )
             mSystem.GetBodyInterface().AddForce( *bodyMaybe, ToJolt( force ) );
-        return bodyMaybe.has_value();
+        // Of one step alone: there is none yet to push in.
+        return bodyMaybe or Awaited( entity );
     }
 
     opt<CharacterState> TryCharacter( Entity entity ) override
@@ -1028,6 +1042,15 @@ private:
         BuildDirty();
     }
 
+    // Whether it is a body that moves, once the model of its collider is in:
+    // who spawned it throws it at once, and need not know of that.
+    bool Awaited( Entity entity ) const
+    {
+        const auto bodyMaybe =
+            mWaiting.contains( entity ) ? mWorld.GetScene().TryGet<RigidBody>( entity ) : OptRef<const RigidBody>();
+        return bodyMaybe and not bodyMaybe->mKinematic;
+    }
+
     void BuildNow()
     {
         const ScopedFlag building( mBuilding );
@@ -1118,6 +1141,8 @@ private:
                 mSystem.GetBodyInterface().SetAngularVelocity( bodyId, ToJolt( angular ) );
             }
         }
+        if ( not mWaiting.contains( entity ) )
+            mAwaited.erase( entity );
     }
 
     void RemoveBody( Entity entity )
@@ -2239,7 +2264,10 @@ private:
                 failed.push_back( entity );
             }
         for ( const Entity entity : failed )
+        {
             mWaiting.erase( entity );
+            mAwaited.erase( entity );
+        }
         BuildDirty();
 
         Scene& scene = mWorld.GetScene();
@@ -2466,6 +2494,13 @@ private:
     hmap<Entity, vector<Entity>> mInside;
     // Colliders whose models load.
     hmap<Entity, AssetRef<ModelAsset>> mWaiting;
+    // What such a body was told meanwhile: it is made with it.
+    struct Motion
+    {
+        vec3 mVelocity{ 0.0f };
+        vec3 mAngular{ 0.0f };
+    };
+    hmap<Entity, Motion> mAwaited;
     TerrainWatch mTerrains;
     ScatterWatch mScatters;
     // The colliders that are parts of a body, and whose: a part's change or

@@ -107,6 +107,34 @@ TEST_CASE( "A part changed or moved makes its body again; a rigid_body taken awa
     CHECK( standingMaybe->mEntity == left );
 }
 
+TEST_CASE( "A body whose collider's model still loads remembers how it is thrown, and flies so once it is in" )
+{
+    PhysicsFixture f;
+    World world( f.mApp, Scene() );
+    Scene& scene = world.GetScene();
+    const AssetId ball = f.AddModel( "models/ball.glb", MakeSphere( 0.5f ) );
+    PhysicsWorld& physics = world.Get<PhysicsWorld>();
+    const Entity rock = f.Place( scene, "rock", Transform{ .mPosition = { 0.0f, 50.0f, 0.0f } } );
+    scene.Add<ConvexCollider>( rock, ConvexCollider{ .mModel = ball } );
+    scene.Add<RigidBody>( rock, RigidBody{ .mMass = 2.0f } );
+    // Its model is not in: no body yet, but one is on its way.
+    CHECK( physics.TryVelocity( rock ) == vec3( 0.0f ) );
+    CHECK( physics.TrySetVelocity( rock, { 3.0f, 0.0f, 0.0f } ) );
+    CHECK( physics.TryAddImpulse( rock, { 0.0f, 0.0f, 4.0f } ) );
+    CHECK( physics.TrySetAngularVelocity( rock, { 0.0f, 1.0f, 0.0f } ) );
+    CHECK( physics.TryVelocity( rock ) == vec3( 3.0f, 0.0f, 2.0f ) );
+    f.Steps( world, 30 );
+    const vec3 at = f.PositionOf( world, rock );
+    CHECK( at.x > 1.3f );
+    CHECK( at.z > 0.85f );
+    CHECK( at.y < 49.5f );
+    CHECK( physics.TryAngularVelocity( rock )->y > 0.8f );
+    // What never moves has no velocity to wait for.
+    const Entity wall = f.Place( scene, "wall", Transform{} );
+    scene.Add<ConvexCollider>( wall, ConvexCollider{ .mModel = f.AddModel( "models/wall.glb", MakeSphere( 1.0f ) ) } );
+    CHECK_FALSE( physics.TrySetVelocity( wall, vec3( 1.0f ) ) );
+}
+
 TEST_CASE(
     "A convex collider wraps a model's points and falls with its rigid_body; a mesh in a moving body is left out" )
 {

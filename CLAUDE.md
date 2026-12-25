@@ -540,7 +540,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               failing one goes beside the tests' binary); import/docs_test.cpp (docs/ against the
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
-                              descriptions, and guides in Russian by task (lighting, decals, grass, particles, physics, triggers, scripts,
+                              descriptions, and guides in Russian by task (lighting, decals, grass, particles, physics, triggers, scripts, game mechanics,
                               animation, navigation, ui, localization, player settings) with recipes
 ```
 

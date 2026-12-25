@@ -140,8 +140,9 @@ TEST_CASE( "The guides' scripts, materials and animation graphs pass a project's
     Engine engine;
     ScriptCheck check;
     check.mDeclarations = WriteScriptDeclarations(
-        engine.mApp, ScriptLabels{ .mActions = { "move_x", "move_z", "jump", "action", "throttle", "steer", "brake",
-                                                 "look_x", "look_y", "menu", "dive", "move_right", "move_forward" } } );
+        engine.mApp,
+        ScriptLabels{ .mActions = { "move_x", "move_z", "jump", "action", "throttle", "steer", "brake", "look_x",
+                                    "look_y", "menu", "dive", "move_right", "move_forward", "use", "attack" } } );
     check.mAssetOf = []( const AssetPath& ) { return *AssetId::TryParse( "9c1e0f3a5b7d4e2c8a6f1b3d5e7c9a0b" ); };
     const vector<pair<string_view, Importer>> kinds{ { "luau", ScriptImporter( std::move( check ) ) },
                                                      { "json mat", MaterialImporter() },
