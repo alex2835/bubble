@@ -137,7 +137,6 @@ public:
             Touch( entity );
             mAgents.erase( entity );
         } );
-        mAvoidance.init( cMostCircles, cMostWalls );
         world.AddStep( Phase::Physics, [this]( f32 dt ) { Step( dt ); } );
         world.GetServices().Add<NavigationWorld>( *this );
     }
@@ -309,6 +308,17 @@ private:
         // Where it would go, were it alone.
         vec3 mWanted{ 0.0f };
         f32 mRadius = 0;
+    };
+
+    // One who goes round the others: a mover by its index, where it goes, how
+    // far it looks, what walls are there, and the velocity it takes.
+    struct Avoiding
+    {
+        size_t mSelf = 0;
+        vec3 mTarget{ 0.0f };
+        f32 mSight = 0;
+        vector<NavEdge> mWalls;
+        vec3 mChosen{ 0.0f };
     };
 
     template <typename T>
@@ -591,12 +601,16 @@ private:
         {
             const auto found = mWalks.find( entity );
             if ( found == mWalks.end() or not found->second.mMesh or not found->second.mMesh->Built() or
-                 not found->second.mMesh->Contains( position ) )
+                 not found->second.mMesh->Reaches( position ) )
                 continue;
             const WalkMesh& mesh = *found->second.mMesh;
-            if ( not bestMaybe )
+            // The one it is in before one it is beside.
+            const bool within = mesh.Contains( position );
+            const bool bestWithin = bestMaybe and bestMaybe->Contains( position );
+            if ( not bestMaybe or within != bestWithin )
             {
-                bestMaybe = mesh;
+                if ( not bestMaybe or within )
+                    bestMaybe = mesh;
                 continue;
             }
             const f32 own = mesh.Settings().mRadius;
@@ -624,7 +638,8 @@ private:
 
         // Everyone's wish from where everyone is, and only then a step for
         // each: who comes first in the scene gains nothing by it.
-        vector<Mover> movers;
+        vector<Mover>& movers = mMovers;
+        movers.clear();
         for ( const Entity entity : agents )
         {
             const NavAgent& agent = scene.Get<NavAgent>( entity );
@@ -650,16 +665,42 @@ private:
                                          .mRadius = scene.Get<CharacterController>( entity ).mRadius } );
             }
 
+        // Round each other side by side on the pool: each from where all are,
+        // writing its own alone. The ground is asked first, here: Detour
+        // answers one at a time.
+        mRounds.clear();
+        for ( size_t at = 0; at < agents.size(); ++at )
+        {
+            const NavAgent& agent = scene.Get<NavAgent>( agents[at] );
+            const AgentRun& run = mAgents[agents[at]];
+            if ( not agent.mAvoid or not run.mTargetMaybe )
+                continue;
+            Avoiding& avoiding = mRounds.emplace_back( Avoiding{ .mSelf = at,
+                                                                 .mTarget = *run.mTargetMaybe,
+                                                                 .mSight = agent.mRadius * 2.0f + agent.mSpeed * 1.5f,
+                                                                 .mWalls = {} } );
+            if ( const auto meshMaybe = TryMeshAt( movers[at].mPosition, agent.mRadius ) )
+                avoiding.mWalls = meshMaybe->WallsNear( movers[at].mPosition, avoiding.mSight );
+        }
+        SortAcross( movers );
+        mWorld.GetApp().GetJobs().ParallelFor( static_cast<u32>( mRounds.size() ), 16, [&]( u32 begin, u32 end ) {
+            dtObstacleAvoidanceQuery query;
+            query.init( cMostCircles, cMostWalls );
+            for ( u32 at = begin; at < end; ++at )
+                mRounds[at].mChosen = Round( movers, mRounds[at], query );
+        } );
+        // Only now, for each looks at what the others wanted.
+        for ( const Avoiding& avoiding : mRounds )
+            movers[avoiding.mSelf].mWanted = avoiding.mChosen;
+
         for ( size_t at = 0; at < agents.size(); ++at )
         {
             const NavAgent& agent = scene.Get<NavAgent>( agents[at] );
             AgentRun& run = mAgents[agents[at]];
-            const vec3 wanted =
-                agent.mAvoid and run.mTargetMaybe ? Round( movers, at, agent, run ) : movers[at].mWanted;
-            const vec3 change = wanted - run.mVelocity;
+            const vec3 change = movers[at].mWanted - run.mVelocity;
             const f32 most = agent.mAcceleration * dt;
             const f32 much = glm::length( change );
-            run.mVelocity = much <= most ? wanted : run.mVelocity + change * ( most / much );
+            run.mVelocity = much <= most ? movers[at].mWanted : run.mVelocity + change * ( most / much );
             if ( agent.mMove )
                 TakeStep( agents[at], agent, run, movers[at].mPosition, dt, physicsMaybe );
         }
@@ -676,7 +717,9 @@ private:
         // The level's models are still coming in.
         if ( not meshMaybe and not mWaiting.empty() )
             return vec3( 0.0f );
-        if ( NeedsWay( run, position ) )
+        // Pushed or carried off every navmesh it has no way, whatever way it
+        // had.
+        if ( not meshMaybe or NeedsWay( run, position ) )
         {
             const auto pathMaybe = meshMaybe ? meshMaybe->TryFindPath( position, *run.mTargetMaybe ) : nullopt;
             if ( pathMaybe )
@@ -780,22 +823,38 @@ private:
         mWorld.GetEvents().Emit( ScriptCall{ entity, "on_arrive"_n, { reached } } );
     }
 
+    void SortAcross( const vector<Mover>& movers )
+    {
+        mAcross.clear();
+        mWidest = 0;
+        for ( size_t at = 0; at < movers.size(); ++at )
+        {
+            mAcross.emplace_back( movers[at].mPosition.x, at );
+            mWidest = max( mWidest, movers[at].mRadius );
+        }
+        ranges::sort( mAcross );
+    }
+
     // The velocity nearest the one it wants that runs into nobody soon, nor
     // off the ground.
-    vec3 Round( const vector<Mover>& movers, size_t self, const NavAgent& agent, const AgentRun& run )
+    vec3 Round( const vector<Mover>& movers, const Avoiding& avoiding, dtObstacleAvoidanceQuery& query ) const
     {
-        const Mover& own = movers[self];
-        const f32 sight = own.mRadius * 2.0f + agent.mSpeed * 1.5f;
+        const Mover& own = movers[avoiding.mSelf];
+        const f32 sight = avoiding.mSight;
+        // Those as far along X as it sees, and no others.
+        const f32 aside = sight + own.mRadius + mWidest;
+        const auto first = ranges::lower_bound( mAcross, own.mPosition.x - aside, {}, &pair<f32, size_t>::first );
+        const auto last = ranges::upper_bound( mAcross, own.mPosition.x + aside, {}, &pair<f32, size_t>::first );
         vector<pair<f32, size_t>> near;
-        for ( size_t at = 0; at < movers.size(); ++at )
+        for ( const auto& [across, at] : ranges::subrange( first, last ) )
         {
             const Mover& other = movers[at];
             const vec3 apart = other.mPosition - own.mPosition;
             const f32 reach = own.mRadius + other.mRadius;
-            if ( at == self or abs( apart.y ) > 2.0f or Flat( apart ) > sight + reach )
+            if ( at == avoiding.mSelf or abs( apart.y ) > 2.0f or Flat( apart ) > sight + reach )
                 continue;
             // Whoever stands where it goes is who it goes to.
-            if ( Flat( other.mPosition - *run.mTargetMaybe ) < reach )
+            if ( Flat( other.mPosition - avoiding.mTarget ) < reach )
                 continue;
             near.emplace_back( Flat( apart ), at );
         }
@@ -803,19 +862,15 @@ private:
             return own.mWanted;
         ranges::sort( near );
         near.resize( min( near.size(), static_cast<size_t>( cMostCircles ) ) );
-        mAvoidance.reset();
+        query.reset();
         for ( const auto& [distance, at] : near )
         {
             const Mover& other = movers[at];
-            mAvoidance.addCircle( &other.mPosition.x, other.mRadius, &other.mVelocity.x, &other.mWanted.x );
+            query.addCircle( &other.mPosition.x, other.mRadius, &other.mVelocity.x, &other.mWanted.x );
         }
-        if ( const auto meshMaybe = TryMeshAt( own.mPosition, own.mRadius ) )
-        {
-            i32 walls = 0;
-            for ( const NavEdge& wall : meshMaybe->WallsNear( own.mPosition, sight ) )
-                if ( ++walls <= cMostWalls )
-                    mAvoidance.addSegment( &wall.mFrom.x, &wall.mTo.x );
-        }
+        const span<const NavEdge> walls( avoiding.mWalls );
+        for ( const NavEdge& wall : walls.first( min( walls.size(), static_cast<size_t>( cMostWalls ) ) ) )
+            query.addSegment( &wall.mFrom.x, &wall.mTo.x );
         // Detour's crowd's own, but for looking less far ahead: a man, not a
         // tanker.
         constexpr dtObstacleAvoidanceParams cParams{ .velBias = 0.4f,
@@ -829,8 +884,8 @@ private:
                                                      .adaptiveRings = 2,
                                                      .adaptiveDepth = 5 };
         vec3 chosen( 0.0f );
-        mAvoidance.sampleVelocityAdaptive( &own.mPosition.x, own.mRadius, glm::length( own.mWanted ), &own.mVelocity.x,
-                                           &own.mWanted.x, &chosen.x, &cParams );
+        query.sampleVelocityAdaptive( &own.mPosition.x, own.mRadius, glm::length( own.mWanted ), &own.mVelocity.x,
+                                      &own.mWanted.x, &chosen.x, &cParams );
         // Those already in each other part.
         for ( const auto& [distance, at] : near )
         {
@@ -946,7 +1001,12 @@ private:
     vector<Entity> mTouched;
     hmap<Entity, ObstacleRun> mObstacles;
     hmap<Entity, AgentRun> mAgents;
-    dtObstacleAvoidanceQuery mAvoidance;
+    // A step's own, kept for their room: who moves, along X, the widest of
+    // them, and those who look for a way round the others.
+    vector<Mover> mMovers;
+    vector<pair<f32, size_t>> mAcross;
+    f32 mWidest = 0;
+    vector<Avoiding> mRounds;
     NavigationSnapshot mRestoring;
 };
 

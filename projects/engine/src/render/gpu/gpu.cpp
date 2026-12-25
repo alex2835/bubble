@@ -1,5 +1,6 @@
 #include "bubble/render/gpu/gpu.hpp"
 #include "bubble/core/log.hpp"
+#include "bubble/core/profile.hpp"
 #include "bubble/render/gpu/gpu_texture.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
@@ -468,6 +469,7 @@ expected<void, string> Gpu::TryCheckNow( const function<void()>& make )
 
 void Gpu::Submit( const GpuCommandEncoderHandle& encoder )
 {
+    BUBBLE_PROFILE_ZONE_NAMED( "Gpu: submit" );
     const GpuCommandBufferHandle commands( wgpuCommandEncoderFinish( encoder.Get(), nullptr ) );
     const WGPUCommandBuffer submitted = commands.Get();
     wgpuQueueSubmit( mQueue.Get(), 1, &submitted );

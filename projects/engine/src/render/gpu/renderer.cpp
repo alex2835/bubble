@@ -673,6 +673,7 @@ void Renderer::AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, 
 
 void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen )
 {
+    BUBBLE_PROFILE_ZONE_NAMED( "Render: shadow views" );
     mShadowViewData.clear();
     mLightShadows.assign( scene.mLights.size(), pair<u32, u32>( 0, 0 ) );
     if ( mItems.empty() )
@@ -863,6 +864,7 @@ void Renderer::DrawUi( WGPURenderPassEncoder pass, bool world, WGPURenderPipelin
 
 void Renderer::Collect( const RenderScene& scene, vec3 eye )
 {
+    BUBBLE_PROFILE_ZONE_NAMED( "Render: collect" );
     mItems.clear();
     mSkinData.clear();
     mBoundsMin = vec3( numeric_limits<f32>::max() );
@@ -1144,6 +1146,7 @@ WGPURenderPipeline Renderer::PipelineOf( const DrawCall& draw )
 
 void Renderer::Order( const vector<DrawCall>& draws, vector<u32>& order, vector<Batch>& batches, bool shadow )
 {
+    BUBBLE_PROFILE_ZONE_NAMED( "Render: order" );
     order.resize( draws.size() );
     for ( u32 draw = 0; draw < draws.size(); ++draw )
         order[draw] = draw;
@@ -1181,7 +1184,7 @@ void Renderer::Draw( RenderView& view,
                      const RenderTarget& target,
                      OptRef<const UiScene> uiMaybe )
 {
-    BUBBLE_PROFILE_ZONE();
+    BUBBLE_PROFILE_ZONE_NAMED( "Render: draw" );
     if ( target.mSize.x <= 0 or target.mSize.y <= 0 )
         return;
     scene.mSeenFrom.push_back( RenderEye{

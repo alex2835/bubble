@@ -175,6 +175,9 @@ struct PoseBuffers
     vector<ozz::math::Float4x4> mOzzModels;
     // Each joint in the model's space, as it is shown.
     vector<mat4> mModels;
+    // The ball about them all, as they were sampled last.
+    vec3 mMiddle{ 0.0f };
+    f32 mReach = 0;
     vector<JointPose> mJoints;
     vector<JointPose> mPrevious;
     vector<JointPose> mBeforePrevious;
@@ -909,18 +912,12 @@ private:
         {
             // About its joints, and the flesh around them.
             constexpr f32 cAround = 1.15f;
-            vec3 low = vec3( pose.mModels.front()[3] );
-            vec3 high = low;
-            for ( const mat4& joint : pose.mModels )
-            {
-                low = glm::min( low, vec3( joint[3] ) );
-                high = glm::max( high, vec3( joint[3] ) );
-            }
-            const mat4 world = ComputeWorldMatrix( scene, entity );
+            // Where it stood as the eyes saw it.
+            const auto stoodMaybe = scene.TryGet<WorldTransform>( entity );
+            const mat4 world = stoodMaybe ? stoodMaybe->mMatrix : ComputeWorldMatrix( scene, entity );
             const f32 scale = max( glm::length( vec3( world[0] ) ),
                                    max( glm::length( vec3( world[1] ) ), glm::length( vec3( world[2] ) ) ) );
-            interval = PoseInterval( eyes, vec3( world * vec4( ( low + high ) * 0.5f, 1.0f ) ),
-                                     glm::distance( low, high ) * 0.5f * cAround * scale );
+            interval = PoseInterval( eyes, vec3( world * vec4( pose.mMiddle, 1.0f ) ), pose.mReach * cAround * scale );
         }
         // The frame nearest to when it is due.
         if ( runtime.mClock + dt * 0.5f < interval )
@@ -930,6 +927,19 @@ private:
         else
             runtime.mClock = clamp( runtime.mClock - interval, 0.0f, interval * 0.5f );
         return true;
+    }
+
+    static void Measure( PoseBuffers& pose )
+    {
+        vec3 low( pose.mModels.front()[3] );
+        vec3 high = low;
+        for ( const mat4& joint : pose.mModels )
+        {
+            low = glm::min( low, vec3( joint[3] ) );
+            high = glm::max( high, vec3( joint[3] ) );
+        }
+        pose.mMiddle = ( low + high ) * 0.5f;
+        pose.mReach = glm::distance( low, high ) * 0.5f;
     }
 
     void Pose( f32 dt )
@@ -989,6 +999,7 @@ private:
             {
                 const AnimatorRuntime& runtime = reading.Get<AnimatorRuntime>( mPosing[at] );
                 Sample( runtime, *runtime.mPose, alpha, runtime.mPosedDt );
+                Measure( *runtime.mPose );
             }
         } );
         for ( const Entity entity : mPosing )

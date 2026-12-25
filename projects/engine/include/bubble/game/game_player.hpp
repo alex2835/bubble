@@ -39,9 +39,12 @@ struct PlayOptions
     opt<u64> mFramesMaybe;
     // The last of them written here as a PNG; empty, none.
     string mScreenshot;
+    // The profiler's zones added up, logged at the end: what a frame's time
+    // goes to, the display not waited for.
+    bool mTimings = false;
 };
 
-// --frames N and --screenshot file.png, as every program that plays a game
+// --frames N, --screenshot file.png and --timings, as every program that plays a game
 // takes them: whether the argument at `at` is one, moved past its value; the
 // error when the value is wrong.
 expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const char* const* argv, int& at );
@@ -138,5 +141,7 @@ private:
     u64 mFramesDrawn = 0;
     bool mCursorLocked = false;
     bool mFullscreen = false;
+    // Frames as fast as they come, whatever the settings say.
+    bool mUnpaced = false;
 };
 }

@@ -57,7 +57,8 @@ deps/wgsl_reflect/            our own reflection of WGSL source: structs laid ou
                               the comment on a line; the standard library only
 projects/engine/include/bubble/
     types/                    aliases (std, glm; matrix.hpp for mat4/quat), Handle/SlotMap, OptRef
-    core/                     log, profile, utf8, AssetPath, process, Name, Text, Color, Random (PCG32), Jobs (the
+    core/                     log, profile, zone_timings (the profiler's zones added up in the program, a tree by the frame:
+                              --timings), utf8, AssetPath, process, Name, Text, Color, Random (PCG32), Jobs (the
                               process's one pool on enkiTS: ParallelFor, Background, RunOnMain; the web and Jobs( 1 ):
                               the main thread alone)
     assets/                   AssetId (random, 32 hex), AssetCatalog (id <-> path), AssetRegistry (entries by id
@@ -318,7 +319,7 @@ projects/engine/include/bubble/
                               level, scripts anew, their progress lasting -, quit -, GameModule)
     game/                     what plays a project, shared by a built game, the runner and the editor: engine_setup
                               (AddEngineModules, RegisterEngineLoaders), LevelLoader (a level by id, its prefabs), GamePlayer
-                              (the window, the frame loop, a level shown once all of it loaded, the Game service's asks; --frames, --screenshot), GamePak
+                              (the window, the frame loop, a level shown once all of it loaded, the Game service's asks; --frames, --screenshot, --timings), GamePak
                               (a built game's data in one file), GameManifest (its catalog and the scripts' aliases),
                               PlayerSettings (one a process, whatever the level: language, display, quality, volumes, mouse, keys bound
                               again - Take waits for the press before the UI sees it; settings.json beside the saves, what
@@ -523,8 +524,8 @@ projects/demo/                bubble_demo, on the engine alone (never import or 
                               Platform::TrySaveFolder); a touch or click picking what it lands on;
                               `--frames N` quits after N frames, exit code 0
 projects/game/                bubble_game, on the engine alone: a built game's executable, playing the game.pak beside it;
-                              errors in a box, log.txt beside the saves; --frames, --screenshot
-projects/runner/              bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only]
+                              errors in a box, log.txt beside the saves; --frames, --screenshot, --timings
+projects/runner/              bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--import-only]
                               [--build [folder]], on the
                               engine and import, the desktop alone: a project's game run from its folder - project.bubble's
                               start level and actions, its sources imported into .bubble/imported as it starts and

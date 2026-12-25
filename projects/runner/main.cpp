@@ -1,9 +1,11 @@
-// bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only] [--build [folder]]
+// bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--import-only] [--build [folder]]
 //
 // Plays a project - its project.bubble, or the folder it is in -: its sources imported into .bubble/imported
 // as it starts and again as they change - the registry reloading them -, its
 // project.bubble's start level loaded and played with its actions. --frames
-// quits after N frames, --screenshot writes the last one as a PNG, and
+// quits after N frames, --screenshot writes the last one as a PNG, --timings
+// logs at the end what the frames' time went to, not waiting for the display -
+// with --frames, or until the window is closed -, and
 // --import-only imports and quits: .import files are written for the sources
 // that had none. --build makes the game that ships instead - its executable
 // and its data, in .bubble/game when no folder is given.
@@ -59,15 +61,16 @@ expected<Arguments, string> TryArguments( int argc, char** argv )
             // The project's file names its folder.
             arguments.mRoot = PathFromUtf8( argument );
             if ( arguments.mRoot.extension() == ".bubble" )
-                arguments.mRoot = arguments.mRoot.parent_path();
+                arguments.mRoot = arguments.mRoot.has_parent_path() ? arguments.mRoot.parent_path() : OsPath( "." );
             rooted = true;
         }
         else
             return unexpected( format( "{}: not an argument", argument ) );
     }
     if ( not rooted )
-        return unexpected( "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--import-only] "
-                           "[--build [folder]]"s );
+        return unexpected(
+            "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--import-only] "
+            "[--build [folder]]"s );
     return arguments;
 }
 

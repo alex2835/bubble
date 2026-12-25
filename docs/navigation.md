@@ -156,13 +156,48 @@ end
 Чтобы двигать агента самому, выключите `nav_agent.move`: он будет только считать
 `nav_agent.velocity`.
 
+## Рецепт: толпа
+
+Каждый человек - префаб: `transform`, `nav_agent`, `script`, а под ним ребёнком тело с
+`model` и `animator`. Скрипт на пустой сущности расставляет их по площади:
+
+```luau
+local P = props { person = asset( "prefabs/stroller.prefab" ), count = 200, half = 30 }
+type Self = typeof( P ) & { entity: entity }
+
+function on_start( self: Self )
+    start( function()
+        for index = 1, self.count do
+            local x, z = ( math.random() * 2 - 1 ) * self.half, ( math.random() * 2 - 1 ) * self.half
+            local place = navigation.nearest( self.entity.transform.position + vector.create( x, 0, z ) )
+            if place then
+                spawn( self.person, nil, place )
+            end
+            -- Не всех в одном кадре, иначе он затянется.
+            if index % 50 == 0 then
+                wait( 0 )
+            end
+        end
+    end )
+end
+```
+
+Друг друга они обходят сами. Чтобы и игрок не проходил сквозь них, дайте каждому
+`capsule_collider` и `rigid_body` с `rigid_body.kinematic`. Живая толпа - площадка «Толпа» в
+проекте `features`.
+
+Двести человек стоят около полутора миллисекунд кадра, тысяча - шесть-семь, две тысячи
+уже не успевают за 60 кадрами в секунду. Больше всего уходит на навигацию и на
+`on_update` каждого: чем он короче, тем больше людей. Сколько уходит у вас, покажет
+[`--timings`](building.md#сколько-стоит-кадр).
+
 ## Если не идёт
 
 | Что видно | Почему |
 | --- | --- |
 | Синего нет совсем | пол без коллайдера, вне коробки `navmesh.size` или с `rigid_body` |
 | Дверной проём не проходим | он уже двух `navmesh.radius`. Уменьшите `radius` или `cell` |
-| Стоит, в журнале `on no navmesh` | агент стоит не на синем |
+| Стоит, в журнале `on no navmesh` | агент стоит не на синем, или его с него столкнули |
 | Идёт сквозь ящики | у них `rigid_body`: добавьте `nav_obstacle` |
 | Коллайдер агента остался на старте | нужен `rigid_body` с `rigid_body.kinematic` или `character_controller` |
 | Идёт спиной вперёд | модель смотрит в +Z: поверните её на 180° внутри сущности |

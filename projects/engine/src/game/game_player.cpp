@@ -3,6 +3,7 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/profile.hpp"
 #include "bubble/core/utf8.hpp"
+#include "bubble/core/zone_timings.hpp"
 #include "bubble/data/png.hpp"
 #include "bubble/localization/language.hpp"
 #include "bubble/render/gpu/gpu.hpp"
@@ -53,6 +54,11 @@ RendererOptions OptionsOf( const PlayerSettings& settings )
 expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const char* const* argv, int& at )
 {
     const string_view argument( argv[at] );
+    if ( argument == "--timings" )
+    {
+        options.mTimings = true;
+        return true;
+    }
     if ( ( argument != "--frames" and argument != "--screenshot" ) or at + 1 >= argc )
         return false;
     const string_view value( argv[++at] );
@@ -259,7 +265,7 @@ void GamePlayer::ApplySettings()
     }
     if ( not mRenderer )
         return;
-    mGpu->TrySurface()->SetVsync( mSettings->Flag( "vsync" ) );
+    mGpu->TrySurface()->SetVsync( mSettings->Flag( "vsync" ) and not mUnpaced );
     const RendererOptions options = OptionsOf( *mSettings );
     const f32 scale = mSettings->Number( "render_scale" );
     if ( options.mSamples != mRenderer->Options().mSamples )
@@ -321,18 +327,26 @@ bool GamePlayer::GpuReady()
 
 void GamePlayer::Draw()
 {
+    BUBBLE_PROFILE_ZONE();
     GpuSurface& surface = *mGpu->TrySurface();
     surface.Resize( mWindow.PixelSize() );
     const RenderScene& scene = mWorld->Get<RenderScene>();
+    const auto tryAcquire = [&] {
+        BUBBLE_PROFILE_ZONE_NAMED( "Wait for the picture" );
+        return surface.TryAcquire();
+    };
     // Presenting waits for the display, which paces the loop.
     if ( not scene.mCameras.empty() )
-        if ( auto viewMaybe = surface.TryAcquire() )
+        if ( auto viewMaybe = tryAcquire() )
         {
             mRenderer->Draw(
                 *mView, scene, scene.mCameras.front(),
                 RenderTarget{ .mView = viewMaybe->Get(), .mSize = surface.Size(), .mFormat = surface.ViewFormat() },
                 mWorld->Get<UiScene>() );
-            surface.Present();
+            {
+                BUBBLE_PROFILE_ZONE_NAMED( "Present" );
+                surface.Present();
+            }
             ++mFramesDrawn;
             if ( mNext )
                 WarmNext();
@@ -385,7 +399,7 @@ bool GamePlayer::Loading( f64 elapsed )
 
 bool GamePlayer::Frame( f64 elapsed )
 {
-    BUBBLE_PROFILE_ZONE();
+    BUBBLE_PROFILE_ZONE_NAMED( "Game frame" );
     TakeInput();
     mApp.GetJobs().RunMainQueue();
     // A level's time begins as it is seen.
@@ -406,13 +420,28 @@ bool GamePlayer::Frame( f64 elapsed )
 
 expected<void, string> GamePlayer::TryPlay( const PlayOptions& options, function<void( f64 elapsed )> beforeFrame )
 {
+    // The first frames still make what the level needs: they are not what a
+    // frame costs.
+    constexpr u64 cWarm = 60;
+    constexpr f64 cWarmSeconds = 2.0;
+    f64 shown = 0;
+    opt<ZoneTimings> timingsMaybe;
+    mUnpaced = options.mTimings;
     mPlatform.Run( [&]( f64 elapsed ) {
+        if ( timingsMaybe )
+            timingsMaybe->EndFrame();
+        else if ( mFramesDrawn > 0 )
+            shown += elapsed;
+        if ( options.mTimings and not timingsMaybe and mFramesDrawn >= cWarm and shown >= cWarmSeconds )
+            timingsMaybe.emplace();
         if ( beforeFrame )
             beforeFrame( elapsed );
         return Frame( elapsed ) and not( options.mFramesMaybe and mFramesDrawn >= *options.mFramesMaybe );
     } );
     if ( not mError.empty() )
         return unexpected( mError );
+    if ( timingsMaybe )
+        LogInfo( "{}", timingsMaybe->Describe() );
     if ( options.mScreenshot.empty() )
         return {};
     const auto pictureMaybe = TryScreenshot();

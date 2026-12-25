@@ -315,4 +315,10 @@ TEST_CASE( "--frames and --screenshot are read as every program that plays takes
     CHECK( at == 5 );
     at = 6;
     CHECK( TryTakePlayOption( options, 8, arguments, at ).error() == "--frames 1x: a whole number of frames" );
+    CHECK_FALSE( options.mTimings );
+    const char* const timed[] = { "game", "--timings" };
+    at = 1;
+    CHECK( *TryTakePlayOption( options, 2, timed, at ) );
+    CHECK( at == 1 );
+    CHECK( options.mTimings );
 }

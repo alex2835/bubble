@@ -1,10 +1,11 @@
-// bubble_game [--frames N] [--screenshot file.png]
+// bubble_game [--frames N] [--screenshot file.png] [--timings]
 //
 // A built game: plays the game.pak beside it, whatever it is called. Made
 // into a game's folder by the build (bubble/import/game_build.hpp). What
 // goes wrong is shown to the player and written to log.txt where the saves
 // are. --frames quits after N frames, --screenshot writes the last one as a
-// PNG: how a build is checked, and nothing is shown then.
+// PNG, --timings logs what the frames' time went to: how a build is checked,
+// and nothing is shown then.
 #include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/core/utf8.hpp"

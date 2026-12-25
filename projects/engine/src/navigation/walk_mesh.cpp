@@ -176,6 +176,11 @@ bool WalkMesh::Contains( vec3 point ) const
     return Overlap( point, point, mSettings.mMin, mSettings.mMax );
 }
 
+bool WalkMesh::Reaches( vec3 point ) const
+{
+    return Overlap( point - Reach(), point + Reach(), mSettings.mMin, mSettings.mMax );
+}
+
 void WalkMesh::MarkDirty( vec3 min, vec3 max )
 {
     // A tile is made with a border of what is round it.

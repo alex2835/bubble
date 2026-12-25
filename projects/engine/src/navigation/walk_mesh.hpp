@@ -53,6 +53,9 @@ public:
     bool Built() const { return mBuilt; }
 
     bool Contains( vec3 point ) const;
+    // In the box, or no farther out of it than its ground is still looked for:
+    // one who walks along its edge is over it by a hair now and then.
+    bool Reaches( vec3 point ) const;
 
     // The nearest place on it within `reach` to the sides and `height` up
     // and down.

@@ -73,7 +73,7 @@ World::~World()
 
 void World::Frame( f64 elapsed )
 {
-    BUBBLE_PROFILE_ZONE();
+    BUBBLE_PROFILE_ZONE_NAMED( "World: frame" );
     if ( not( elapsed >= 0 ) )
         throw logic_error( format( "World::Frame( {} ): time goes forward", elapsed ) );
     const u32 due = mPaused or mEditing ? 0 : mClock.Advance( elapsed );
@@ -132,7 +132,7 @@ void World::PutThere( Entity entity )
 
 void World::StepOnce()
 {
-    BUBBLE_PROFILE_ZONE();
+    BUBBLE_PROFILE_ZONE_NAMED( "World: step" );
     const f32 dt = mClock.Dt();
     mStepActions = mInput.mLatchStep ? mInput.mLatchStep() : Actions();
     mInStep = true;

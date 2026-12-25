@@ -250,6 +250,45 @@ TEST_CASE( "A crowd told to the same place gathers round it and stops" )
     }
 }
 
+TEST_CASE( "An agent pushed off its navmesh: a hair over the edge it goes on, farther off it says it is lost" )
+{
+    NavigationFixture f;
+    const AssetId script = f.AddScript( "scripts/told.luau", R"(
+function on_arrive( self, reached )
+    record( reached and "there" or "not there" )
+end
+)" );
+    Scene scene;
+    // The floor goes on past the navmesh's box.
+    NavigationFixture::Ground( scene );
+    const Entity navmesh = NavigationFixture::Place( scene, "navmesh", Transform{} );
+    scene.Add<Navmesh>( navmesh, Navmesh{ .mSize = { 10.0f, 8.0f, 10.0f }, .mIgnores = {} } );
+    const Entity agent = NavigationFixture::Agent( scene, "agent", vec3( 4.5f, 0.0f, 4.0f ) );
+    scene.Add<Script>( agent, Script{ .mAsset = script, .mProps = Value( Value::Record{} ) } );
+    World world( f.mApp, std::move( scene ) );
+    NavigationWorld& navigation = world.Get<NavigationWorld>();
+    const auto put = [&]( f32 x ) {
+        world.GetScene().Get<Transform>( agent ).mPosition.x = x;
+        world.PutThere( agent );
+    };
+
+    REQUIRE( navigation.TryGoTo( agent, vec3( 4.0f, 0.0f, -4.0f ) ) );
+    f.Steps( world, 20 );
+    put( 5.00001f );
+    f.Walk( world, agent, 300 );
+    CHECK( f.TakeRecorded() == vector<string>{ "there" } );
+
+    REQUIRE( navigation.TryGoTo( agent, vec3( 4.0f, 0.0f, 4.0f ) ) );
+    f.Steps( world, 20 );
+    put( 8.0f );
+    {
+        const LogWatch log;
+        f.Walk( world, agent, 300 );
+        CHECK( log.Saw( LogLevel::Warning, { "nav_agent: on no navmesh, there is no way from here" } ) );
+    }
+    CHECK( f.TakeRecorded() == vector<string>{ "not there" } );
+}
+
 TEST_CASE( "A wall that comes, moves or goes changes the ways round it, and an agent on its way finds another" )
 {
     NavigationFixture f;
