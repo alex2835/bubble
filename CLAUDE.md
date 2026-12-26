@@ -217,7 +217,7 @@ projects/engine/include/bubble/
                               the CPU needs: the light reddened on its way down, gone below the horizon, the dusk
                               brightened -, haze, night), sky_zone (a room's box the sky's light
                               does not fill: light - its share -, color, fade; by pixel, a wall's outer side left as it is,
-                              a smaller zone over a larger), fog (a level's: color, density, thinner over its height,
+                              a smaller zone over a larger; the fog in it lit as it says - lit.wgsl's fog_in_rooms -), fog (a level's: color, density, thinner over its height,
                               start, share of the sky; from_sky: the sky's color behind it, sun_glow and lamp_glow: the light
                               it sends on, with its shadows - shafts), particles (particles.hpp, src/render/particles.cpp: born by rate and
                               burst along +Y, sized and colored over a life through a middle, a sheet of pictures - played, melting, or a

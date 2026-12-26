@@ -89,9 +89,11 @@ fn cs_main( @builtin( global_invocation_id ) id: vec3u )
         ways[i] = direction_at( centre + across[i] * cell );
     }
 
-    // The sun, and the lamps whose light the column goes through.
+    // The sun, and the lamps whose light the column goes through: with too
+    // many of them, those it has the most of.
     var sun = frame.light_count;
     var lamps: array<u32, most_lamps>;
+    var strengths: array<f32, most_lamps>;
     var lamp_count = 0u;
     for ( var i = 0u; i < frame.light_count; i++ )
     {
@@ -102,12 +104,38 @@ fn cs_main( @builtin( global_invocation_id ) id: vec3u )
         }
         let to_lamp = lights[i].position - eye;
         let nearest = direction * clamp( dot( to_lamp, direction ), 0.0, frame.fog.volume );
-        if ( volume.lamp_glow * lights[i].fog_share > 0.0 && lamp_count < most_lamps &&
-             distance( to_lamp, nearest ) < lights[i].range * 1.02 )
+        let apart = distance( to_lamp, nearest );
+        if ( volume.lamp_glow * lights[i].fog_share <= 0.0 || apart >= lights[i].range * 1.02 )
         {
-            lamps[lamp_count] = i;
+            continue;
+        }
+        // About what the column gets of it: 0 as it comes to its range.
+        let ratio = apart / lights[i].range;
+        let radiance = lights[i].radiance;
+        let strength = max( radiance.r, max( radiance.g, radiance.b ) ) * lights[i].fog_share *
+                       saturate( 1.0 - ratio * ratio ) / ( apart + 1.0 );
+        var place = lamp_count;
+        if ( lamp_count < most_lamps )
+        {
             lamp_count++;
         }
+        else
+        {
+            place = 0u;
+            for ( var k = 1u; k < most_lamps; k++ )
+            {
+                if ( strengths[k] < strengths[place] )
+                {
+                    place = k;
+                }
+            }
+            if ( strengths[place] >= strength )
+            {
+                continue;
+            }
+        }
+        lamps[place] = i;
+        strengths[place] = strength;
     }
     let sun_light = frame.fog.glow * fog_phase( dot( direction, frame.fog.to_sun ) );
     let sunny = sun < frame.light_count && any( sun_light > vec3f( 0.0 ) );

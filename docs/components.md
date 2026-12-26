@@ -753,7 +753,7 @@ What is behind everything and lights it from all around; metals reflect it. The 
 
 ### sky_zone
 
-A box the sky's light does not fill: a room, a cave. A smaller zone inside a larger one has its own way there.
+A box the sky's light does not fill: a room, a cave. A smaller zone inside a larger one has its own way there. Fog in it has as much light as it lets in.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |

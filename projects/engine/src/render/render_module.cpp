@@ -107,6 +107,16 @@ private:
 
     static vec3 Radiance( const Color& color, f32 intensity ) { return vec3( ToLinear( color ) ) * intensity; }
 
+    // A lamp whose light nobody could tell from none is not in the picture: a
+    // flash that died away and is still there costs each pixel as much as a
+    // lamp that shines, and takes its place in the fog.
+    static bool Shines( const Color& color, f32 intensity )
+    {
+        constexpr f32 cUnseen = 1e-4f;
+        const vec3 radiance = Radiance( color, intensity );
+        return max( radiance.r, max( radiance.g, radiance.b ) ) > cUnseen;
+    }
+
     static vec3 Forward( const mat4& world )
     {
         return glm::normalize( vec3( world * vec4( 0.0f, 0.0f, -1.0f, 0.0f ) ) );
@@ -216,6 +226,8 @@ private:
                                                    .mEntity = entity } );
         } );
         scene.ForEach<PointLight>( [&]( Entity entity, const PointLight& light ) {
+            if ( not Shines( light.mColor, light.mIntensity ) )
+                return;
             const mat4 world = WorldOf( entity );
             mScene.mLights.push_back( RenderLight{ .mKind = RenderLightKind::Point,
                                                    .mPosition = vec3( world[3] ),
@@ -229,6 +241,8 @@ private:
                                                    .mEntity = entity } );
         } );
         scene.ForEach<SpotLight>( [&]( Entity entity, const SpotLight& light ) {
+            if ( not Shines( light.mColor, light.mIntensity ) )
+                return;
             const mat4 world = WorldOf( entity );
             mScene.mLights.push_back( RenderLight{ .mKind = RenderLightKind::Spot,
                                                    .mPosition = vec3( world[3] ),
@@ -487,7 +501,7 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                      .mTooltip = "Atmosphere: its color with the sun gone" } );
                 reflection.Type<SkyZone>( "sky_zone" )
                     .Note( "A box the sky's light does not fill: a room, a cave. A smaller zone inside a larger one "
-                           "has its own way there" )
+                           "has its own way there. Fog in it has as much light as it lets in" )
                     .Field<&SkyZone::mSize>( "size", { .mTooltip = "The room between its walls, in meters" } )
                     .Field<&SkyZone::mLight>( "light", { .mMin = 0,
                                                          .mMax = 1,

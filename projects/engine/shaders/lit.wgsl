@@ -510,6 +510,61 @@ fn input_at( in: Varyings, front: bool, uv: vec2f ) -> SurfaceInput
     return input;
 }
 
+// From where to where a ray is in a box about the origin, no farther than
+// `distance`; the first is not under the second when it misses it.
+fn within_box( start: vec3f, direction: vec3f, extent: vec3f, distance: f32 ) -> vec2f
+{
+    // Along a side, it is met very far off.
+    let way = select( direction, vec3f( 1e-6 ), abs( direction ) < vec3f( 1e-6 ) );
+    let one = ( -extent - start ) / way;
+    let other = ( extent - start ) / way;
+    let enters = min( one, other );
+    let leaves = max( one, other );
+    return vec2f( max( max( enters.x, max( enters.y, enters.z ) ), 0.0 ),
+                  min( min( leaves.x, min( leaves.y, leaves.z ) ), distance ) );
+}
+
+const most_rooms = 8u;
+
+// What the zones a ray goes through change of the fog's own light, `open`
+// under the sky: a room's air has as much of it as the room lets in, and the
+// room's own. Without this a dark room is veiled in the sky behind its walls.
+// The sky itself, seen from a room, is left as it is (sky.wgsl): there the
+// fog's light and the sky's are about the same.
+fn fog_in_rooms( direction: vec3f, distance: f32, open: vec3f ) -> vec3f
+{
+    let eye = frame.camera_position;
+    var change = vec3f( 0.0 );
+    // The zones the ray goes through. The last of them count over the ones
+    // before, so they come first and what is theirs is taken once.
+    var rooms: array<vec2f, most_rooms>;
+    var room_count = 0u;
+    for ( var left = frame.sky_zone_count; left > 0u && room_count < most_rooms; left-- )
+    {
+        let i = left - 1u;
+        let start = ( sky_zones[i].to_zone * vec4f( eye, 1.0 ) ).xyz;
+        let way = ( sky_zones[i].to_zone * vec4f( direction, 0.0 ) ).xyz;
+        let room = within_box( start, way, sky_zones[i].extent, distance );
+        if ( room.x >= room.y )
+        {
+            continue;
+        }
+        var here = fog_between( frame.fog, eye.y, direction, room );
+        for ( var k = 0u; k < room_count; k++ )
+        {
+            let both = vec2f( max( room.x, rooms[k].x ), min( room.y, rooms[k].y ) );
+            if ( both.x < both.y )
+            {
+                here -= fog_between( frame.fog, eye.y, direction, both );
+            }
+        }
+        change += ( sky_zones[i].color - open * ( 1.0 - sky_zones[i].light ) ) * max( here, 0.0 );
+        rooms[room_count] = room;
+        room_count++;
+    }
+    return change;
+}
+
 // The fog between the eye and a point: what it adds, and the share it hides.
 fn fog_to( world: vec3f ) -> vec4f
 {
@@ -529,7 +584,18 @@ fn fog_to( world: vec3f ) -> vec4f
     let clip = frame.view_projection * vec4f( world, 1.0 );
     let uv = clip.xy / max( clip.w, 1e-4 ) * vec2f( 0.5, -0.5 ) + 0.5;
     let air = fog_air( fog_volume, fog_sampler, frame.fog, uv, distance );
-    return fog_before( frame.fog, frame.camera_position.y, direction, distance, behind, air );
+    var fogged = fog_before( frame.fog, frame.camera_position.y, direction, distance, behind, air );
+    if ( frame.sky_zone_count > 0u )
+    {
+        var open = mix( frame.fog.color, behind, frame.fog.from_sky );
+        if ( frame.fog.volume <= 0.0 )
+        {
+            // The sun's glow knows no shadows then: walls keep it out here.
+            open += frame.fog.glow * fog_phase( dot( direction, frame.fog.to_sun ) );
+        }
+        fogged = vec4f( max( fogged.rgb + fog_in_rooms( direction, distance, open ), vec3f( 0.0 ) ), fogged.w );
+    }
+    return fogged;
 }
 
 // The light a surface sends to the eye, through the fog. `from_sky` is how

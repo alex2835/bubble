@@ -193,7 +193,8 @@ struct Mist
     Entity mFog;
     Entity mEye;
     AssetId mBox = mDrawing.ImportModel( "models/box.glb", MakeBox( vec3( 1.0f ) ) );
-    AssetId mPaint = mDrawing.ImportMaterial( "materials/paint.mat", R"({ "params": { "color": [0, 0, 0, 1] } })" );
+    AssetId mPaint =
+        mDrawing.ImportMaterial( "materials/paint.mat", R"({ "params": { "base_color": [0, 0, 0, 1] } })" );
 
     explicit Mist( const Fog& fog )
     {
@@ -315,5 +316,92 @@ TEST_CASE( "A spot light's cone is seen in fog that sends the lamps' light on, d
     world.GetScene().Get<Fog>( fogEntity ).mLampGlow = 0.0f;
     CHECK( Brightness( mist.At( world, cSize / 2, 16 ) ) < 0.02f );
     CHECK_FALSE( mist.mDrawing.mView.Stats().mLightShafts );
+}
+
+TEST_CASE( "A room's air does not have the light of the sky behind its walls" )
+{
+    // Light all around, and all of it the sky's: a wall as black as can be.
+    Fog fog = Dark();
+    fog.mDensity = 0.1f;
+    fog.mFromSky = 1.0f;
+    Mist mist( fog );
+    const Color white;
+    mist.mScene.Get<Sky>( mist.mFog ) =
+        Sky{ .mZenith = white, .mHorizon = white, .mGround = white, .mLight = 0.0f, .mSunSize = 0.0f };
+    mist.AddBox( "wall", vec3( 0.0f, 0.0f, -10.5f ), vec3( 40.0f, 40.0f, 1.0f ) );
+    const Entity room = CreateChild( mist.mScene, mist.mScene.Root(), Make( "room" ) );
+    mist.mScene.Add<Transform>( room );
+    World world( mist.mDrawing.mApp, std::move( mist.mScene ) );
+    const auto seen = [&] { return Brightness( mist.At( world, cSize / 2, cSize / 2 ) ); };
+    const auto zone = [&]( vec3 position, vec3 size, f32 light, const Color& color ) {
+        world.GetScene().Get<Transform>( room ).mPosition = position;
+        world.GetScene().Get<SkyZone>( room ) =
+            SkyZone{ .mSize = size, .mLight = light, .mColor = color, .mFade = 0.1f };
+        return seen();
+    };
+    const f32 open = seen();
+    CHECK( open > 0.6f );
+    world.GetScene().Add<SkyZone>( room );
+    const vec3 whole( 20.0f );
+    CHECK( zone( vec3( 0.0f ), whole, 0.0f, cBlack ) < 0.02f );
+    // What it lets in, and what light it has of its own.
+    CHECK( zone( vec3( 0.0f ), whole, 1.0f, cBlack ) == doctest::Approx( open ).epsilon( 0.02 ) );
+    const f32 some = zone( vec3( 0.0f ), whole, 0.3f, cBlack );
+    CHECK( some > 0.1f );
+    CHECK( some < open - 0.1f );
+    CHECK( zone( vec3( 0.0f ), whole, 0.0f, white ) == doctest::Approx( open ).epsilon( 0.02 ) );
+    // The air before a room is the open's, and there is none of it aside.
+    const f32 before = zone( vec3( 0.0f, 0.0f, -7.5f ), vec3( 20.0f, 20.0f, 5.0f ), 0.0f, cBlack );
+    CHECK( before > 0.1f );
+    CHECK( before < open - 0.05f );
+    CHECK( zone( vec3( 30.0f, 0.0f, 0.0f ), whole, 0.0f, cBlack ) == doctest::Approx( open ).epsilon( 0.02 ) );
+
+    // Of two over each other the smaller one counts, once.
+    zone( vec3( 0.0f ), whole, 0.0f, cBlack );
+    const Entity window = CreateChild( world.GetScene(), world.GetScene().Root(), Make( "window" ) );
+    world.GetScene().Add<Transform>( window, Transform{ .mPosition = { 0.0f, 0.0f, -7.5f } } );
+    world.GetScene().Add<SkyZone>(
+        window, SkyZone{ .mSize = { 10.0f, 10.0f, 5.0f }, .mLight = 1.0f, .mColor = cBlack, .mFade = 0.1f } );
+    const f32 beyond = seen();
+    CHECK( beyond > 0.1f );
+    CHECK( beyond < open - 0.05f );
+    world.GetScene().Get<SkyZone>( window ).mLight = 0.0f;
+    CHECK( seen() < 0.02f );
+
+    // With no shafts the sun's glow has no shadows, and stays out all the same.
+    world.GetScene().Destroy( window );
+    world.GetScene().Get<Fog>( mist.mFog ).mSunGlow = 1.0f;
+    const Entity sun = CreateChild( world.GetScene(), world.GetScene().Root(), Make( "sun" ) );
+    world.GetScene().Add<Transform>( sun, Transform{ .mRotation = { 0.0f, glm::radians( 180.0f ), 0.0f } } );
+    world.GetScene().Add<DirectionalLight>( sun, DirectionalLight{ .mColor = Color(), .mIntensity = 5.0f } );
+    mist.SetShafts( false );
+    CHECK( seen() < 0.02f );
+}
+
+TEST_CASE( "Lamps gone out and faint ones do not take a bright one's place in the fog" )
+{
+    Fog fog = Dark();
+    fog.mLampGlow = 20.0f;
+    Mist mist( fog );
+    const auto lamp = [&]( Scene& scene, string_view name, f32 intensity ) {
+        const Entity entity = CreateChild( scene, scene.Root(), Make( name ) );
+        scene.Add<Transform>( entity, Transform{ .mPosition = { 0.0f, 2.0f, -8.0f } } );
+        scene.Add<PointLight>( entity, PointLight{ .mColor = Color(), .mIntensity = intensity, .mRange = 12.0f } );
+    };
+    // Whichever way the components go, there are more than a column takes
+    // both before it and after.
+    for ( i32 i = 0; i < 24; ++i )
+        lamp( mist.mScene, format( "before_{}", i ), i % 2 == 0 ? 0.0f : 0.001f );
+    lamp( mist.mScene, "bright", 8.0f );
+    for ( i32 i = 0; i < 24; ++i )
+        lamp( mist.mScene, format( "after_{}", i ), i % 2 == 0 ? 1e-6f : 0.002f );
+    World world( mist.mDrawing.mApp, std::move( mist.mScene ) );
+    const f32 crowded = Brightness( mist.At( world, cSize / 2, cSize / 2 ) );
+    CHECK( crowded > 0.1f );
+
+    Mist alone( fog );
+    lamp( alone.mScene, "bright", 8.0f );
+    World one( alone.mDrawing.mApp, std::move( alone.mScene ) );
+    CHECK( crowded == doctest::Approx( Brightness( alone.At( one, cSize / 2, cSize / 2 ) ) ).epsilon( 0.03 ) );
 }
 #endif

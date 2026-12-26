@@ -74,6 +74,12 @@ fn fog_share( fog: Fog, eye_height: f32, direction: vec3f, distance: f32 ) -> f3
     return 1.0 - exp( -fog.density * thickness * ( distance - fog.start ) );
 }
 
+// What of what is seen a stretch of it has: from one distance to another.
+fn fog_between( fog: Fog, eye_height: f32, direction: vec3f, stretch: vec2f ) -> f32
+{
+    return fog_share( fog, eye_height, direction, stretch.y ) - fog_share( fog, eye_height, direction, stretch.x );
+}
+
 // The light in it from the eye to a distance, of what fog_volume.wgsl worked
 // out: `uv` is where in the picture that is, from the top left.
 fn fog_air( air: texture_3d<f32>, air_sampler: sampler, fog: Fog, uv: vec2f, distance: f32 ) -> vec3f

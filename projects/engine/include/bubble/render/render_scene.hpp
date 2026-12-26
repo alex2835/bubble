@@ -95,7 +95,8 @@ struct Sky
 // A box the sky's light does not simply fill - a room, a cave -, about its
 // entity, turned and scaled with it: as large as the room is between its
 // walls, whose outer sides stay in the sky's light. A zone within another
-// one, being smaller, has its own way there.
+// one, being smaller, has its own way there. The fog within has as much of
+// its light as the zone lets in, and the zone's own.
 struct SkyZone
 {
     vec3 mSize{ 4.0f, 3.0f, 4.0f };

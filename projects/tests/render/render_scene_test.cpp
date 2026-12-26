@@ -145,6 +145,15 @@ TEST_CASE( "A world's cameras, lights and models are gathered once a frame" )
     const RenderLight& spot = LightOf( scene, RenderLightKind::Spot );
     CHECK( spot.mInnerCos == doctest::Approx( cos( SpotLight().mInnerAngle ) ) );
     CHECK( spot.mOuterCos < spot.mInnerCos );
+    // A lamp that went out is not in the picture until it shines again.
+    PointLight& there = world.GetScene().Get<PointLight>( lamp.mEntity );
+    const f32 intensity = there.mIntensity;
+    there.mIntensity = 1e-6f;
+    world.Frame( 1.0 / 60.0 );
+    CHECK( scene.mLights.size() == 2 );
+    there.mIntensity = intensity;
+    world.Frame( 1.0 / 60.0 );
+    CHECK( scene.mLights.size() == 3 );
 
     REQUIRE( scene.mCameras.size() == 1 );
     CHECK( Near( vec3( scene.mCameras[0].mWorld[3] ), vec3( 0.0f, 1.0f, 5.0f ) ) );
