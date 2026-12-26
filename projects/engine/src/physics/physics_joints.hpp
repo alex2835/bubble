@@ -34,6 +34,11 @@ expected<JPH::Ref<JPH::TwoBodyConstraint>, string> TryMakeConstraint( const Join
 // The motor as `joint` has it now: off, a velocity, a position.
 void ApplyMotor( const Joint& joint, JPH::TwoBodyConstraint& constraint );
 
+// A ragdoll's joint pulled back to how it stood when it was made, the harder
+// the greater `stiffness` - Ragdoll::mStiffness - is, for a body of `mass`
+// kilograms; at 0 it hangs.
+void HoldPose( f32 stiffness, f32 mass, JPH::TwoBodyConstraint& constraint );
+
 // The force that held the bodies together in the last step of `dt`.
 f32 HeldForce( const JPH::TwoBodyConstraint& constraint, f32 dt );
 }

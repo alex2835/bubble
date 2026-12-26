@@ -261,6 +261,43 @@ end
 продолжается оттуда: поза плавно переходит из той, в которой он лежал. Меч,
 плащ и всё, что висит на костях по `bone_attachment`, падает вместе с ним.
 
+### Рецепт: оседает, а не падает мешком
+
+Тело, у которого сразу отпустили все суставы, падает как тряпка. Живое ещё
+мгновение держится: `ragdoll.stiffness` тянет суставы к той позе, из которой оно
+упало. 1 - примерно как человек держит себя сам, 0 - обмякло. Скрипт включает
+рэгдолл жёстким и за полсекунды отпускает:
+
+```luau
+local L = locals { l_held = 0 }
+type Self = typeof( L ) & { entity: entity }
+
+function on_start( self: Self )
+    on( "shot_dead", function( self: Self, whom: entity, point: vector, way: vector )
+        if whom ~= self.entity then
+            return
+        end
+        local ragdoll = self.entity.ragdoll
+        self.l_held = 0.6
+        ragdoll.stiffness = 0.6
+        ragdoll.active = true
+        ragdoll:push( way * 90, point )
+    end )
+end
+
+function on_fixed_update( self: Self, dt: number )
+    if self.l_held > 0 then
+        self.l_held = math.max( self.l_held - dt, 0 )
+        self.entity.ragdoll.stiffness = self.l_held
+    end
+end
+```
+
+Второй аргумент `ragdoll:push` - место удара в мире. Толчок достаётся больше тем
+костям, что рядом: выстрел в плечо разворачивает, в ногу - выбивает её из-под тела.
+Без него толкает всё тело сразу. Куда именно попали и в какую кость, говорит
+[model:raycast](mechanics.md#рецепт-куда-попала-пуля).
+
 ### Рецепт: упал и встал
 
 Нужны два клипа, со спины и с живота, и два состояния в графе, в которые ведут

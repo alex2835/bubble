@@ -114,6 +114,7 @@ struct Waiting
     f32 mVolume = 1;
     Name mBus;
     opt<vec3> mPosition;
+    f32 mPitch = 1;
     f32 mAge = 0;
 };
 
@@ -152,7 +153,7 @@ public:
 
     // ---- AudioWorld ----------------------------------------------------------------
 
-    void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position ) override
+    void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position, f32 pitch ) override
     {
         if ( not mAudible or not sound )
             return;
@@ -161,6 +162,7 @@ public:
                                      .mVolume = volume,
                                      .mBus = bus,
                                      .mPosition = position,
+                                     .mPitch = pitch,
                                      .mAge = 0 } );
         StartWaiting();
     }
@@ -349,6 +351,8 @@ private:
         else
         {
             voice->mVolume = waiting.mVolume;
+            // Nothing or less it would never end.
+            ma_sound_set_pitch( &voice->Sound(), max( waiting.mPitch, 0.01f ) );
             SetVolume( *voice );
         }
         if ( spatial )
@@ -520,12 +524,15 @@ void ScriptsOfAudio( ScriptApi& api )
     api.AddGlobals(
         []( LuaState& lua, World& world ) {
             LuaTable audio = lua.NewTable();
-            audio["play_sound"] = [&world]( const AssetId& sound, opt<f32> volumeMaybe, opt<string> busMaybe ) {
+            audio["play_sound"] = [&world]( const AssetId& sound, opt<f32> volumeMaybe, opt<string> busMaybe,
+                                            opt<f32> pitchMaybe ) {
                 AudioOf( world ).PlaySound( sound, volumeMaybe.value_or( 1.0f ), BusNamed( world, busMaybe, "sfx"_n ),
-                                            nullopt );
+                                            nullopt, pitchMaybe.value_or( 1.0f ) );
             };
-            audio["play_sound_at"] = [&world]( const AssetId& sound, vec3 position, opt<f32> volumeMaybe ) {
-                AudioOf( world ).PlaySound( sound, volumeMaybe.value_or( 1.0f ), "sfx"_n, position );
+            audio["play_sound_at"] = [&world]( const AssetId& sound, vec3 position, opt<f32> volumeMaybe,
+                                               opt<f32> pitchMaybe ) {
+                AudioOf( world ).PlaySound( sound, volumeMaybe.value_or( 1.0f ), "sfx"_n, position,
+                                            pitchMaybe.value_or( 1.0f ) );
             };
             audio["set_bus_volume"] = [&world]( const string& bus, f32 volume ) {
                 AudioOf( world ).Device().SetBusVolume( BusNamed( world, bus, {} ), volume );
@@ -536,8 +543,8 @@ void ScriptsOfAudio( ScriptApi& api )
             lua.Globals()["audio"] = audio;
         },
         "declare audio: {\n"
-        "    play_sound: (sound: asset, volume: number?, bus: string?) -> (),\n"
-        "    play_sound_at: (sound: asset, position: vector, volume: number?) -> (),\n"
+        "    play_sound: (sound: asset, volume: number?, bus: string?, pitch: number?) -> (),\n"
+        "    play_sound_at: (sound: asset, position: vector, volume: number?, pitch: number?) -> (),\n"
         "    set_bus_volume: (bus: string, volume: number) -> (),\n"
         "    bus_volume: (bus: string) -> number,\n"
         "}\n" );

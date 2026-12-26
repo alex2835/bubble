@@ -194,6 +194,9 @@ struct VehicleWheel
 // turning only so far, a knee bending back and an elbow forward from
 // straight, however bent they were; one of another name swings up to `swing`
 // and twists up to `twist` either way, from how it stood when it came on.
+// With `stiffness` its joints pull back to the pose it fell from, as muscles
+// do: a script that lets it down to nothing over half a second has a body that
+// gives way and settles, not one that goes limp all at once.
 struct Ragdoll
 {
     bool mActive = false;
@@ -205,6 +208,8 @@ struct Ragdoll
     f32 mMinBone = 0.06f;
     f32 mSwing = 0.7f;
     f32 mTwist = 0.4f;
+    // 0 limp, 1 about as strong as a man holds himself.
+    f32 mStiffness = 0;
 };
 
 // How an active ragdoll lies: where its pelvis is, how fast all of it goes,
@@ -305,8 +310,9 @@ public:
     virtual opt<VehicleGauges> TryVehicle( Entity entity ) = 0;
     // An impulse shared by an active ragdoll's bones as they weigh - one
     // switched on just now is pushed as its bones are made: false when it is
-    // not on.
-    virtual bool TryPushRagdoll( Entity entity, vec3 impulse ) = 0;
+    // not on. With a point in the world, by those near it most: a shot in the
+    // shoulder turns the body, one in the leg takes it from under it.
+    virtual bool TryPushRagdoll( Entity entity, vec3 impulse, opt<vec3> pointMaybe = nullopt ) = 0;
     // None while its ragdoll is not on, or its bones are not made yet.
     virtual opt<RagdollLies> TryRagdollLies( Entity entity ) = 0;
 };

@@ -150,6 +150,60 @@ function on_collision( self: Self, other: entity, point: vector, normal: vector 
 end
 ```
 
+## Рецепт: куда попала пуля
+
+`physics.raycast` находит тело, а тело персонажа - капсула вокруг него. По ней не
+понять, в голову попали или в ногу, и пуля застревает в воздухе у плеча.
+`model:raycast( откуда, куда )` спрашивает саму модель в той позе, в которой она
+сейчас нарисована:
+
+| Поле ответа | Что это |
+| --- | --- |
+| `point`, `normal` | место и поверхность в мире |
+| `distance` | сколько пуля пролетела |
+| `bone` | имя кости; `nil` у модели без скелета |
+| `on_bone`, `on_bone_normal` | то же место в осях этой кости |
+
+Луч мимо модели даёт `nil`: пуля прошла под рукой и летит дальше. Спрашивайте только
+тех, в чьё тело луч попал: проверка перебирает треугольники модели.
+
+```luau
+local P = props { reach = prop( 60, { min = 1, tooltip = "metres" } ) }
+type Self = typeof( P ) & { entity: entity }
+
+-- Скелет с именами костей как в Mixamo.
+local function zone( bone: string ): string
+    if string.find( bone, "Head" ) or string.find( bone, "Neck" ) then
+        return "head"
+    elseif string.find( bone, "Leg" ) or string.find( bone, "Foot" ) then
+        return "leg"
+    elseif string.find( bone, "Arm" ) or string.find( bone, "Hand" ) then
+        return "arm"
+    end
+    return "chest"
+end
+
+function on_start( self: Self )
+    on( "fire", function( self: Self, from: vector, way: vector )
+        local met = physics.raycast( from, from + way * self.reach )
+        local body = if met then met.entity:find( "body" ) else nil
+        if not body then
+            return
+        end
+        local hit = body.model:raycast( from, from + way * self.reach )
+        if hit then
+            emit( "shot", body, zone( hit.bone or "" ), hit.point, way )
+        end
+    end )
+end
+```
+
+`on_bone` нужен, чтобы оставить след: сущность с `bone_attachment` на кости `bone`
+и `transform.position`, равным `on_bone`, останется на этом месте и поедет вместе с телом.
+
+Готовый тир со следами, брызгами и реакцией по местам попадания - проект `range`
+песочницы.
+
 ## Рецепт: взять, нести, бросить
 
 Взятый ящик остаётся телом: его не приклеивают к руке, а каждый шаг дают скорость к

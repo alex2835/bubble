@@ -9,14 +9,20 @@ a decision changes. It also holds the stage plan: a feature waits for its
 stage, however ready it looks in the old code.
 
 The sandbox is outside the engine, `E:\projects\bubble_sand_box2`, in the
-new formats, and holds four projects: `test` - the game stages 7 to 9 are
+new formats, and holds seven projects: `test` - the game stages 7 to 9 are
 checked against -, `features` - the showcase, every feature of the engine
 at a station of its own along one avenue; a feature that lands gets its
-station - and `physics` - a level for each of bodies of parts, joints, a
-vehicle, a ragdoll, and triggers with layers, written by `tools/make_physics.py [level]` -
-and `ducks` - a small finished game, "Operation Banana": a title, three levels of stealth
+station -, `physics` - a level for each of bodies of parts, joints, a
+vehicle, a ragdoll, and triggers with layers, written by `tools/make_physics.py [level]` -,
+`ducks` - a small finished game, "Operation Banana": a title, three levels of stealth
 among ducks on patrol, records kept; its scripts are its own, the rest `tools/make_ducks.py`
-writes, a level there already only when named. The old one, `E:\projects\bubble_sand_box`, is read only: its
+writes, a level there already only when named -,
+`survival` - a shooter in a forest: loot by day, a camp to fortify, the dead by night; its
+scripts are its own, the rest `tools/make_survival.py` writes, the level only when missing or
+with `anew` -, `arena` - a small arcade shooter of waves over an abyss, all of it about the
+kick; `tools/make_arena.py`, on make_survival.py's helpers, in the same way -, and `range` - a
+hall to tune how a shot feels: surfaces, things and people to shoot, a panel with the strength
+of each layer - lib/feel.luau -; `tools/make_range.py`, pictures and sounds by `range_art.py` -. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
 
 ## Build and test
@@ -117,7 +123,7 @@ projects/engine/include/bubble/
                               squared, linear: DistanceGain, set as the voice's volume each frame -), audio_listener
                               (or the first camera), 32 voices a world - the quietest gives way -, a paused world silent but
                               for ui; AudioWorld (a service: PlaySound, a source's play/stop, SetAudible); scripts'
-                              audio.play_sound/play_sound_at/set_bus_volume and audio_source:play()/stop()
+                              audio.play_sound/play_sound_at - a volume, a pitch -, set_bus_volume and audio_source:play()/stop()
     physics/                  PhysicsModule on Jolt (src/physics alone; jolt.hpp its glm <-> Jolt): box, sphere,
                               capsule, convex (a model's hull, moves) and mesh (still) colliders, rigid_body (dynamic,
                               or kinematic: moved by its transform) - the colliders under it down to the next
@@ -136,7 +142,7 @@ projects/engine/include/bubble/
                               raycast, sphere_cast and overlap_sphere take layers to miss); ragdoll (physics_ragdoll: a skinned
                               model's bones as capsules - ModelJoint::mParent - held by a human's limits by Mixamo's bone names -
                               knees and elbows one-way hinges, facing from the toe - or swing/twist; on from the
-                              pose it had, RagdollPose and SkinPose written in Phase::Animation before the animator, push; position, velocity,
+                              pose it had, RagdollPose and SkinPose written in Phase::Animation before the animator, push - at a point: the bones by it -, stiffness: how much it holds the pose it had, motors set while it lies too; position, velocity,
                               facing_up to know when to get up; a character passes through the bones under it; let go, its entity
                               stands where the pelvis lies - on the ground under it, turned about the up: StandingPose -);
                               stepped in Phase::Physics on one thread, what moved written into transforms, contacts as
@@ -240,7 +246,7 @@ projects/engine/include/bubble/
                               the eye; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (WindAt: how it blows at a place; a
                               world's first: along its -Z over the ground, gusts in waves; RenderWind keeps how far
                               they have gone, by the frames' time, in the editor too), decal (a
-                              material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take none); RenderModule gathers them each frame into RenderScene (items,
+                              material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take none); model_ray: TryHitModel - what a ray meets of a model as last drawn, skinned: the point, the bone it is on; scripts' model:raycast -; RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
                               into slices out to the light's shadow_distance, each view moved by whole texels -,

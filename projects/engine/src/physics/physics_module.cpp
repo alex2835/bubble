@@ -499,6 +499,13 @@ struct RagdollState
     bool mSaid = false;
 };
 
+// An impulse on a ragdoll, and where it struck when that was said.
+struct RagdollPush
+{
+    vec3 mImpulse{ 0.0f };
+    opt<vec3> mPointMaybe;
+};
+
 // A joint's constraint and what it was made between; none while it waits for
 // a body.
 struct JointState
@@ -625,6 +632,10 @@ public:
                              rewheel );
         const auto reragdoll = [this]( Entity entity ) { MarkConstraint( KeyOf( entity, Slot::Ragdoll ) ); };
         Watch<Ragdoll>( { "mass"_n, "thickness"_n, "min_bone"_n, "swing"_n, "twist"_n }, reragdoll );
+        world.OnChanged<Ragdoll>( "stiffness"_n, [this]( Entity entity ) {
+            if ( const auto found = mRagdolls.find( entity ); found != mRagdolls.end() )
+                Stiffen( found->second, mWorld.GetScene().Get<Ragdoll>( entity ) );
+        } );
         // One already on, its bones made before this was told - a script
         // pushed it, or asked a ray -, falls on as it does.
         world.OnChanged<Ragdoll>( "active"_n, [this, reragdoll]( Entity entity ) {
@@ -963,13 +974,13 @@ public:
         return lies;
     }
 
-    bool TryPushRagdoll( Entity entity, vec3 impulse ) override
+    bool TryPushRagdoll( Entity entity, vec3 impulse, opt<vec3> pointMaybe ) override
     {
         BuildDirty();
         const auto found = mRagdolls.find( entity );
         if ( found != mRagdolls.end() and not found->second.mBodies.empty() )
         {
-            Push( found->second, impulse );
+            Push( found->second, RagdollPush{ impulse, pointMaybe } );
             return true;
         }
         // Switched on a moment ago, or its model still loads: pushed once its
@@ -977,7 +988,7 @@ public:
         const auto ragdollMaybe = mWorld.GetScene().TryGet<Ragdoll>( entity );
         if ( not ragdollMaybe or not ragdollMaybe->mActive )
             return false;
-        mPushes[entity] += impulse;
+        mPushes[entity].push_back( RagdollPush{ impulse, pointMaybe } );
         return true;
     }
 
@@ -1274,12 +1285,42 @@ private:
         scene.NotifyFieldChanged( entity, "transform"_n, "rotation"_n );
     }
 
-    // Each bone by its share of the weight.
-    void Push( const RagdollState& ragdoll, vec3 impulse )
+    // Each bone by its share of the weight; struck at a point, by how near it
+    // is too, so all of them together still take the whole of it.
+    void Push( const RagdollState& ragdoll, const RagdollPush& push )
     {
+        // Metres over which a blow is felt: a chest wide.
+        constexpr f32 cReach = 0.25f;
         JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
+        vector<f32> shares;
+        f32 all = 0.0f;
         for ( u32 bone = 0; bone < ragdoll.mBodies.size(); ++bone )
-            bodies.AddImpulse( ragdoll.mBodies[bone], ToJolt( impulse * ragdoll.mSkeleton.mBones[bone].mShare ) );
+        {
+            f32 share = ragdoll.mSkeleton.mBones[bone].mShare;
+            if ( push.mPointMaybe )
+            {
+                const vec3 from = FromJolt( JPH::Vec3( bodies.GetCenterOfMassPosition( ragdoll.mBodies[bone] ) ) ) -
+                                  *push.mPointMaybe;
+                // A little for the farthest: a blow in the air would be lost.
+                share *= 0.02f + exp( -glm::dot( from, from ) / ( cReach * cReach ) );
+            }
+            shares.push_back( share );
+            all += share;
+        }
+        if ( all > 0.0f )
+            for ( u32 bone = 0; bone < ragdoll.mBodies.size(); ++bone )
+                bodies.AddImpulse( ragdoll.mBodies[bone], ToJolt( push.mImpulse * ( shares[bone] / all ) ) );
+    }
+
+    // Its joints as strong as it says, those that sleep woken to feel it.
+    void Stiffen( const RagdollState& ragdoll, const Ragdoll& settings )
+    {
+        for ( const JPH::Ref<JPH::TwoBodyConstraint>& joint : ragdoll.mJoints )
+            if ( joint )
+                HoldPose( settings.mStiffness, settings.mMass, *joint );
+        JPH::BodyInterface& bodies = mSystem.GetBodyInterface();
+        for ( const JPH::BodyID bodyId : ragdoll.mBodies )
+            bodies.ActivateBody( bodyId );
     }
 
     // How far under its pelvis a ragdoll let go looks for the ground, metres.
@@ -1422,10 +1463,12 @@ private:
             ragdoll.mJoints[bone]->SetUserData( KeyOf( entity, static_cast<Slot>( 2 + bone ) ) );
             mSystem.AddConstraint( ragdoll.mJoints[bone] );
         }
-        if ( const auto push = mPushes.find( entity ); push != mPushes.end() )
+        Stiffen( ragdoll, settings );
+        if ( const auto pushes = mPushes.find( entity ); pushes != mPushes.end() )
         {
-            Push( ragdoll, push->second );
-            mPushes.erase( push );
+            for ( const RagdollPush& push : pushes->second )
+                Push( ragdoll, push );
+            mPushes.erase( pushes );
         }
     }
 
@@ -2511,7 +2554,7 @@ private:
     hmap<Entity, VehicleState> mVehicles;
     hmap<Entity, RagdollState> mRagdolls;
     // Of ragdolls whose bones are not made yet.
-    hmap<Entity, vec3> mPushes;
+    hmap<Entity, vector<RagdollPush>> mPushes;
     // From a snapshot being restored: the ids of ragdolls' bones' bodies.
     hmap<u64, JPH::BodyID> mKeptBones;
     // Each wheel's vehicle: a wheel gone finds it here.
@@ -2693,8 +2736,8 @@ void ScriptsOfPhysics( ScriptApi& api )
     api.ExtendComponent(
         Name::Declare( "ragdoll" ),
         []( LuaTypeBuilder<ScriptComponent>& type, World& world ) {
-            type.Method( "push", [&world]( ScriptComponent& self, vec3 impulse ) {
-                if ( not PhysicsOf( world ).TryPushRagdoll( self.mEntity, impulse ) )
+            type.Method( "push", [&world]( ScriptComponent& self, vec3 impulse, opt<vec3> pointMaybe ) {
+                if ( not PhysicsOf( world ).TryPushRagdoll( self.mEntity, impulse, pointMaybe ) )
                     throw LuaError( format( "{}: ragdoll:push while it is not active",
                                             Describe( world.GetScene(), self.mEntity ) ) );
             } );
@@ -2707,7 +2750,7 @@ void ScriptsOfPhysics( ScriptApi& api )
                 .Property( "velocity", [lies]( ScriptComponent& self ) { return lies( self.mEntity ).mVelocity; } )
                 .Property( "facing_up", [lies]( ScriptComponent& self ) { return lies( self.mEntity ).mFacingUp; } );
         },
-        "    function push(self, impulse: vector): ()\n"
+        "    function push(self, impulse: vector, point: vector?): ()\n"
         "    position: vector\n"
         "    velocity: vector\n"
         "    facing_up: boolean\n" );
@@ -2900,7 +2943,13 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                                               { .mMin = 0,
                                                 .mMax = 180,
                                                 .mFlags = FieldInfo::Angle,
-                                                .mTooltip = "A bone of a name it does not know: how far it twists" } );
+                                                .mTooltip = "A bone of a name it does not know: how far it twists" } )
+                    .Field<&Ragdoll::mStiffness>(
+                        "stiffness", { .mMin = 0,
+                                       .mMax = 2,
+                                       .mFlags = FieldInfo::Slider,
+                                       .mTooltip = "How hard the joints pull back to the pose it fell from: 0 limp, 1 "
+                                                   "as a man holds himself. Let down over time, the body settles" } );
                 reflection.Type<Joint>( "joint" )
                     .Note( "Holds the entity's body to another's, or to the world: a door, a rope, a shoulder" )
                     .Field<&Joint::mKind>(

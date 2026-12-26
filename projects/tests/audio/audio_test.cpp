@@ -284,6 +284,33 @@ TEST_CASE( "A world plays thirty-two voices at most; past them, a sound waits it
     CHECK( audio.Voices() == cMaxVoices );
 }
 
+TEST_CASE( "A sound played an octave higher sounds so, and is over in half the time" )
+{
+    AudioFixture f;
+    const AssetId tone = f.AddSound( "sounds/tone.wav", MakeWav( 1.0f, 440.0f ) );
+    const auto played = [&]( f32 pitch ) {
+        World world( f.mApp, Scene() );
+        world.Get<AudioWorld>().PlaySound( tone, 1.0f, "sfx"_n, nullopt, pitch );
+        (void)f.Loudness( world );
+        // How often a second it goes from under nothing to over it.
+        const vector<f32> heard = f.mDevice->ReadFrames( 12000 );
+        u32 waves = 0;
+        for ( size_t at = 2; at < heard.size(); at += 2 )
+            if ( heard[at - 2] < 0.0f and heard[at] >= 0.0f )
+                ++waves;
+        // Six tenths of a second in all, and a frame to see what is over.
+        (void)f.mDevice->ReadFrames( 12000 );
+        world.Frame( 1.0 / 60.0 );
+        return pair<f32, bool>( static_cast<f32>( waves ) / 0.25f, world.Get<AudioWorld>().Voices() == 0 );
+    };
+    const auto [low, lowOver] = played( 1.0f );
+    const auto [high, highOver] = played( 2.0f );
+    CHECK( low == doctest::Approx( 440.0f ).epsilon( 0.03 ) );
+    CHECK( high == doctest::Approx( 880.0f ).epsilon( 0.03 ) );
+    CHECK_FALSE( lowOver );
+    CHECK( highOver );
+}
+
 TEST_CASE( "A paused world is silent but for its UI, and goes on where it stopped" )
 {
     AudioFixture f;
@@ -311,7 +338,7 @@ TEST_CASE( "Scripts play sounds once and start and stop their sources; a bus tha
     const AssetId script = f.AddScript( "scripts/speaker.luau", R"(
 local P = props { beep = asset( "sounds/tone.wav" ) }
 function on_start( self )
-    audio.play_sound( self.beep, 0.5, "ui" )
+    audio.play_sound( self.beep, 0.5, "ui", 1.2 )
     audio.set_bus_volume( "music", 0.25 )
     record( string.format( "%g", audio.bus_volume( "music" ) ) )
 end

@@ -206,6 +206,9 @@ public:
             mType.SetUser( typeid( T ) );
     }
 
+    // What the type is in: for a method that makes a table to return.
+    LuaState& State() const { return mType.mState; }
+
     template <typename M>
     LuaTypeBuilder& Field( string_view name, M T::* member )
     {

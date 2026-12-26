@@ -1,5 +1,6 @@
 #include "bubble/core/profile.hpp"
 #include "bubble/render/atmosphere.hpp"
+#include "bubble/render/model_ray.hpp"
 #include "bubble/render/particles.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/terrain.hpp"
@@ -326,6 +327,30 @@ void ScriptsOfRender( ScriptApi& api )
         },
         "    function emit(self, count: number): ()\n"
         "    count: number\n" );
+    api.ExtendComponent(
+        Name::Declare( "model" ),
+        []( LuaTypeBuilder<ScriptComponent>& type, World& world ) {
+            type.Method( "raycast", [&world, &lua = type.State()]( ScriptComponent& self, vec3 from, vec3 to ) {
+                const RenderScene& scene = world.Get<RenderScene>();
+                const auto hitMaybe = TryHitModel( scene, self.mEntity, from, to );
+                if ( not hitMaybe )
+                    return LuaValue();
+                LuaTable hit = lua.NewTable();
+                hit["point"] = hitMaybe->mPoint;
+                hit["normal"] = hitMaybe->mNormal;
+                hit["distance"] = static_cast<f64>( hitMaybe->mDistance );
+                if ( hitMaybe->mJointMaybe )
+                {
+                    const auto item = ranges::find( scene.mItems, self.mEntity, &RenderItem::mEntity );
+                    hit["bone"] = item->mModel.TryGet()->mJoints[*hitMaybe->mJointMaybe].mName;
+                }
+                hit["on_bone"] = hitMaybe->mOnJoint;
+                hit["on_bone_normal"] = hitMaybe->mOnJointNormal;
+                return LuaValue( hit );
+            } );
+        },
+        "    function raycast(self, from: vector, to: vector): { point: vector, normal: vector, distance: number, "
+        "bone: string?, on_bone: vector, on_bone_normal: vector }?\n" );
     api.AddGlobals(
         []( LuaState& lua, World& world ) {
             LuaTable water = lua.NewTable();

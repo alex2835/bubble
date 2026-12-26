@@ -220,6 +220,40 @@ void ApplyMotor( const Joint& joint, JPH::TwoBodyConstraint& constraint )
     }
 }
 
+void HoldPose( f32 stiffness, f32 mass, JPH::TwoBodyConstraint& constraint )
+{
+    const bool held = stiffness > 0.0f;
+    // What a man's knee holds, for each kilogram of him; how often a second
+    // he would swing about the pose, held as hard - he settles at once, a
+    // body braced, not a spring.
+    constexpr f32 cTorque = 3.0f;
+    constexpr f32 cSwings = 8.0f;
+    JPH::MotorSettings motor;
+    motor.SetTorqueLimit( max( stiffness * mass * cTorque, 0.0f ) );
+    // A spring twice as strong swings the root of two times as often.
+    motor.mSpringSettings = JPH::SpringSettings( JPH::ESpringMode::FrequencyAndDamping,
+                                                 cSwings * std::sqrt( max( stiffness, 0.0f ) ), 1.0f );
+    const JPH::EMotorState state = held ? JPH::EMotorState::Position : JPH::EMotorState::Off;
+    // Its frames on the two bodies are one as it is made: no turn between
+    // them is the pose it had.
+    if ( constraint.GetSubType() == JPH::EConstraintSubType::Hinge )
+    {
+        auto& hinge = static_cast<JPH::HingeConstraint&>( constraint );
+        hinge.GetMotorSettings() = motor;
+        hinge.SetTargetAngle( 0.0f );
+        hinge.SetMotorState( state );
+    }
+    else if ( constraint.GetSubType() == JPH::EConstraintSubType::SwingTwist )
+    {
+        auto& swing = static_cast<JPH::SwingTwistConstraint&>( constraint );
+        swing.GetSwingMotorSettings() = motor;
+        swing.GetTwistMotorSettings() = motor;
+        swing.SetTargetOrientationCS( JPH::Quat::sIdentity() );
+        swing.SetSwingMotorState( state );
+        swing.SetTwistMotorState( state );
+    }
+}
+
 f32 HeldForce( const JPH::TwoBodyConstraint& constraint, f32 dt )
 {
     // The impulse that kept the anchors together, by the step's length.

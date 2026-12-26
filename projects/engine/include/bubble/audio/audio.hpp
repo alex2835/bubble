@@ -152,8 +152,10 @@ public:
 
     // A sound once, through `bus`; at `position` when one is given, else
     // the same everywhere. It plays when its sound is in - dropped if that
-    // takes a second; dropped too when the world has no room for it.
-    virtual void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position ) = 0;
+    // takes a second; dropped too when the world has no room for it. `pitch`
+    // times as high and as quick: a little otherwise each time, a shot or a
+    // step heard over and over is not the same one.
+    virtual void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position, f32 pitch = 1.0f ) = 0;
     // An audio_source's sound, from the start; false for an entity with none.
     virtual bool TryPlay( Entity source ) = 0;
     virtual bool TryStop( Entity source ) = 0;

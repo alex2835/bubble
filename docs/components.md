@@ -219,11 +219,12 @@ Lets a skinned model's bones fall as bodies while it is active.
 | `min_bone` | number | 0.06 | Meters: a shorter bone rides on the one above |
 | `swing` | angle | 40.11° | A bone of a name it does not know: how far it swings |
 | `twist` | angle | 22.92° | A bone of a name it does not know: how far it twists |
+| `stiffness` | number | 0 | How hard the joints pull back to the pose it fell from: 0 limp, 1 as a man holds himself. Let down over time, the body settles |
 
 In scripts besides:
 
 ```
-function push(self, impulse: vector): ()
+function push(self, impulse: vector, point: vector?): ()
 position: vector
 velocity: vector
 facing_up: boolean
@@ -635,6 +636,12 @@ A model drawn where the entity is.
 | `tint` | color | 1, 1, 1, 1 | Its colors are multiplied by it |
 | `casts_shadows` | on or off | on | Off, light goes through it: a lamp's shade |
 | `takes_decals` | on or off | on | Off, decals do not lie on it: a cart that rolls over a marking. A model with a skeleton never takes them |
+
+In scripts besides:
+
+```
+function raycast(self, from: vector, to: vector): { point: vector, normal: vector, distance: number, bone: string?, on_bone: vector, on_bone_normal: vector }?
+```
 
 ### decal
 

@@ -112,6 +112,85 @@ TEST_CASE( "A ragdoll pushed flies off; turned off, its pose is its animator's a
     CHECK_FALSE( world.Get<PhysicsWorld>().TryPushRagdoll( figure, vec3( 1.0f ) ) );
 }
 
+TEST_CASE( "A ragdoll pushed at a point goes from there: the head first, the feet after; the whole of it no faster" )
+{
+    PhysicsFixture f;
+    const auto pushed = [&f]( opt<vec3> pointMaybe ) {
+        Scene scene;
+        const Entity figure = Figure( f, scene, true );
+        World world( f.mApp, std::move( scene ) );
+        f.Steps( world, 1 );
+        const f32 head = JointAt( world, figure, 3 ).x;
+        const f32 foot = JointAt( world, figure, 11 ).x;
+        REQUIRE( world.Get<PhysicsWorld>().TryPushRagdoll( figure, vec3( 90.0f, 0.0f, 0.0f ), pointMaybe ) );
+        f.Steps( world, 1 );
+        const f32 speed = world.Get<PhysicsWorld>().TryRagdollLies( figure )->mVelocity.x;
+        f.Steps( world, 5 );
+        return vec3( JointAt( world, figure, 3 ).x - head, JointAt( world, figure, 11 ).x - foot, speed );
+    };
+    const vec3 whole = pushed( nullopt );
+    const vec3 head = pushed( vec3( -0.1f, 1.9f, 0.0f ) );
+    const vec3 foot = pushed( vec3( 0.12f, 0.1f, 0.0f ) );
+    CHECK( head.x > 2.0f * whole.x );
+    CHECK( head.y < 0.5f * whole.y );
+    CHECK( foot.y > 2.0f * whole.y );
+    CHECK( foot.x < 0.5f * whole.x );
+    CHECK( head.z == doctest::Approx( whole.z ).epsilon( 0.15 ) );
+    CHECK( foot.z == doctest::Approx( whole.z ).epsilon( 0.15 ) );
+}
+
+TEST_CASE( "A stiff ragdoll falls in the pose it had; let down, it folds as a limp one does" )
+{
+    PhysicsFixture f;
+    const ModelAsset model = Figure();
+    const ComponentTypes& types = f.mApp.GetComponentTypes();
+    const auto stiffen = [&]( World& world, Entity figure, f32 stiffness ) {
+        REQUIRE( types.TrySetField( world.GetScene(), figure, *types.TryFind( "ragdoll"_n ),
+                                    *FieldPath::TryParse( "stiffness" ), MetaAny( stiffness ) ) );
+    };
+    // How far its joints are bent from how it stood, all told, degrees: the
+    // most they are while it is knocked on its back, with `stiffness` till
+    // `lets` steps are gone and none after.
+    const auto falls = [&]( f32 stiffness, int lets ) {
+        Scene scene;
+        PhysicsFixture::Ground( scene );
+        const Entity figure = Figure( f, scene, true );
+        scene.Get<Ragdoll>( figure ).mStiffness = stiffness;
+        World world( f.mApp, std::move( scene ) );
+        f.Steps( world, 1 );
+        REQUIRE( world.Get<PhysicsWorld>().TryPushRagdoll( figure, vec3( 0.0f, 0.0f, -90.0f ) ) );
+        f32 most = 0.0f;
+        for ( int step = 0; step < 90; ++step )
+        {
+            if ( step == lets )
+                stiffen( world, figure, 0.0f );
+            f.Steps( world, 1 );
+            world.Frame( 0.0 );
+            const SkinPose& skin = world.GetScene().Get<SkinPose>( figure );
+            const auto turn = [&]( size_t j ) {
+                return glm::quat_cast( mat3( skin.mMatrices[j] * glm::inverse( model.mJoints[j].mInverseBind ) ) );
+            };
+            f32 bent = 0.0f;
+            for ( const size_t joint : { size_t( 1 ), size_t( 5 ), size_t( 6 ), size_t( 9 ), size_t( 10 ) } )
+            {
+                const quat from = glm::inverse( turn( static_cast<size_t>( model.mJoints[joint].mParent ) ) );
+                bent += glm::degrees( 2.0f * std::acos( std::min( 1.0f, std::abs( ( from * turn( joint ) ).w ) ) ) );
+            }
+            most = std::max( most, bent );
+        }
+        CHECK( JointAt( world, figure, 3 ).y < 0.7f );
+        return most;
+    };
+    const f32 limp = falls( 0.0f, -1 );
+    const f32 stiff = falls( 1.0f, -1 );
+    const f32 let = falls( 1.0f, 20 );
+    const f32 between = falls( 0.15f, -1 );
+    CHECK( stiff < 0.5f * limp );
+    CHECK( between > 1.2f * stiff );
+    CHECK( between < 0.9f * limp );
+    CHECK( let > 1.3f * stiff );
+}
+
 TEST_CASE( "A character falls on the way it went, through its own bones" )
 {
     PhysicsFixture f;
@@ -211,7 +290,7 @@ TEST_CASE( "A snapshot of a ragdoll falling plays on as the world did" )
     World world( f.mApp, [&] {
         Scene scene;
         PhysicsFixture::Ground( scene );
-        Figure( f, scene, true );
+        scene.Get<Ragdoll>( Figure( f, scene, true ) ).mStiffness = 0.3f;
         PhysicsFixture::Crate( scene, "crate", vec3( 0.2f, 3.0f, 0.0f ) );
         return scene;
     }() );
