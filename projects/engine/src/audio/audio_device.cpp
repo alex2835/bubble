@@ -21,6 +21,18 @@ expected<Scope<ma_decoder>, string> TryDecoder( string_view bytes )
     return decoder;
 }
 
+// SoundData::mLeft of a decoded sound.
+vector<f32> LoudestLeft( const SoundData& data )
+{
+    const size_t step = max<size_t>( static_cast<size_t>( cLeftStep * data.mSampleRate ), 1 ) * data.mChannels;
+    vector<f32> left( ( data.mFrames.size() + step - 1 ) / step, 0.0f );
+    for ( size_t at = 0; at < data.mFrames.size(); ++at )
+        left[at / step] = max( left[at / step], abs( data.mFrames[at] ) );
+    for ( size_t at = left.size(); at > 1; --at )
+        left[at - 2] = max( left[at - 2], left[at - 1] );
+    return left;
+}
+
 expected<SoundData, string> TryDecode( string_view bytes, bool stream )
 {
     auto decoderMaybe = TryDecoder( bytes );
@@ -52,6 +64,7 @@ expected<SoundData, string> TryDecode( string_view bytes, bool stream )
                 break;
         }
         data.mSeconds = static_cast<f64>( data.mFrames.size() / data.mChannels ) / data.mSampleRate;
+        data.mLeft = LoudestLeft( data );
     }
     ma_decoder_uninit( &decoder );
     return data;

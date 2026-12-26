@@ -121,9 +121,9 @@ projects/engine/include/bubble/
                               - SoundData shared with the voices -), AudioModule: audio_source (whole nearer than
                               min_distance, nothing from max_distance on, between as its rolloff says - natural,
                               squared, linear: DistanceGain, set as the voice's volume each frame -), audio_listener
-                              (or the first camera), 32 voices a world - the quietest gives way -, a paused world silent but
+                              (or the first camera), 64 voices a world - the one with the least left to hear gives way -, a paused world silent but
                               for ui; AudioWorld (a service: PlaySound, a source's play/stop, SetAudible); scripts'
-                              audio.play_sound/play_sound_at - a volume, a pitch -, set_bus_volume and audio_source:play()/stop()
+                              audio.play_sound/play_sound_at - a volume, a pitch, how far it carries -, set_bus_volume and audio_source:play()/stop()
     physics/                  PhysicsModule on Jolt (src/physics alone; jolt.hpp its glm <-> Jolt): box, sphere,
                               capsule, convex (a model's hull, moves) and mesh (still) colliders, rigid_body (dynamic,
                               or kinematic: moved by its transform) - the colliders under it down to the next

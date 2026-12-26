@@ -42,9 +42,12 @@ public:
         if ( mData->mEncoded.empty() )
         {
             mBuffer = CreateScope<ma_audio_buffer>();
-            const ma_audio_buffer_config config =
+            ma_audio_buffer_config config =
                 ma_audio_buffer_config_init( ma_format_f32, mData->mChannels, mData->mFrames.size() / mData->mChannels,
                                              mData->mFrames.data(), nullptr );
+            // Not among what it takes: left out, the sound is played as if
+            // it were recorded at the device's rate, higher and shorter.
+            config.sampleRate = mData->mSampleRate;
             if ( ma_audio_buffer_init( &config, mBuffer.get() ) != MA_SUCCESS )
             {
                 mBuffer.reset();
@@ -83,6 +86,19 @@ public:
         return true;
     }
 
+    // The loudest that is still to come of it, as recorded.
+    f32 Left() const
+    {
+        if ( mData->mLeft.empty() )
+            return 1;
+        ma_uint64 at = 0;
+        ma_sound_get_cursor_in_pcm_frames( mSound.get(), &at );
+        const auto step = static_cast<size_t>( static_cast<f64>( at ) / mData->mSampleRate / cLeftStep );
+        // One that goes round is as loud again.
+        return ma_sound_is_looping( mSound.get() ) ? mData->mLeft.front()
+                                                   : mData->mLeft[min( step, mData->mLeft.size() - 1 )];
+    }
+
     ma_sound& Sound() { return *mSound; }
     const ma_sound& Sound() const { return *mSound; }
 
@@ -115,6 +131,7 @@ struct Waiting
     Name mBus;
     opt<vec3> mPosition;
     f32 mPitch = 1;
+    SoundReach mReach;
     f32 mAge = 0;
 };
 
@@ -153,7 +170,8 @@ public:
 
     // ---- AudioWorld ----------------------------------------------------------------
 
-    void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position, f32 pitch ) override
+    void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position, f32 pitch, SoundReach reach )
+        override
     {
         if ( not mAudible or not sound )
             return;
@@ -163,6 +181,7 @@ public:
                                      .mBus = bus,
                                      .mPosition = position,
                                      .mPitch = pitch,
+                                     .mReach = reach,
                                      .mAge = 0 } );
         StartWaiting();
     }
@@ -180,6 +199,7 @@ public:
                                          .mVolume = sourceMaybe->mVolume,
                                          .mBus = sourceMaybe->mBus,
                                          .mPosition = nullopt,
+                                         .mReach = {},
                                          .mAge = 0 } );
             StartWaiting();
         }
@@ -316,28 +336,31 @@ private:
         }
         const bool spatial = sourceMaybe ? sourceMaybe->mSpatial : waiting.mPosition.has_value();
         const vec3 position = sourceMaybe ? PositionOf( waiting.mSource ) : waiting.mPosition.value_or( vec3( 0.0f ) );
-        const f32 minDistance = sourceMaybe ? sourceMaybe->mMinDistance : 1.0f;
-        const f32 maxDistance = sourceMaybe ? sourceMaybe->mMaxDistance : 50.0f;
+        const f32 minDistance = sourceMaybe ? sourceMaybe->mMinDistance : waiting.mReach.mMinDistance;
+        const f32 maxDistance = sourceMaybe ? sourceMaybe->mMaxDistance : waiting.mReach.mMaxDistance;
         const Rolloff rolloff =
             sourceMaybe ? TryRolloff( sourceMaybe->mRolloff ).value_or( Rolloff::Natural ) : Rolloff::Natural;
+
+        const Ref<const SoundData>& data = waiting.mAssetRef.TryGet()->mData;
 
         // No room: the quietest gives way, unless this would be quieter yet.
         if ( mVoices.size() >= cMaxVoices )
         {
             const auto loudness = [&]( const Voice& voice ) {
-                return Loudness( voice.mVolume, voice.mSpatial, voice.mPosition, voice.mMinDistance, voice.mMaxDistance,
-                                 voice.mRolloff );
+                return voice.Left() * Loudness( voice.mVolume, voice.mSpatial, voice.mPosition, voice.mMinDistance,
+                                                voice.mMaxDistance, voice.mRolloff );
             };
+            const f32 loudest = data->mLeft.empty() ? 1.0f : data->mLeft.front();
             const auto quietest =
                 ranges::min_element( mVoices, {}, [&]( const Scope<Voice>& voice ) { return loudness( *voice ); } );
-            if ( Loudness( waiting.mVolume, spatial, position, minDistance, maxDistance, rolloff ) <=
+            if ( loudest * Loudness( waiting.mVolume, spatial, position, minDistance, maxDistance, rolloff ) <=
                  loudness( **quietest ) )
                 return;
             mVoices.erase( quietest );
         }
 
         auto voice = CreateScope<Voice>();
-        if ( not voice->TryStart( mDevice.GetImpl().mEngine, *group, waiting.mAssetRef.TryGet()->mData, spatial ) )
+        if ( not voice->TryStart( mDevice.GetImpl().mEngine, *group, data, spatial ) )
         {
             LogError( "audio: {} does not play", waiting.mAssetRef.Entry().Path().String() );
             return;
@@ -351,6 +374,8 @@ private:
         else
         {
             voice->mVolume = waiting.mVolume;
+            voice->mMinDistance = minDistance;
+            voice->mMaxDistance = maxDistance;
             // Nothing or less it would never end.
             ma_sound_set_pitch( &voice->Sound(), max( waiting.mPitch, 0.01f ) );
             SetVolume( *voice );
@@ -530,9 +555,13 @@ void ScriptsOfAudio( ScriptApi& api )
                                             nullopt, pitchMaybe.value_or( 1.0f ) );
             };
             audio["play_sound_at"] = [&world]( const AssetId& sound, vec3 position, opt<f32> volumeMaybe,
-                                               opt<f32> pitchMaybe ) {
-                AudioOf( world ).PlaySound( sound, volumeMaybe.value_or( 1.0f ), "sfx"_n, position,
-                                            pitchMaybe.value_or( 1.0f ) );
+                                               opt<f32> pitchMaybe, opt<f32> minDistanceMaybe,
+                                               opt<f32> maxDistanceMaybe ) {
+                constexpr SoundReach usual;
+                AudioOf( world ).PlaySound(
+                    sound, volumeMaybe.value_or( 1.0f ), "sfx"_n, position, pitchMaybe.value_or( 1.0f ),
+                    SoundReach{ .mMinDistance = minDistanceMaybe.value_or( usual.mMinDistance ),
+                                .mMaxDistance = maxDistanceMaybe.value_or( usual.mMaxDistance ) } );
             };
             audio["set_bus_volume"] = [&world]( const string& bus, f32 volume ) {
                 AudioOf( world ).Device().SetBusVolume( BusNamed( world, bus, {} ), volume );
@@ -544,7 +573,8 @@ void ScriptsOfAudio( ScriptApi& api )
         },
         "declare audio: {\n"
         "    play_sound: (sound: asset, volume: number?, bus: string?, pitch: number?) -> (),\n"
-        "    play_sound_at: (sound: asset, position: vector, volume: number?, pitch: number?) -> (),\n"
+        "    play_sound_at: (sound: asset, position: vector, volume: number?, pitch: number?, min_distance: number?, "
+        "max_distance: number?) -> (),\n"
         "    set_bus_volume: (bus: string, volume: number) -> (),\n"
         "    bus_volume: (bus: string) -> number,\n"
         "}\n" );

@@ -268,13 +268,35 @@ TEST_CASE( "Past its max_distance a spatial sound is silent; nearer, as quiet as
     CHECK( Rms( right ) > Rms( left ) * 2.0f );
 }
 
-TEST_CASE( "A world plays thirty-two voices at most; past them, a sound waits its turn or the quietest gives way" )
+TEST_CASE( "A sound played at a place carries as far as it is told to" )
+{
+    AudioFixture f;
+    const AssetId tone = f.AddSound( "sounds/tone.wav", MakeWav( 2.0f ) );
+    const auto loudnessAt = [&]( f32 distance, SoundReach reach ) {
+        Scene scene;
+        scene.Add<AudioListener>( AudioFixture::Place( scene, "ears", vec3( 0.0f ) ) );
+        World world( f.mApp, std::move( scene ) );
+        world.Get<AudioWorld>().PlaySound( tone, 1.0f, "sfx"_n, vec3( 0.0f, 0.0f, -distance ), 1.0f, reach );
+        return f.Loudness( world );
+    };
+    const f32 whole = loudnessAt( 1.0f, {} );
+    CHECK( whole > 0.1f );
+    // A step is nothing from sixty meters, a shot is.
+    CHECK( loudnessAt( 60.0f, {} ) < 0.001f );
+    const SoundReach shot{ .mMinDistance = 6, .mMaxDistance = 120 };
+    CHECK( loudnessAt( 5.0f, shot ) == doctest::Approx( whole ).epsilon( 0.05 ) );
+    CHECK( loudnessAt( 60.0f, shot ) ==
+           doctest::Approx( whole * DistanceGain( Rolloff::Natural, 60.0f, 6.0f, 120.0f ) ).epsilon( 0.05 ) );
+    CHECK( loudnessAt( 60.0f, shot ) > 0.005f );
+}
+
+TEST_CASE( "A world plays so many voices at most; past them, a sound waits its turn or the quietest gives way" )
 {
     AudioFixture f;
     const AssetId tone = f.AddSound( "sounds/tone.wav", MakeWav( 2.0f, 440.0f, 0.1f ) );
     World world( f.mApp, Scene() );
     AudioWorld& audio = world.Get<AudioWorld>();
-    for ( int shot = 0; shot < 40; ++shot )
+    for ( u32 shot = 0; shot < cMaxVoices + 8; ++shot )
         audio.PlaySound( tone, 0.2f, "sfx"_n, nullopt );
     (void)f.Loudness( world );
     CHECK( audio.Voices() == cMaxVoices );
@@ -282,6 +304,52 @@ TEST_CASE( "A world plays thirty-two voices at most; past them, a sound waits it
     audio.PlaySound( tone, 1.0f, "sfx"_n, nullopt );
     (void)f.Loudness( world );
     CHECK( audio.Voices() == cMaxVoices );
+}
+
+TEST_CASE( "A tail that has all but died gives way before a quiet sound that has only begun" )
+{
+    AudioFixture f;
+    // Loud for a tenth of a second, then next to nothing for two.
+    string tail = MakeWav( 2.1f, 440.0f, 0.004f );
+    const string blow = MakeWav( 0.1f, 440.0f, 0.8f );
+    copy( blow.begin() + 44, blow.end(), tail.begin() + 44 );
+    const AssetId shot = f.AddSound( "sounds/shot.wav", tail );
+    const AssetId tone = f.AddSound( "sounds/tone.wav", MakeWav( 4.0f, 440.0f, 0.5f ) );
+    Scene scene;
+    const Entity hum = AudioFixture::Place( scene, "hum", vec3( 0.0f ) );
+    scene.Add<AudioSource>( hum, AudioSource{ .mSound = tone, .mVolume = 0.05f, .mSpatial = false } );
+    World world( f.mApp, std::move( scene ) );
+    AudioWorld& audio = world.Get<AudioWorld>();
+    (void)f.Loudness( world );
+    for ( u32 voice = 1; voice < cMaxVoices; ++voice )
+        audio.PlaySound( shot, 1.0f, "sfx"_n, nullopt );
+    (void)f.Loudness( world );
+    (void)f.mDevice->ReadFrames( 9600 );
+    CHECK( audio.Voices() == cMaxVoices );
+    // Louder than what is left of the shots, and than the hum, which stays.
+    audio.PlaySound( tone, 0.1f, "sfx"_n, nullopt );
+    (void)f.Loudness( world );
+    CHECK( audio.Voices() == cMaxVoices );
+    CHECK( audio.Playing( hum ) );
+}
+
+TEST_CASE( "A sound recorded at another rate than the device's is as high as it was" )
+{
+    AudioFixture f;
+    for ( const u32 rate : { 22050u, 44100u, 48000u } )
+    {
+        CAPTURE( rate );
+        const AssetId tone = f.AddSound( format( "sounds/tone_{}.wav", rate ), MakeWav( 1.0f, 440.0f, 0.5f, rate ) );
+        World world( f.mApp, Scene() );
+        world.Get<AudioWorld>().PlaySound( tone, 1.0f, "sfx"_n, nullopt );
+        (void)f.Loudness( world );
+        const vector<f32> heard = f.mDevice->ReadFrames( 24000 );
+        u32 waves = 0;
+        for ( size_t at = 2; at < heard.size(); at += 2 )
+            if ( heard[at - 2] < 0.0f and heard[at] >= 0.0f )
+                ++waves;
+        CHECK( static_cast<f32>( waves ) * 2.0f == doctest::Approx( 440.0f ).epsilon( 0.02 ) );
+    }
 }
 
 TEST_CASE( "A sound played an octave higher sounds so, and is over in half the time" )

@@ -23,6 +23,9 @@ struct SoundData
     f64 mSeconds = 0;
     // Interleaved f32: a decoded sound.
     vector<f32> mFrames;
+    // The loudest sample still to come, from each cLeftStep on: a shot's
+    // long tail is nothing well before it ends. Empty for a streamed one.
+    vector<f32> mLeft;
     // The file as it is: a streamed one.
     string mEncoded;
 };
@@ -36,6 +39,8 @@ struct SoundAsset
 };
 
 constexpr string_view cSoundKind = "sound";
+// Seconds between the entries of SoundData::mLeft.
+constexpr f64 cLeftStep = 0.05;
 
 struct SoundInfo
 {
@@ -141,8 +146,16 @@ struct AudioListener
     bool mActive = true;
 };
 
-// What a world plays at once, at most: past it, the quietest gives way.
-constexpr u32 cMaxVoices = 32;
+// What a world plays at once, at most: past it, the quietest gives way - by
+// what is left of it to hear, so a tail that has all but died goes first.
+constexpr u32 cMaxVoices = 64;
+
+// How far a sound played at a place carries: an audio_source's distances.
+struct SoundReach
+{
+    f32 mMinDistance = 1;
+    f32 mMaxDistance = 50;
+};
 
 // A world's audio as the rest of the engine asks it: a service.
 class AudioWorld
@@ -154,8 +167,14 @@ public:
     // the same everywhere. It plays when its sound is in - dropped if that
     // takes a second; dropped too when the world has no room for it. `pitch`
     // times as high and as quick: a little otherwise each time, a shot or a
-    // step heard over and over is not the same one.
-    virtual void PlaySound( const AssetId& sound, f32 volume, Name bus, opt<vec3> position, f32 pitch = 1.0f ) = 0;
+    // step heard over and over is not the same one. `reach` is for one with a
+    // position: a shot carries farther than a step.
+    virtual void PlaySound( const AssetId& sound,
+                            f32 volume,
+                            Name bus,
+                            opt<vec3> position,
+                            f32 pitch = 1.0f,
+                            SoundReach reach = {} ) = 0;
     // An audio_source's sound, from the start; false for an entity with none.
     virtual bool TryPlay( Entity source ) = 0;
     virtual bool TryStop( Entity source ) = 0;
