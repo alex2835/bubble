@@ -175,7 +175,9 @@ struct Model
 
 // A material laid over the surfaces in a box about its entity, looking down
 // the entity's -Z, as a slide projector does: a stain, a road's marking, a
-// bullet's hole. On models alone, what is opaque and has no skin.
+// bullet's hole. On models alone, what is opaque and has no skin. One with a
+// bone_attachment lies on the skin of the model it hangs in instead, and on
+// nothing else: a wound, a tattoo, mud - it bends with the skin.
 struct Decal
 {
     AssetId mMaterial;
@@ -352,8 +354,17 @@ struct RenderItem
 // A decal as the renderer takes it: its tint in linear light.
 struct RenderDecal
 {
+    // The skinned model it lies on, and the joint of that it hangs on: then
+    // `mWorld` is where it is in the model's space as the skin was bound.
+    // None, it lies on what has no skin.
+    struct OnSkin
+    {
+        Entity mEntity;
+        u32 mJoint = 0;
+    };
     AssetRef<MaterialAsset> mMaterial;
     mat4 mWorld{ 1.0f };
+    opt<OnSkin> mSkinMaybe = {};
     vec3 mSize{ 1.0f };
     vec4 mTint{ 1.0f };
     f32 mAngle = 0;

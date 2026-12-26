@@ -2,6 +2,7 @@
 // animation module writes - surfaces, shadow and picking each through their
 // skinned pipelines. Not on the web, as gpu_test.cpp.
 #ifndef __EMSCRIPTEN__
+#include "bubble/animation/animation.hpp"
 #include "render/render_fixture.hpp"
 #include <doctest.h>
 
@@ -90,5 +91,65 @@ TEST_CASE( "A skinned model is drawn at rest with no pose, and bent as its pose 
     const vector<u8> again = f.Draw( world, 2 );
     CHECK( Covered( again, 64, 42 ) );
     CHECK_FALSE( Covered( again, 47, 60 ) );
+}
+
+TEST_CASE( "A decal hung on a bone lies on that model's skin alone and bends with it" )
+{
+    RenderFixture f( cSize );
+    Scene scene;
+    const Color white{ .mR = 1.0f, .mG = 1.0f, .mB = 1.0f, .mA = 1.0f };
+    scene.Add<Sky>( CreateChild( scene, scene.Root(), Make( "sky" ) ),
+                    Sky{ .mZenith = white, .mHorizon = white, .mGround = white } );
+    const auto colored = [&]( string_view name, string_view color ) {
+        return f.ImportMaterial( format( "materials/{}.mat", name ),
+                                 format( R"({{ "params": {{ "base_color": [ {} ], "roughness": 1 }} }})", color ) );
+    };
+    const AssetId grey = colored( "grey", "0.5, 0.5, 0.5, 1" );
+    const AssetId red = colored( "red", "1, 0, 0, 1" );
+    const Entity strip = CreateChild( scene, scene.Root(), Make( "strip" ) );
+    scene.Add<Transform>( strip );
+    scene.Add<Model>(
+        strip, Model{ .mAsset = f.ImportModel( "models/strip.glb", Strip() ), .mMaterials = { grey }, .mTint = {} } );
+    // Close behind it, in the decal's box too.
+    const Entity wall = CreateChild( scene, scene.Root(), Make( "wall" ) );
+    scene.Add<Transform>( wall, Transform{ .mPosition = { 0.0f, 1.0f, -0.6f } } );
+    scene.Add<Model>( wall, Model{ .mAsset = f.ImportModel( "models/wall.glb", MakeBox( vec3( 6.0f, 6.0f, 1.0f ) ) ),
+                                   .mMaterials = { grey },
+                                   .mTint = {} } );
+    const Entity camera = CreateChild( scene, scene.Root(), Make( "camera" ) );
+    scene.Add<Transform>( camera, Transform{ .mPosition = { 0.0f, 1.0f, 4.0f } } );
+    scene.Add<Camera>( camera );
+    // Around the middle of the top half, wider than it.
+    const Entity stain = CreateChild( scene, strip, Make( "stain" ) );
+    scene.Add<Transform>( stain, Transform{ .mPosition = { 0.0f, 0.6f, 0.0f } } );
+    scene.Add<Decal>( stain, Decal{ .mMaterial = red, .mSize = { 1.2f, 0.5f, 0.8f }, .mTint = {} } );
+    scene.Add<BoneAttachment>( stain, BoneAttachment{ .mBone = "upper" } );
+    World world( f.mApp, std::move( scene ) );
+
+    const auto red_ = []( const vector<u8>& pixels, i32 x, i32 y ) {
+        const vec3 color = ColorAt( pixels, cSize, x, y );
+        return color.r > color.g * 1.8f;
+    };
+    // At rest, with no animator: 1.6 up is at (64, 47).
+    const vector<u8> rest = f.Draw( world );
+    CHECK( red_( rest, 64, 47 ) );
+    CHECK_FALSE( red_( rest, 64, 80 ) );
+    // The wall behind has none, though the box reaches it.
+    CHECK_FALSE( red_( rest, 78, 47 ) );
+    CHECK( f.mView.Stats().mDecalDrawCalls == 1 );
+
+    // The top half pointing left, it goes there with it.
+    const mat4 bend = glm::translate( mat4( 1.0f ), vec3( 0.0f, 1.0f, 0.0f ) ) *
+                      glm::mat4_cast( glm::angleAxis( glm::radians( 90.0f ), vec3( 0, 0, 1 ) ) ) *
+                      glm::translate( mat4( 1.0f ), vec3( 0.0f, -1.0f, 0.0f ) );
+    world.GetScene().Add<SkinPose>( strip, SkinPose{ .mMatrices = { mat4( 1.0f ), mat4( 1.0f ), bend } } );
+    const vector<u8> bent = f.Draw( world, 2 );
+    CHECK_FALSE( red_( bent, 64, 47 ) );
+    CHECK( red_( bent, 47, 62 ) );
+
+    // Not where the model takes none; nor off a bone it has not.
+    world.GetScene().Get<Model>( strip ).mTakesDecals = false;
+    f.Draw( world, 2 );
+    CHECK( f.mView.Stats().mDecalDrawCalls == 0 );
 }
 #endif

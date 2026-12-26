@@ -214,7 +214,8 @@ projects/engine/include/bubble/
                               in src/render/gpu/gpu_occlusion: the opaque depth drawn first, a map at half the
                               size of how much of the sky's light gets there, read by lit.wgsl with the sky's
                               cubes - group 3 -, RendererOptions::mAmbientOcclusion; a decal is a mesh under it drawn once more, by the
-                              decal's material through lit.wgsl's fs_decal, between the opaque and the transparent;
+                              decal's material through lit.wgsl's fs_decal, between the opaque and the transparent - over a skin
+                              fs_skin_decal, laid where the skin was bound;
                               grass in src/render/gpu/gpu_grass: no model of it - grass.wgsl makes each blade of its
                               number, on the ground's height drawn once from above -, tiles of 4 meters in view, fewer
                               and wider blades with distance, RendererOptions::mGrass; it casts no shadows; a cut-out material has pipelines of its own, made when
@@ -259,7 +260,8 @@ projects/engine/include/bubble/
                               the eye; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (WindAt: how it blows at a place; a
                               world's first: along its -Z over the ground, gusts in waves; RenderWind keeps how far
                               they have gone, by the frames' time, in the editor too), decal (a
-                              material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take none); model_ray: TryHitModel - what a ray meets of a model as last drawn, skinned: the point, the bone it is on; scripts' model:raycast -; RenderModule gathers them each frame into RenderScene (items,
+                              material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take only what hangs on their bones by
+                              bone_attachment, laid on the skin as it was bound - RenderDecal::OnSkin -); model_ray: TryHitModel - what a ray meets of a model as last drawn, skinned: the point, the bone it is on; scripts' model:raycast -; RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
                               into slices out to the light's shadow_distance, each view moved by whole texels -,

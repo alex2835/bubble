@@ -664,7 +664,7 @@ A model drawn where the entity is.
 | `materials` | list, each a material asset |  | One for each of its meshes, in order; an empty one is the model's own, or the standard material |
 | `tint` | color | 1, 1, 1, 1 | Its colors are multiplied by it |
 | `casts_shadows` | on or off | on | Off, light goes through it: a lamp's shade |
-| `takes_decals` | on or off | on | Off, decals do not lie on it: a cart that rolls over a marking. A model with a skeleton never takes them |
+| `takes_decals` | on or off | on | Off, decals do not lie on it: a cart that rolls over a marking. A model with a skeleton takes only those hung on its bones |
 
 In scripts besides:
 
@@ -674,7 +674,7 @@ function raycast(self, from: vector, to: vector): { point: vector, normal: vecto
 
 ### decal
 
-A material laid over the models in a box, looking down the entity's -Z: a stain, a road's marking, a bullet's hole. Turned by -90° about X, it lies on the ground.
+A material laid over the models in a box, looking down the entity's -Z: a stain, a road's marking, a bullet's hole. Turned by -90° about X, it lies on the ground. With a bone_attachment, a child of a model with a skeleton, it lies on that model alone and bends with its skin: a wound, mud, a tattoo.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |

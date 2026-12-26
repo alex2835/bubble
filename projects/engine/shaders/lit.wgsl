@@ -93,7 +93,8 @@ struct Decal
     // Into the box: -0.5 to 0.5 each way.
     to_box: mat4x4f,
     tint: vec4f,
-    // Where it comes from, of unit length in the world.
+    // Where it comes from, of unit length in the space of the box: the world,
+    // or a skin's as it was bound.
     from_way: vec3f,
     // The cosine of the most a surface may be turned from that.
     turned_cos: f32,
@@ -254,8 +255,7 @@ fn skin_of( first: u32, joints: vec4u, weights: vec4f ) -> mat4x4f
            skins[first + joints.z] * weights.z + skins[first + joints.w] * weights.w;
 }
 
-@vertex
-fn vs_skinned( vertex: SkinnedVertex ) -> Varyings
+fn posed( vertex: SkinnedVertex ) -> Varyings
 {
     let object = objects[vertex.object];
     let skin = skin_of( object.skin, vertex.joints, vertex.weights );
@@ -267,6 +267,33 @@ fn vs_skinned( vertex: SkinnedVertex ) -> Varyings
     out.uv = vertex.uv;
     out.object = vertex.object;
     return out;
+}
+
+@vertex
+fn vs_skinned( vertex: SkinnedVertex ) -> Varyings
+{
+    return posed( vertex );
+}
+
+// A skinned vertex under a decal that lies on its skin: where it was when the
+// skin was bound too, which is where the decal is laid - so it bends and
+// stretches with the skin rather than slides over it.
+struct SkinDecalVaryings
+{
+    @builtin( position ) @invariant clip: vec4f,
+    @location( 0 ) world: vec3f,
+    @location( 1 ) normal: vec3f,
+    @location( 2 ) uv: vec2f,
+    @location( 3 ) @interpolate( flat ) object: u32,
+    @location( 4 ) bound: vec3f,
+    @location( 5 ) bound_normal: vec3f,
+}
+
+@vertex
+fn vs_skin_decal( vertex: SkinnedVertex ) -> SkinDecalVaryings
+{
+    let at = posed( vertex );
+    return SkinDecalVaryings( at.clip, at.world, at.normal, at.uv, at.object, vertex.position, vertex.normal );
 }
 
 const pi = 3.14159265;
@@ -701,21 +728,21 @@ fn fs_cutout_depth( in: Varyings, @builtin( front_facing ) front: bool )
 }
 
 // The material as a decal's: over a mesh drawn once more, where the decal's
-// box has it, its image upright to one who looks along the box's -Z.
-@fragment
-fn fs_decal( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+// box has it, its image upright to one who looks along the box's -Z. The box
+// is asked of `place` and `normal`, in the space it is in.
+fn decal_over( in: Varyings, front: bool, place: vec3f, normal: vec3f ) -> vec4f
 {
     let near = sky_nearness( in.world );
     let slopes = vec2f( dpdx( near ), dpdy( near ) );
     let decal = decals[objects[in.object].decal];
-    let there = ( decal.to_box * vec4f( in.world, 1.0 ) ).xyz;
+    let there = ( decal.to_box * vec4f( place, 1.0 ) ).xyz;
     // The image's edge smoothed over a pixel, as a mesh's own is.
     let inside = ( 0.5 - abs( there.xy ) ) / max( fwidth( there.xy ), vec2f( 1e-6 ) ) + 0.5;
     let input = input_at( in, front, saturate( vec2f( there.x + 0.5, 0.5 - there.y ) ) );
     var shaded = surface( input );
     shaded.albedo *= decal.tint.rgb;
 
-    let facing = dot( input.normal, decal.from_way ) - decal.turned_cos;
+    let facing = dot( normal, decal.from_way ) - decal.turned_cos;
     shaded.alpha *= decal.tint.a * saturate( inside.x ) * saturate( inside.y ) *
                     // Gone at the box's ends rather than cut off there.
                     ( 1.0 - smoothstep( 0.4, 0.5, abs( there.z ) ) ) *
@@ -725,4 +752,17 @@ fn fs_decal( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 
         discard;
     }
     return vec4f( light_surface( shaded, input, sky_light_reaching( in.clip.xy, near, slopes ) ), shaded.alpha );
+}
+
+@fragment
+fn fs_decal( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    return decal_over( in, front, in.world, normalize( in.normal ) * select( -1.0, 1.0, front ) );
+}
+
+@fragment
+fn fs_skin_decal( in: SkinDecalVaryings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    return decal_over( Varyings( in.clip, in.world, in.normal, in.uv, in.object ), front, in.bound,
+                       normalize( in.bound_normal ) * select( -1.0, 1.0, front ) );
 }

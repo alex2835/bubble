@@ -1017,13 +1017,35 @@ void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const 
     for ( const RenderDecal& decal : scene.mDecals )
         decals.push_back( decal );
     ranges::stable_sort( decals, {}, []( const OptRef<const RenderDecal>& decal ) { return decal->mOrder; } );
+    // The skinned items by their entities, for the decals on skins.
+    hmap<u32, u32> skins;
+    if ( ranges::any_of( decals,
+                         []( const OptRef<const RenderDecal>& decal ) { return decal->mSkinMaybe.has_value(); } ) )
+        for ( u32 at = 0; at < mItems.size(); ++at )
+            if ( not mItems[at].mModel.RestSkin().empty() )
+                skins.emplace( static_cast<u32>( mItems[at].mSource.mEntity ), at );
     const Frustum seen = FrustumOf( viewProjection );
     for ( const OptRef<const RenderDecal>& decal : decals )
     {
-        const mat4 box = glm::scale( decal->mWorld, decal->mSize );
+        // Where its box is asked: in the world, or on a skin as it was bound.
+        const mat4 laid = glm::scale( decal->mWorld, decal->mSize );
         // Flat, it reaches nothing.
-        if ( abs( glm::determinant( mat3( box ) ) ) < 1e-12f )
+        if ( abs( glm::determinant( mat3( laid ) ) ) < 1e-14f )
             continue;
+        // And where that is in the world.
+        mat4 box = laid;
+        opt<u32> wearerMaybe;
+        if ( decal->mSkinMaybe )
+        {
+            const auto wearer = skins.find( static_cast<u32>( decal->mSkinMaybe->mEntity ) );
+            if ( wearer == skins.end() or decal->mSkinMaybe->mJoint >= mItems[wearer->second].mModel.RestSkin().size() )
+                continue;
+            wearerMaybe = wearer->second;
+            const Item& item = mItems[*wearerMaybe];
+            // Other joints pull at the skin under it too: with room for that.
+            box = item.mSource.mWorld * mSkinData[item.mObject.mSkin + decal->mSkinMaybe->mJoint] *
+                  glm::scale( laid, vec3( 1.6f ) );
+        }
         const auto materialMaybe = mMaterials->TryFor( decal->mMaterial );
         vec3 low( numeric_limits<f32>::max() );
         vec3 high( -numeric_limits<f32>::max() );
@@ -1065,9 +1087,12 @@ void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const 
         {
             const DrawCall& draw = mDraws[at];
             const Item& item = mItems[draw.mItem];
-            if ( draw.mMaterial.mTransparent or draw.mMaterial.mCutout or draw.mSkinned or
-                 not item.mSource.mTakesDecals or glm::any( glm::greaterThan( item.mMin, high ) ) or
-                 glm::any( glm::lessThan( item.mMax, low ) ) )
+            if ( draw.mMaterial.mTransparent or draw.mMaterial.mCutout or draw.mSkinned != wearerMaybe.has_value() or
+                 ( wearerMaybe and draw.mItem != *wearerMaybe ) or not item.mSource.mTakesDecals )
+                continue;
+            // A pose may take a skin out of its model's box.
+            if ( not wearerMaybe and
+                 ( glm::any( glm::greaterThan( item.mMin, high ) ) or glm::any( glm::lessThan( item.mMax, low ) ) ) )
                 continue;
             mDecalDraws.push_back( DecalDraw{ .mMaterial = *materialMaybe,
                                               .mDraw = at,
@@ -1078,7 +1103,7 @@ void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const 
             mObjectData.back().mDecal = static_cast<u32>( mDecalData.size() );
         }
         if ( mDecalDraws.size() > before )
-            mDecalData.push_back( DecalData{ .mToBox = glm::inverse( box ),
+            mDecalData.push_back( DecalData{ .mToBox = glm::inverse( laid ),
                                              .mTint = decal->mTint,
                                              .mFrom = glm::normalize( vec3( decal->mWorld[2] ) ),
                                              .mTurnedCos = cos( decal->mAngle ) } );
@@ -1096,7 +1121,9 @@ void Renderer::DrawDecals( WGPURenderPassEncoder pass, ivec2 size ) const
         const ivec2 part = decal.mMax - decal.mMin;
         wgpuRenderPassEncoderSetScissorRect( pass, static_cast<u32>( decal.mMin.x ), static_cast<u32>( decal.mMin.y ),
                                              static_cast<u32>( part.x ), static_cast<u32>( part.y ) );
-        wgpuRenderPassEncoderSetPipeline( pass, decal.mMaterial.mDecalPipelines[draw.mMaterial.mDoubleSided ? 1 : 0] );
+        wgpuRenderPassEncoderSetPipeline(
+            pass,
+            decal.mMaterial.mDecalPipelines[( draw.mSkinned ? 2 : 0 ) + ( draw.mMaterial.mDoubleSided ? 1 : 0 )] );
         wgpuRenderPassEncoderSetBindGroup( pass, 2, decal.mMaterial.mDecalGroup.Get(), 0, nullptr );
         draw.mModel.Bind( pass );
         draw.mModel.Draw( pass, draw.mMesh, draw.mLod, decal.mObject, 1 );

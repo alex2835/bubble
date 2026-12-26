@@ -139,24 +139,28 @@ MaterialShader::MaterialShader( Gpu& gpu,
                                  .mBlend = transparent,
                                  .mSamples = samples } );
         // Over the very surface drawn before, which hides it nowhere.
-        for ( const bool doubleSided : { false, true } )
-            mDecalPipelines[doubleSided ? 1 : 0] = CreateRenderPipeline(
-                gpu, GpuPipelineOptions{ .mLabel = string( label ),
-                                         .mShader = mModule.Get(),
-                                         .mVertexEntry = "vs_main",
-                                         .mFragmentEntry = "fs_decal",
-                                         .mBindGroupLayouts = { frame, objects, mGroupLayout.Get(), skyLight },
-                                         .mVertexBuffers = { ModelVertexLayout() },
-                                         .mColorFormat = cHdrFormat,
-                                         .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat,
-                                                                    .mCompare = WGPUCompareFunction_GreaterEqual,
-                                                                    .mWrite = false,
-                                                                    .mBias = 0,
-                                                                    .mBiasSlopeScale = 0 },
-                                         .mTopology = WGPUPrimitiveTopology_TriangleList,
-                                         .mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back,
-                                         .mBlend = true,
-                                         .mSamples = samples } );
+        for ( const bool skinned : { false, true } )
+            for ( const bool doubleSided : { false, true } )
+                mDecalPipelines[( skinned ? 2 : 0 ) + ( doubleSided ? 1 : 0 )] = CreateRenderPipeline(
+                    gpu, GpuPipelineOptions{
+                             .mLabel = string( label ),
+                             .mShader = mModule.Get(),
+                             .mVertexEntry = skinned ? "vs_skin_decal" : "vs_main",
+                             .mFragmentEntry = skinned ? "fs_skin_decal" : "fs_decal",
+                             .mBindGroupLayouts = { frame, objects, mGroupLayout.Get(), skyLight },
+                             .mVertexBuffers =
+                                 skinned ? vector<GpuVertexBufferLayout>{ ModelVertexLayout(), ModelSkinLayout() }
+                                         : vector<GpuVertexBufferLayout>{ ModelVertexLayout() },
+                             .mColorFormat = cHdrFormat,
+                             .mDepth = GpuDepthOptions{ .mFormat = cDepthFormat,
+                                                        .mCompare = WGPUCompareFunction_GreaterEqual,
+                                                        .mWrite = false,
+                                                        .mBias = 0,
+                                                        .mBiasSlopeScale = 0 },
+                             .mTopology = WGPUPrimitiveTopology_TriangleList,
+                             .mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back,
+                             .mBlend = true,
+                             .mSamples = samples } );
     } );
     mState = trusted ? State::Ready : State::Waiting;
 }
@@ -479,7 +483,9 @@ GpuMaterial GpuMaterials::Build( const MaterialShader& shader,
     const f32 cut = cutout ? max( ways.mCutout, 1.0f / 255.0f ) : 0.0f;
     GpuMaterial material{ .mPipeline = shader.Pipeline( transparent, doubleSided, false ),
                           .mSkinnedPipeline = shader.Pipeline( transparent, doubleSided, true ),
-                          .mDecalPipelines = { shader.DecalPipeline( false ), shader.DecalPipeline( true ) },
+                          .mDecalPipelines = { shader.DecalPipeline( false, false ),
+                                               shader.DecalPipeline( true, false ), shader.DecalPipeline( false, true ),
+                                               shader.DecalPipeline( true, true ) },
                           .mShadowPipelines = {},
                           .mDepthPipelines = {},
                           .mTransparent = transparent,

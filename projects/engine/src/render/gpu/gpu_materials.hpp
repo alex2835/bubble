@@ -68,7 +68,10 @@ public:
     {
         return mCutoutDepthPipelines[( skinned ? 2 : 0 ) + ( shadow ? 1 : 0 )].Get();
     }
-    WGPURenderPipeline DecalPipeline( bool doubleSided ) const { return mDecalPipelines[doubleSided ? 1 : 0].Get(); }
+    WGPURenderPipeline DecalPipeline( bool doubleSided, bool skinned ) const
+    {
+        return mDecalPipelines[( skinned ? 2 : 0 ) + ( doubleSided ? 1 : 0 )].Get();
+    }
 
 private:
     State mState = State::Waiting;
@@ -77,7 +80,7 @@ private:
     GpuShaderHandle mModule;
     GpuBindGroupLayoutHandle mGroupLayout;
     array<GpuRenderPipelineHandle, 8> mPipelines;
-    array<GpuRenderPipelineHandle, 2> mDecalPipelines;
+    array<GpuRenderPipelineHandle, 4> mDecalPipelines;
     opt<GpuCheck> mCheck;
     Gpu& mGpu;
     string mLabel;
@@ -102,8 +105,9 @@ struct GpuMaterial
     WGPURenderPipeline mPipeline = nullptr;
     // The same for a skinned mesh.
     WGPURenderPipeline mSkinnedPipeline = nullptr;
-    // As a decal, over a surface of one side and of two.
-    array<WGPURenderPipeline, 2> mDecalPipelines{};
+    // As a decal, over a surface of one side and of two, then over a skin of
+    // one and of two.
+    array<WGPURenderPipeline, 4> mDecalPipelines{};
     // A cut-out one's, for the shadow maps and the camera's depth, a mesh not
     // skinned and a skinned one; null for any other, whose depth is any
     // mesh's.

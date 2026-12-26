@@ -1,3 +1,4 @@
+#include "bubble/animation/animation.hpp"
 #include "bubble/core/profile.hpp"
 #include "bubble/render/atmosphere.hpp"
 #include "bubble/render/model_ray.hpp"
@@ -5,6 +6,7 @@
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/terrain.hpp"
 #include "bubble/render/water.hpp"
+#include "bubble/scene/hierarchy.hpp"
 #include "bubble/scripts/script_api.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/world/transform.hpp"
@@ -79,6 +81,29 @@ private:
         scene.Add<DecalRuntime>( entity,
                                  DecalRuntime{ .mMaterial = materialId ? mAssets.Load<MaterialAsset>( materialId )
                                                                        : AssetRef<MaterialAsset>() } );
+    }
+
+    // One that hangs on a joint of a skinned model lies on that model's skin.
+    void LayOnSkin( Entity entity, RenderDecal& decal ) const
+    {
+        const Scene& scene = mWorld.GetScene();
+        const auto attachmentMaybe = scene.TryGet<BoneAttachment>( entity );
+        if ( not attachmentMaybe )
+            return;
+        const Entity wearer = ParentOf( scene, entity );
+        const auto runtimeMaybe = scene.TryGet<ModelRuntime>( wearer );
+        const auto modelMaybe = runtimeMaybe ? runtimeMaybe->mModel.TryGet() : nullopt;
+        if ( not modelMaybe )
+            return;
+        const vector<ModelJoint>& joints = modelMaybe->mJoints;
+        const auto joint = ranges::find( joints, attachmentMaybe->mBone, &ModelJoint::mName );
+        if ( joint == joints.end() )
+            return;
+        const auto transformMaybe = scene.TryGet<Transform>( entity );
+        decal.mWorld =
+            glm::inverse( joint->mInverseBind ) * ( transformMaybe ? LocalMatrix( *transformMaybe ) : mat4( 1.0f ) );
+        decal.mSkinMaybe =
+            RenderDecal::OnSkin{ .mEntity = wearer, .mJoint = static_cast<u32>( joint - joints.begin() ) };
     }
 
     // The model's own materials into the slots the component leaves empty,
@@ -177,13 +202,15 @@ private:
             } );
         scene.ForEach<DecalRuntime, Decal>( [&]( Entity entity, const DecalRuntime& runtime, const Decal& decal ) {
             // With no material chosen yet there is nothing to lay.
-            if ( runtime.mMaterial )
-                mScene.mDecals.push_back( RenderDecal{ .mMaterial = runtime.mMaterial,
-                                                       .mWorld = WorldOf( entity ),
-                                                       .mSize = decal.mSize,
-                                                       .mTint = ToLinear( decal.mTint ),
-                                                       .mAngle = decal.mAngle,
-                                                       .mOrder = decal.mOrder } );
+            if ( not runtime.mMaterial )
+                return;
+            RenderDecal& laid = mScene.mDecals.emplace_back( RenderDecal{ .mMaterial = runtime.mMaterial,
+                                                                          .mWorld = WorldOf( entity ),
+                                                                          .mSize = decal.mSize,
+                                                                          .mTint = ToLinear( decal.mTint ),
+                                                                          .mAngle = decal.mAngle,
+                                                                          .mOrder = decal.mOrder } );
+            LayOnSkin( entity, laid );
         } );
         scene.ForEach<Water>( [&]( Entity entity, const Water& water ) {
             mScene.mWaters.push_back(
@@ -750,10 +777,13 @@ ModuleType RenderModule( AssetRegistry& assets )
                                                    { .mTooltip = "Off, light goes through it: a lamp's shade" } )
                     .Field<&Model::mTakesDecals>(
                         "takes_decals", { .mTooltip = "Off, decals do not lie on it: a cart that rolls over a marking. "
-                                                      "A model with a skeleton never takes them" } );
+                                                      "A model with a skeleton takes only those hung on its "
+                                                      "bones" } );
                 reflection.Type<Decal>( "decal" )
                     .Note( "A material laid over the models in a box, looking down the entity's -Z: a stain, a "
-                           "road's marking, a bullet's hole. Turned by -90° about X, it lies on the ground" )
+                           "road's marking, a bullet's hole. Turned by -90° about X, it lies on the ground. With a "
+                           "bone_attachment, a child of a model with a skeleton, it lies on that model alone and "
+                           "bends with its skin: a wound, mud, a tattoo" )
                     .Field<&Decal::mMaterial>(
                         "material", { .mTooltip = "What is laid: its base_color_map's transparent parts leave the "
                                                   "surface as it is, a normal_map and emission count too",
