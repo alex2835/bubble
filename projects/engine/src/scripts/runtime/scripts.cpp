@@ -19,7 +19,8 @@ expected<ScriptHandle, ScriptError> ScriptRuntime::TryLoad( string_view path )
         return unexpected( std::move( ranMaybe.error() ) );
     const ScriptHandle scriptHandle = mScripts.Add(
         Script{ validMaybe->String(), std::move( assetRef ), std::move( ranMaybe->mEnvironment ),
-                std::move( ranMaybe->mProps ), std::move( ranMaybe->mLocals ), std::move( ranMaybe->mCallbacks ) } );
+                std::move( ranMaybe->mProps ), std::move( ranMaybe->mLocals ), std::move( ranMaybe->mSynced ),
+                std::move( ranMaybe->mOwned ), std::move( ranMaybe->mCallbacks ) } );
     mScriptsByPath[validMaybe->String()] = scriptHandle;
     return scriptHandle;
 }

@@ -94,6 +94,31 @@ TEST_CASE( "A character walks where its velocity says, keeps to the ground and c
     CHECK_FALSE( physics.TryCharacter( step ) );
 }
 
+TEST_CASE( "A kinematic character is where its transform is, in the air and through a wall, and knows the ground" )
+{
+    PhysicsFixture f;
+    Scene scene;
+    PhysicsFixture::Ground( scene );
+    const Entity hero = PhysicsFixture::Place( scene, "hero", Transform{} );
+    scene.Add<CharacterController>( hero, CharacterController{ .mKinematic = true } );
+    World world( f.mApp, std::move( scene ) );
+    PhysicsWorld& physics = world.Get<PhysicsWorld>();
+    const auto put = [&]( vec3 position ) {
+        const ComponentTypes& types = f.mApp.GetComponentTypes();
+        REQUIRE( types.TrySetField( world.GetScene(), hero, *types.TryFind( "transform"_n ),
+                                    *FieldPath::TryParse( "position" ), MetaAny( Value( position ) ) ) );
+        f.Steps( world, 1 );
+        return PhysicsFixture::PositionOf( world, hero );
+    };
+    f.Steps( world, 2 );
+    CHECK( physics.TryCharacter( hero )->mOnGround );
+    // A little over it: one that walks would be brought down.
+    CHECK( put( vec3( 0.0f, 0.3f, 0.0f ) ) == vec3( 0.0f, 0.3f, 0.0f ) );
+    CHECK_FALSE( physics.TryCharacter( hero )->mOnGround );
+    CHECK( put( vec3( 1.0f, 0.0f, 0.0f ) ) == vec3( 1.0f, 0.0f, 0.0f ) );
+    CHECK( physics.TryCharacter( hero )->mOnGround );
+}
+
 TEST_CASE( "A character presses on the body it stands on by its weight, and with no mass on nothing" )
 {
     const auto pressed = []( f32 mass ) {

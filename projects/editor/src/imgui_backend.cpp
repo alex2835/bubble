@@ -265,10 +265,10 @@ void ImGuiInput::NewFrame( f64 elapsed )
     io.DeltaTime = static_cast<f32>( max( elapsed, 1e-4 ) );
 }
 
-void ImGuiInput::EndFrame()
+void ImGuiInput::EndFrame( bool gameTyped )
 {
     const ImGuiIO& io = ImGui::GetIO();
-    mWindow.SetTextInput( io.WantTextInput );
+    mWindow.SetTextInput( io.WantTextInput or gameTyped );
     if ( not( io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange ) )
         mPlatform.SetCursor( io.MouseDrawCursor ? Cursor::Hidden : CursorOf( ImGui::GetMouseCursor() ) );
 }

@@ -155,6 +155,18 @@ void OnDeviceLost( WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringVie
     LogError( "GPU device lost: {}", ToStringView( message ) );
 }
 
+#ifndef __EMSCRIPTEN__
+// What wgpu-native says of itself: why a device was lost, which its own error
+// - "Parent device is lost", and the end of the process - leaves out.
+void OnWgpuLog( WGPULogLevel level, WGPUStringView message, void* )
+{
+    if ( level == WGPULogLevel_Error )
+        LogError( "wgpu: {}", ToStringView( message ) );
+    else
+        LogWarning( "wgpu: {}", ToStringView( message ) );
+}
+#endif
+
 expected<GpuSurfaceHandle, string> TryCreateSurface( WGPUInstance instance, const NativeWindow& native )
 {
     WGPUSurfaceDescriptor descriptor = WGPU_SURFACE_DESCRIPTOR_INIT;
@@ -389,6 +401,10 @@ Scope<GpuStartup> Gpu::Start( OptRef<const Window> window, GpuOptions options )
     const auto state = CreateRef<StartState>();
     state->mCompressedTextures = options.mCompressedTextures;
     Scope<GpuStartup> startup( new GpuStartup( state ) );
+#ifndef __EMSCRIPTEN__
+    wgpuSetLogCallback( &OnWgpuLog, nullptr );
+    wgpuSetLogLevel( WGPULogLevel_Warn );
+#endif
     state->mInstance = GpuInstanceHandle( wgpuCreateInstance( nullptr ) );
     if ( not state->mInstance )
     {

@@ -7,6 +7,7 @@
 #include "bubble/types/algorithm.hpp"
 #include "bubble/ui/ui.hpp"
 #include "bubble/world/game.hpp"
+#include <imgui.h>
 
 namespace bubble
 {
@@ -65,6 +66,10 @@ void PlaySession::StartWorld( const AssetId& levelId )
                                                  WorldOptions{ .mLevel = levelId, .mEditing = false } ) );
     GetWorld().SetInput( WorldInput{ .mLatchStep = [this] { return mInput.LatchStep(); },
                                      .mLatchFrame = [this] { return mInput.LatchFrame(); } } );
+    GetWorld().Get<UiWorld>().SetClipboard( [] {
+        const char* text = ImGui::GetCurrentContext() != nullptr ? ImGui::GetClipboardText() : nullptr;
+        return string( text != nullptr ? text : "" );
+    } );
 }
 
 void PlaySession::LoadAskedLevel()
@@ -113,6 +118,8 @@ PlaySession::~PlaySession()
     if ( mPlayed.GetHistory().InGroup() )
         mPlayed.GetHistory().EndGroup();
     workspace.Close( mPlayed );
+    // Its world is gone: there is nothing for others to be in.
+    mProject.GetNetwork().Leave();
 }
 
 DocumentWorld& PlaySession::View()

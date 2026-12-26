@@ -6,6 +6,7 @@
 #include "bubble/core/name.hpp"
 #include "bubble/input/input_event.hpp"
 #include "bubble/scene/entity.hpp"
+#include "bubble/types/function.hpp"
 #include "bubble/types/matrix.hpp"
 #include "bubble/world/module.hpp"
 
@@ -13,7 +14,7 @@ namespace bubble
 {
 // A game's UI is entities of the scene, as Godot's Controls are: a canvas,
 // and under it entities with ui_rect - laid out by flexbox (Yoga) - drawing
-// images and text, some of them buttons, toggles and sliders. Prefabs,
+// images and text, some of them buttons, toggles, sliders and inputs. Prefabs,
 // operators, the inspector, undo and Luau take it as they take the rest.
 // Lengths are in the canvas's pixels.
 
@@ -128,6 +129,20 @@ struct UiSlider
     Color mFill = Color{ 0.4f, 0.6f, 0.9f, 1.0f };
 };
 
+// A line of text the player types: his name, an address. It is its entity's
+// ui_text, empty at first; a press on its box - an image, for one to see it -
+// puts the caret at its end, and from then on every key is its own until
+// Enter, Escape or a press elsewhere. on_change( self, text ) as it is typed,
+// on_submit( self, text ) at Enter.
+struct UiInput
+{
+    // Said, paler, while there is nothing.
+    string mPlaceholder;
+    i32 mMostLetters = 32;
+    bool mDisabled = false;
+    Color mCaret;
+};
+
 // A box laid out, in its canvas's pixels from its top left.
 struct UiBox
 {
@@ -198,8 +213,12 @@ public:
     // none.
     virtual Entity Hovered() const = 0;
     virtual Entity Focused() const = 0;
-    // A button, toggle or slider - or Entity::Null for none.
+    // A button, toggle, slider or input - or Entity::Null for none.
     virtual void Focus( Entity entity ) = 0;
+    // Whether a ui_input is typed in: the window is to take text then.
+    virtual bool TakesText() const = 0;
+    // What Ctrl+V puts into it; nothing until it is set.
+    virtual void SetClipboard( function<string()> text ) = 0;
 };
 
 // The ui_* components, UiScene and UiWorld; images and fonts come from

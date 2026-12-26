@@ -30,7 +30,7 @@ expected<ScriptInstanceHandle, string> ScriptRuntime::TryCreate( ScriptHandle sc
     if ( not scriptMaybe )
         return unexpected( label + ": its script was unloaded" );
     const LuaTable props = scriptMaybe->mProps;
-    const LuaTable locals = scriptMaybe->mLocals;
+    const array<LuaTable, 3> state{ scriptMaybe->mLocals, scriptMaybe->mSynced, scriptMaybe->mOwned };
     const string path = scriptMaybe->mPath;
 
     // Each instance gets its own copy: a table among the props or locals is
@@ -38,13 +38,14 @@ expected<ScriptInstanceHandle, string> ScriptRuntime::TryCreate( ScriptHandle sc
     LuaTable self = mLua.NewTable();
     if ( auto copiedMaybe = TryCopyInto( self, props, false ); not copiedMaybe )
         return unexpected( label + ": " + copiedMaybe.error() );
-    if ( auto copiedMaybe = TryCopyInto( self, locals, false ); not copiedMaybe )
-        return unexpected( label + ": " + copiedMaybe.error() );
+    for ( const LuaTable& declared : state )
+        if ( auto copiedMaybe = TryCopyInto( self, declared, false ); not copiedMaybe )
+            return unexpected( label + ": " + copiedMaybe.error() );
     if ( auto overriddenMaybe = TryOverride( *mScripts.TryGet( scriptHandle ), label, self, overrides );
          not overriddenMaybe )
         return unexpected( std::move( overriddenMaybe.error() ) );
 
-    return mInstances.Add( Instance{ scriptHandle, std::move( label ), std::move( self ), {}, {}, true } );
+    return mInstances.Add( Instance{ scriptHandle, std::move( label ), std::move( self ), {}, {}, true, false } );
 }
 
 expected<void, string> ScriptRuntime::TryOverride( const Script& script,
@@ -55,10 +56,13 @@ expected<void, string> ScriptRuntime::TryOverride( const Script& script,
     for ( const auto& [key, value] : overrides.Pairs() )
     {
         const LuaValue fallback = script.mProps.RawGet( key );
-        if ( not script.mLocals.RawGet( key ).IsNil() )
-            return unexpected( format( "{}: {} is a local of {}: it starts the same in every instance, the scene "
-                                       "cannot set it",
-                                       label, key.Describe(), script.mPath ) );
+        for ( const auto& [state, what] : { pair<const LuaTable&, const char*>{ script.mLocals, "local" },
+                                            pair<const LuaTable&, const char*>{ script.mSynced, "value in synced" },
+                                            pair<const LuaTable&, const char*>{ script.mOwned, "value in owned" } } )
+            if ( not state.RawGet( key ).IsNil() )
+                return unexpected( format( "{}: {} is a {} of {}: it starts the same in every instance, the scene "
+                                           "cannot set it",
+                                           label, key.Describe(), what, script.mPath ) );
         if ( fallback.IsNil() or not key.Is( LuaKind::String ) )
         {
             vector<string> names;
@@ -115,6 +119,18 @@ void ScriptRuntime::Destroy( ScriptInstanceHandle instanceHandle )
     mInstances.Remove( instanceHandle );
 }
 
+void ScriptRuntime::Retire( ScriptInstanceHandle instanceHandle )
+{
+    if ( const auto instanceMaybe = mInstances.TryGet( instanceHandle ) )
+        instanceMaybe->mRetired = true;
+}
+
+bool ScriptRuntime::Listens( ScriptInstanceHandle instanceHandle ) const
+{
+    const auto instanceMaybe = mInstances.TryGet( instanceHandle );
+    return instanceMaybe and instanceMaybe->mEnabled and not instanceMaybe->mRetired;
+}
+
 bool ScriptRuntime::Alive( ScriptInstanceHandle instanceHandle ) const
 {
     return mInstances.Alive( instanceHandle );
@@ -130,6 +146,26 @@ LuaTable ScriptRuntime::Self( ScriptInstanceHandle instanceHandle ) const
 {
     const auto instanceMaybe = mInstances.TryGet( instanceHandle );
     return instanceMaybe ? instanceMaybe->mSelf : LuaTable();
+}
+
+ScriptRuntime::SharedNames ScriptRuntime::SharedOf( ScriptInstanceHandle instanceHandle ) const
+{
+    SharedNames names;
+    const auto instanceMaybe = mInstances.TryGet( instanceHandle );
+    const auto scriptMaybe = instanceMaybe ? mScripts.TryGet( instanceMaybe->mScriptHandle ) : nullopt;
+    if ( not scriptMaybe )
+        return names;
+    const auto sorted = []( const LuaTable& declared ) {
+        vector<string> keys;
+        // Names all of them, or the file would not have run.
+        for ( const auto& entry : declared.Pairs() )
+            keys.push_back( entry.first.TryAs<string>().value_or( "" ) );
+        ranges::sort( keys );
+        return keys;
+    };
+    names.mSynced = sorted( scriptMaybe->mSynced );
+    names.mOwned = sorted( scriptMaybe->mOwned );
+    return names;
 }
 
 void ScriptRuntime::Fail( ScriptInstanceHandle instanceHandle, const ScriptError& error )

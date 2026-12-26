@@ -2336,6 +2336,13 @@ private:
                     if ( not ragdoll.mBodies.empty() and IsUnder( figure, entity ) )
                         ownBones.mBodies.insert( ownBones.mBodies.end(), ragdoll.mBodies.begin(),
                                                  ragdoll.mBodies.end() );
+                if ( scene.Get<CharacterController>( entity ).mKinematic )
+                {
+                    found->second->RefreshContacts( mSystem.GetDefaultBroadPhaseLayerFilter( layer ),
+                                                    mSystem.GetDefaultLayerFilter( layer ), ownBones,
+                                                    JPH::ShapeFilter(), mTempAllocator );
+                    continue;
+                }
                 JPH::CharacterVirtual::ExtendedUpdateSettings settings;
                 settings.mWalkStairsStepUp = JPH::Vec3( 0.0f, mStepHeights[entity], 0.0f );
                 found->second->ExtendedUpdate(
@@ -2482,7 +2489,8 @@ private:
         {
             const auto found = mCharacters.find( entity );
             const auto transformMaybe = scene.TryGet<Transform>( entity );
-            if ( found == mCharacters.end() or not transformMaybe )
+            if ( found == mCharacters.end() or not transformMaybe or
+                 scene.Get<CharacterController>( entity ).mKinematic )
                 continue;
             Place( entity, *transformMaybe, FromJolt( JPH::Vec3( found->second->GetPosition() ) ), quat(), false );
         }
@@ -2860,7 +2868,10 @@ ModuleType PhysicsModule( AssetRegistry& assets )
                                                                { .mTooltip = "Meters: the highest step it climbs" } )
                     .Field<&CharacterController::mMass>( "mass",
                                                          { .mTooltip = "Kilograms it presses with on a body it stands "
-                                                                       "on; keep it within about ten times theirs" } );
+                                                                       "on; keep it within about ten times theirs" } )
+                    .Field<&CharacterController::mKinematic>(
+                        "kinematic", { .mTooltip = "Moved by its transform, through anything, instead of by its "
+                                                   "velocity; it still knows the ground" } );
                 reflection.Type<Vehicle>( "vehicle" )
                     .Note( "A body on wheels: the entities under it with a vehicle_wheel. It drives down -Z" )
                     .Field<&Vehicle::mEngineTorque>( "engine_torque",

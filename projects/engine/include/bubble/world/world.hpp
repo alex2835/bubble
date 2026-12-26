@@ -212,6 +212,15 @@ public:
         HooksOf<T>().mAdded.push_back( std::move( fn ) );
     }
 
+    // At once, with the component still there, in the middle of whatever
+    // takes it: `fn` notes it and changes nothing in the scene. For what
+    // cannot wait for the world's turn; OnRemoved follows.
+    template <typename T>
+    void OnGoing( function<void( Entity )> fn )
+    {
+        HooksOf<T>().mGoing.push_back( std::move( fn ) );
+    }
+
     template <typename T>
     void OnRemoved( function<void( Entity )> fn )
     {
@@ -266,7 +275,7 @@ private:
         ComponentWatch( World& world, Name component ) : mWorld( world ), mComponent( component ) {}
         void Added( Entity entity ) override { mWorld.Queue( DataEventKind::Added, mComponent, entity ); }
         void Replaced( Entity entity ) override { mWorld.Queue( DataEventKind::Added, mComponent, entity ); }
-        void Removed( Entity entity ) override { mWorld.Queue( DataEventKind::Removed, mComponent, entity ); }
+        void Removed( Entity entity ) override;
 
     private:
         World& mWorld;
@@ -291,6 +300,7 @@ private:
         function<void( Scene&, ComponentListener& )> mStopListening;
         Scope<ComponentWatch> mWatch;
         vector<function<void( Entity )>> mAdded;
+        vector<function<void( Entity )>> mGoing;
         vector<function<void( Entity )>> mRemoved;
         vector<pair<Name, function<void( Entity )>>> mChanged;
     };

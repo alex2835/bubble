@@ -688,3 +688,38 @@ end
     CHECK( scripts.mState.NativeCode() );
 #endif
 }
+
+TEST_CASE( "What synced and owned declare is in self, each instance its own, and told by name in one order" )
+{
+    Scripts scripts;
+    const auto script = scripts.Load( "hero.luau", R"(
+props { speed = 4 }
+locals { l_shown = 0 }
+synced { score = 0, health = 100, items = {} }
+owned { pitch = 0.5 }
+)" );
+    const auto first = *scripts.mRuntime.TryCreate( script, "/first" );
+    const auto second = *scripts.mRuntime.TryCreate( script, "/second" );
+    scripts.mRuntime.Self( first )["items"]["sword"] = 1;
+    CHECK( scripts.mRuntime.Self( second )["items"]["sword"].IsNil() );
+    CHECK( scripts.mRuntime.Self( second )["health"].TryAs<f64>() == 100 );
+    const ScriptRuntime::SharedNames names = scripts.mRuntime.SharedOf( first );
+    CHECK( names.mSynced == vector<string>{ "health", "items", "score" } );
+    CHECK( names.mOwned == vector<string>{ "pitch" } );
+    CHECK( scripts.mRuntime.SharedOf( {} ).mSynced.empty() );
+}
+
+TEST_CASE( "A synced or owned value is data, and self has one of each name" )
+{
+    Scripts scripts;
+    const auto says = [&]( string_view path, string_view source, string_view expected ) {
+        CHECK_MESSAGE( scripts.LoadError( string( path ), string( source ) ).find( expected ) != string::npos,
+                       scripts.LoadError( string( path ), string( source ) ) );
+    };
+    says( "a.luau", "synced { hit = function() end }", "value in synced hit: value: a function cannot be saved" );
+    says( "b.luau", "props { health = 1 }\nsynced { health = 0 }", "health is both a prop and a value in synced" );
+    says( "c.luau", "synced { pitch = 1 }\nowned { pitch = 0 }",
+          "pitch is both a value in synced and a value in owned" );
+    says( "d.luau", "owned { entity = 1 }", "a value in owned cannot be called 'entity'" );
+    says( "e.luau", "synced { a = 1 }\nsynced { b = 1 }", "synced is declared once, at the top of the file" );
+}

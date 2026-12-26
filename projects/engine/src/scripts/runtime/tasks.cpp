@@ -61,11 +61,11 @@ void ScriptRuntime::Resume( ScriptInstanceHandle instanceHandle, const LuaThread
 
 void ScriptRuntime::TickInstance( ScriptInstanceHandle instanceHandle, f32 dt )
 {
-    if ( not Enabled( instanceHandle ) )
+    if ( not Listens( instanceHandle ) )
         return;
     // Coroutines started during this tick have run already.
     const size_t count = mInstances.TryGet( instanceHandle )->mTasks.size();
-    for ( size_t i = 0; i < count and Enabled( instanceHandle ); ++i )
+    for ( size_t i = 0; i < count and Listens( instanceHandle ); ++i )
     {
         const auto instanceMaybe = mInstances.TryGet( instanceHandle );
         if ( i >= instanceMaybe->mTasks.size() )

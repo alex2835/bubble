@@ -20,6 +20,7 @@
 #include "bubble/editor/editor_mcp.hpp"
 #include "bubble/editor/editor_preferences.hpp"
 #include "bubble/editor/imgui_backend.hpp"
+#include "bubble/editor/play_session.hpp"
 #include "bubble/editor/project_picker.hpp"
 #include "bubble/editor/recent_projects.hpp"
 #include "bubble/platform/platform.hpp"
@@ -353,7 +354,8 @@ int main( int argc, char** argv )
             session.mEditor->Frame( elapsed );
         else
             picker.Show();
-        ui.mInput->EndFrame();
+        const auto playMaybe = session.Ready() ? session.mProject->TryPlaying() : nullopt;
+        ui.mInput->EndFrame( playMaybe and playMaybe->GetWorld().Get<UiWorld>().TakesText() );
         ImGui::Render();
         if ( session.Ready() )
         {

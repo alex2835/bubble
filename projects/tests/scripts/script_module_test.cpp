@@ -268,6 +268,50 @@ TEST_CASE( "A snapshot outlives its world without holding on to its Luau" )
     CHECK( w.Self( later, keeper )["bag"].Kind() == LuaKind::Table );
 }
 
+TEST_CASE( "A script whose entity was destroyed this moment hears no event and is not resumed, but for on_destroy" )
+{
+    ScriptWorld w;
+    const AssetId listener = w.Write( "scripts/listener.luau", R"(
+type Self = { entity: entity }
+function on_start( self: Self )
+    on( "ring", function( self: Self ) record( "heard by " .. self.entity.name ) end )
+    start( function()
+        wait( 0.01 )
+        record( "resumed " .. self.entity.name )
+    end )
+end
+function on_destroy( self: Self )
+    record( "gone" )
+end
+)" );
+    const AssetId ringer = w.Write( "scripts/ringer.luau", R"(
+type Self = { entity: entity }
+function on_fixed_update( self: Self )
+    local all = self.entity.parent
+    for _, name in { "early", "late" } do
+        local one = if all then all:child( name ) else nil
+        if one then
+            one:destroy()
+        end
+    end
+    emit( "ring" )
+end
+)" );
+    Scene scene;
+    ScriptWorld::Add( scene, "early", listener );
+    ScriptWorld::Add( scene, "kept", listener );
+    ScriptWorld::Add( scene, "ringer", ringer );
+    ScriptWorld::Add( scene, "late", listener );
+    World world( w.mApp, std::move( scene ) );
+    w.Load( world );
+    (void)w.TakeRecorded();
+
+    world.Step();
+    vector<string> heard = w.TakeRecorded();
+    ranges::sort( heard );
+    CHECK( heard == vector<string>{ "gone", "gone", "heard by kept", "resumed kept" } );
+}
+
 TEST_CASE( "An entity in Luau: its name, path and parent, children found, compared and destroyed" )
 {
     ScriptWorld w;

@@ -10,6 +10,7 @@
 #include "bubble/assets/texture_asset.hpp"
 #include "bubble/audio/audio.hpp"
 #include "bubble/navigation/navigation.hpp"
+#include "bubble/network/network_module.hpp"
 #include "bubble/physics/physics.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/render/scatter.hpp"
@@ -26,11 +27,16 @@ void AddEngineModules( App& app,
                        AudioDevice& audio,
                        ScriptModuleOptions scripts,
                        Ref<PlayerSettings> settings,
-                       Ref<Localization> localization )
+                       Ref<Localization> localization,
+                       Ref<NetworkSession> network )
 {
     if ( not localization )
         localization = CreateRef<Localization>( assets );
+    if ( not network )
+        network = CreateRef<NetworkSession>( NetworkSessionOptions{ .mGame = scripts.mGameVersion } );
     app.AddModule( TransformModule() );
+    // Before the scripts: what came from other machines is there for them.
+    app.AddModule( NetworkModule( std::move( network ) ) );
     app.AddModule( ScriptModule( assets, std::move( scripts ) ) );
     app.AddModule( TerrainModule( assets ) );
     app.AddModule( ScatterModule( assets ) );

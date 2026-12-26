@@ -115,6 +115,11 @@ function on_update( self, dt ) end
   saved. A name is a prop or a local, never both. A prefix like `l_` is a
   convention, not a rule. A file-level `local` is the opposite: one for the
   whole file, shared by every instance.
+- **`synced { ... }` and `owned { ... }`** are `locals` a networked entity's
+  machines share: the first written by the server, the second by the
+  machine whose the entity is; `on_synced( self, name )` hears a change.
+  `ScriptRuntime::SharedOf` gives their names, sorted. The guide is
+  `docs/network.md`.
 - **Callbacks** are the names given to `ScriptRuntime`'s constructor, called
   by index. A missing one is not called. A function named `on_*` that is not
   a callback logs a warning.
@@ -127,7 +132,9 @@ function on_update( self, dt ) end
   tick, exactly 1 the last time (`ScriptRuntime::TryEase`).
 - **Events**: `on( name, fn )` subscribes the running instance,
   `emit( name, ... )` / `ScriptRuntime::Emit` call subscribers in
-  subscription order with `( self, ... )`. Gone with the instance.
+  subscription order with `( self, ... )`. Gone with the instance; one whose
+  entity was destroyed this moment is retired (`Retire`): it hears nothing
+  and is not resumed, but for its `on_destroy`.
 - **Hot reload** (from the registry): new functions for every instance,
   `self` kept, new props and locals added, instances switched back on; a
   failing file leaves the old one in place.

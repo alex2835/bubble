@@ -31,6 +31,11 @@ target_link_libraries( bubble_engine PUBLIC glm PRIVATE utf8proc )
 # Finding the way: Recast and Detour, behind src/navigation.
 target_link_libraries( bubble_engine PRIVATE jolt miniaudio ozz_runtime recast yoga )
 
+# The network: the system's own sockets, behind src/network/udp.cpp.
+if( WIN32 )
+    target_link_libraries( bubble_engine PRIVATE ws2_32 )
+endif()
+
 # Compressed textures unpacked where the GPU does not take them.
 target_link_libraries( bubble_engine PRIVATE bc7decomp )
 

@@ -234,6 +234,13 @@ World::Hooks& World::AddHooks( Name component,
     return hooks;
 }
 
+void World::ComponentWatch::Removed( Entity entity )
+{
+    for ( const auto& fn : mWorld.mHooks.at( mComponent ).mGoing )
+        fn( entity );
+    mWorld.Queue( DataEventKind::Removed, mComponent, entity );
+}
+
 void World::FieldWatch::FieldChanged( Entity entity, Name component, Name field )
 {
     mWorld.Queue( DataEventKind::Changed, component, entity, field );

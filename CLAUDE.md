@@ -9,7 +9,7 @@ a decision changes. It also holds the stage plan: a feature waits for its
 stage, however ready it looks in the old code.
 
 The sandbox is outside the engine, `E:\projects\bubble_sand_box2`, in the
-new formats, and holds seven projects: `test` - the game stages 7 to 9 are
+new formats, and holds eight projects: `test` - the game stages 7 to 9 are
 checked against -, `features` - the showcase, every feature of the engine
 at a station of its own along one avenue; a feature that lands gets its
 station -, `physics` - a level for each of bodies of parts, joints, a
@@ -22,7 +22,9 @@ scripts are its own, the rest `tools/make_survival.py` writes, the level only wh
 with `anew` -, `arena` - a small arcade shooter of waves over an abyss, all of it about the
 kick; `tools/make_arena.py`, on make_survival.py's helpers, in the same way -, and `range` - a
 hall to tune how a shot feels: surfaces, things and people to shoot, a panel with the strength
-of each layer - lib/feel.luau -; `tools/make_range.py`, pictures and sounds by `range_art.py` -. The old one, `E:\projects\bubble_sand_box`, is read only: its
+of each layer - lib/feel.luau -; `tools/make_range.py`, pictures and sounds by `range_art.py`, its recorded
+sounds by `range_recorded.py` -, and `deathmatch` - the range's guns over the network: a menu, bots, a yard;
+`tools/make_deathmatch.py`, on make_range.py's functions, in the same way -. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
 
 ## Build and test
@@ -130,7 +132,8 @@ projects/engine/include/bubble/
                               rigid_body are parts of one body, placed by their transforms (PlacementIn: the local
                               transforms, so a body made again is the same to the bit) -, character_controller
                               (CharacterVirtual: a velocity set each step, ground, steps, slopes, its weight on what
-                              it stands on - mass, 10 by default, Jolt holding about 10:1 -); joint (physics_joints:
+                              it stands on - mass, 10 by default, Jolt holding about 10:1 -; kinematic: put where its transform is, on_ground still true to
+                              the ground); joint (physics_joints:
                               fixed, hinge, slider, distance, swing_twist to another entity's body or the world,
                               limits, springs, motors, break_force -> on_joint_break, joint.broken; its rest on the
                               connected body kept when a body is made again; the two bodies kept from colliding by
@@ -160,6 +163,16 @@ projects/engine/include/bubble/
                               still); NavigationWorld (a service: paths, nearest, random point, go to, edges to draw);
                               scripts' nav_agent:go_to/stop, .moving, .remaining, .velocity, navigation.find_path/
                               nearest/random_point; snapshots keep the agents' ways
+    network/                  playing together, over UDP by a protocol of our own, no library: Datagrams (a socket - src/network/udp,
+                              the web has none -, or a test's), NetworkConnection (seq, ack and 64 more by bits, reliable messages in order
+                              cut into pieces, a state - the newest alone counts -, round trip), NetworkHost (a cookie before a peer costs
+                              anything, refusals, 10 s of silence, goodbyes; ServerSearch by broadcast), NetworkSession (one a process,
+                              through levels: offline, hosting, joining, joined; players by number - 0 the server, 1 who plays at it or
+                              alone, 2 and on those who join -; which level is played), NetworkModule (networked: owner - whose machine
+                              moves it -; src/network/network_world: states 30 a second, others shown 0.1 s behind, their bodies held
+                              kinematic; prefabs spawned by the server spawned by all; a script's synced and owned values, on_synced;
+                              network.host/join/leave/search/on/to_server/to_all/to_player, on_player_joined/left on the server alone;
+                              what a client sends is read as anybody's bytes; not in snapshots: those of a game alone)
     platform/                 Platform (SDL, seen nowhere else: one a process, Poll -> InputEvents - TextInput among
                               them -, gamepads opened as they come, QuitRequested, Run - a loop, or the browser's
                               frames, SetCursor - the pointer's shape -, the clipboard's text, TryOpen - a file the
@@ -283,7 +296,7 @@ projects/engine/include/bubble/
                               component_reference (docs/components.md from App's descriptions);
                               src/scripts/world_api (entity, color, asset, each component a Luau type from reflection,
                               services described as such - debug_draw -, input, spawn( prefab, parent?, position? )
-                              - the prefab parsed once a version, held -, math.random on the world's Random; prefabs a
+                              - the prefab parsed once a version, held: PrefabSpawner, the network's spawns too -, math.random on the world's Random; prefabs a
                               script's props name load as it starts),
                               script_values (Value <-> Luau), script_declarations (bubble.d.luau from App's
                               descriptions), script_saves (ScriptProgress, SaveSlots in memory or a folder, the slot
@@ -300,13 +313,15 @@ projects/engine/include/bubble/
                               screen's - or in the world), ui_rect (flexbox by Yoga: lengths "auto", "120", "50%",
                               absolute pinning, direction, justify, align, grow, gap, visible), ui_image (a color or an
                               image, 9-slice), ui_text (a font's MSDF glyphs, wrapped, aligned; measured for layout),
-                              ui_button, ui_toggle, ui_slider (tints by state; on_click, on_change as ScriptCalls);
+                              ui_button, ui_toggle, ui_slider (tints by state; on_click, on_change as ScriptCalls), ui_input (a line of
+                              text typed into the ui_text beside it: placeholder, most_letters; on_submit; TakesText - the platform's
+                              text input -, SetClipboard);
                               UiScene (quads by canvas, a world's service, drawn by the Renderer), UiWorld (a service:
                               SetScreen, Take - input before the game's actions -, boxes, hover, focus; arrows, Tab and
                               a gamepad's pad navigate a canvas with navigation); scripts' ui.focus/focused; laid out
                               in Phase::Ui
     world/                    App (one a process: Jobs, reflection, component types, modules), World (a scene and its
-                              modules: data events - added, changed, removed - delivered at the world's turns, before a step's physics too, the
+                              modules: data events - added, changed, removed - delivered at the world's turns, before a step's physics too, OnGoing at once -, the
                               frame's phases in one list, FixedClock, SetTimeScale - slow motion: steps as long, fewer of them; the UI and the sound stay real, RealDt -, StepBlend - the phases find what the last step moved
                               Alpha() of the way, in Transform itself, so scripts read what is drawn; back after them, what
                               they set staying; PutThere: an entity put somewhere, shown there at once; AtStep for a module that builds from the steps' own -, Services by type, Events queued - delivered
@@ -325,7 +340,10 @@ projects/engine/include/bubble/
                               level, scripts anew, their progress lasting -, quit -, GameModule)
     game/                     what plays a project, shared by a built game, the runner and the editor: engine_setup
                               (AddEngineModules, RegisterEngineLoaders), LevelLoader (a level by id, its prefabs), GamePlayer
-                              (the window, the frame loop, a level shown once all of it loaded, the Game service's asks; --frames, --screenshot, --timings), GamePak
+                              (the window, the frame loop, a level shown once all of it loaded, the Game service's asks; --frames, --screenshot, --timings), GameServer
+                              (a server alone: no window, no GPU, the sound offline, 60 steps a second; StopAsked - core/process, Ctrl+C - says
+                              goodbye), PlayOptions (the command line of bubble_runner and bubble_game: --host, --server, --join, --port, --players,
+                              --name, --level), GamePak
                               (a built game's data in one file), GameManifest (its catalog and the scripts' aliases),
                               PlayerSettings (one a process, whatever the level: language, display, quality, volumes, mouse, keys bound
                               again - Take waits for the press before the UI sees it; settings.json beside the saves, what
@@ -547,7 +565,7 @@ projects/tests/               doctest; folders follow the engine's, import/, edi
                               engine); deps/ tests deps (luaubind too)
 docs/                         for whoever makes games with the engine: components.md, written by the engine from its
                               descriptions, and guides in Russian by task (lighting, decals, grass, particles, physics, triggers, scripts, game mechanics,
-                              animation, navigation, ui, localization, player settings) with recipes
+                              animation, navigation, network, sound, ui, localization, player settings) with recipes
 ```
 
 ## Style

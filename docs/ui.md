@@ -144,8 +144,10 @@ function on_start( self: Self )
     end
 end
 
-function on_change( self: Self, value: number | boolean )
-    settings.set( "volume_" .. self.bus, value )
+function on_change( self: Self, value: number | boolean | string )
+    if type( value ) == "number" then
+        settings.set( "volume_" .. self.bus, value )
+    end
 end
 ```
 
@@ -154,6 +156,28 @@ end
 
 Шины: `master`, `music`, `sfx`, `ui`, `voice`. `ui_toggle` зовёт тот же
 `on_change`, но с `true` или `false`.
+
+## Рецепт: поле для текста
+
+`ui_input` на одной сущности с `ui_text`: набранное лежит в `ui_text.text`, там же
+его можно прочитать и задать заранее. `ui_input.placeholder` - бледная подсказка, пока
+пусто, `ui_input.most_letters` - сколько букв влезет. `ui_image` рядом - фон поля.
+
+```luau
+type Self = { entity: entity }
+
+function on_change( self: Self, value: number | boolean | string )
+    print( "сейчас набрано " .. tostring( value ) )
+end
+
+function on_submit( self: Self, text: string )
+    print( "нажат Enter: " .. text )
+end
+```
+
+Поле получает буквы, когда по нему щёлкнули или дошли до него стрелками. Работают
+стрелки, Home, End, Backspace, Delete, вставка по Ctrl+V; Enter заканчивает ввод,
+Escape просто уходит из поля. Пока в поле пишут, действия игры клавиш не слышат.
 
 ## Рецепт: табличка над предметом
 

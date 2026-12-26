@@ -3,6 +3,7 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/profile.hpp"
 #include "bubble/scene/hierarchy.hpp"
+#include "bubble/scripts/prefab_spawner.hpp"
 #include "bubble/scripts/script_values.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/world/world.hpp"
@@ -50,8 +51,10 @@ public:
         : mWorld( world ),
           mAssets( assets ),
           mApi( CollectScriptApi( world.GetApp() ) ),
-          mRuntime( mLua, assets, CallbackNames( mApi ) )
+          mRuntime( mLua, assets, CallbackNames( mApi ) ),
+          mSpawner( world, assets )
     {
+        world.GetServices().Add( mSpawner );
         for ( u32 index = 0; index < mRuntime.Callbacks().size(); ++index )
             mCallbackIndex[Name::Declare( mRuntime.Callbacks()[index] )] = index;
         RegisterWorldApi( mLua, world, assets, mApi );
@@ -71,6 +74,12 @@ public:
         world.OnAdded<Script>( [this]( Entity entity ) { Build( entity ); } );
         world.OnChanged<Script>( "asset"_n, [this]( Entity entity ) { Build( entity ); } );
         world.OnChanged<Script>( "props"_n, [this]( Entity entity ) { SetProps( entity ); } );
+        // Events and coroutines run before the world's turn too: from here
+        // on it hears its on_destroy alone.
+        world.OnGoing<Script>( [this]( Entity entity ) {
+            if ( const auto found = mInstances.find( entity ); found != mInstances.end() )
+                mRuntime.Retire( found->second );
+        } );
         world.OnRemoved<Script>( [this]( Entity entity ) {
             Stop( entity, true );
             mWorld.GetScene().Remove<ScriptInstance>( entity );
@@ -158,7 +167,8 @@ private:
     {
         const auto found = mInstances.find( call.mTarget );
         const auto index = mCallbackIndex.find( call.mCallback );
-        if ( found == mInstances.end() or index == mCallbackIndex.end() )
+        if ( found == mInstances.end() or index == mCallbackIndex.end() or
+             not mWorld.GetScene().Has<Script>( call.mTarget ) )
             return;
         LuaRest args;
         for ( const ScriptArg& arg : call.mArgs )
@@ -308,6 +318,8 @@ private:
         HoldPrefabs( scene.Get<ScriptInstance>( entity ), self );
         scene.Get<ScriptInstance>( entity ).mInstanceHandle = instanceHandle;
         mInstances[entity] = instanceHandle;
+        for ( const ScriptApi::Starting& starting : mApi.AllStarting() )
+            starting( mWorld, entity, instanceHandle );
         mRuntime.Call( instanceHandle, Index( ScriptCallback::Start ) );
     }
 
@@ -416,6 +428,7 @@ private:
     // The state first: everything below holds values of it.
     LuaState mLua{ PrintToLog };
     ScriptRuntime mRuntime;
+    PrefabSpawner mSpawner;
     hmap<Name, u32> mCallbackIndex;
     AssetListenerHandle mListenerHandle;
     EventHandle mCallsHandle;

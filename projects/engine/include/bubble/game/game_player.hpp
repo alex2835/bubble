@@ -1,6 +1,7 @@
 #pragma once
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/game/level_loader.hpp"
+#include "bubble/game/play_options.hpp"
 #include "bubble/game/player_settings.hpp"
 #include "bubble/input/input.hpp"
 #include "bubble/platform/platform.hpp"
@@ -29,25 +30,9 @@ struct GamePlayerOptions
     Ref<PlayerSettings> mSettings = CreateRef<PlayerSettings>();
     // Empty for none kept.
     OsPath mSettingsFile;
+    // The App's network module's own; none for a game nobody joins.
+    Ref<NetworkSession> mNetwork;
 };
-
-// How long a game plays when it is not for a player: a build checked, a
-// picture taken.
-struct PlayOptions
-{
-    // Quits after so many frames.
-    opt<u64> mFramesMaybe;
-    // The last of them written here as a PNG; empty, none.
-    string mScreenshot;
-    // The profiler's zones added up, logged at the end: what a frame's time
-    // goes to, the display not waited for.
-    bool mTimings = false;
-};
-
-// --frames N, --screenshot file.png and --timings, as every program that plays a game
-// takes them: whether the argument at `at` is one, moved past its value; the
-// error when the value is wrong.
-expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const char* const* argv, int& at );
 
 // A game being played in a window of its own: a world a level, input to its
 // UI and its actions, the picture of its first camera, what its scripts ask
@@ -117,6 +102,7 @@ private:
     Input mInput;
     Ref<PlayerSettings> mSettings;
     OsPath mSettingsFile;
+    Ref<NetworkSession> mNetwork;
     // The changes of the settings applied, and how long ago the last ones
     // not written came.
     u64 mChangesApplied = 0;

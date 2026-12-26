@@ -54,7 +54,7 @@
 local P = props { setting = "vsync" }
 type Self = typeof( P ) & { entity: entity }
 
-function on_change( self: Self, value: number | boolean )
+function on_change( self: Self, value: number | boolean | string )
     settings.set( self.setting, value )
 end
 
@@ -79,7 +79,7 @@ end
 local P = props { setting = "volume_music" }
 type Self = typeof( P ) & { entity: entity }
 
-function on_change( self: Self, value: number | boolean )
+function on_change( self: Self, value: number | boolean | string )
     settings.set( self.setting, value )
 end
 

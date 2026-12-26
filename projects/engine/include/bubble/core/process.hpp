@@ -11,4 +11,9 @@ void InitProcess();
 // The process's ANSI code page is UTF-8 - always on platforms other than
 // Windows; on Windows only when the manifest took effect.
 bool ProcessUsesUtf8();
+
+// Ctrl+C, or the system asking the process to end, ends it no more: a
+// server says goodbye first. StopAsked tells of it from then on.
+void WatchForStop();
+bool StopAsked();
 }

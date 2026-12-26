@@ -1,5 +1,6 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/profile.hpp"
+#include "bubble/core/utf8.hpp"
 #include "bubble/localization/localization.hpp"
 #include "bubble/scene/component_types.hpp"
 #include "bubble/scene/hierarchy.hpp"
@@ -181,7 +182,7 @@ public:
         YGConfigSetPointScaleFactor( mConfig, 0.0f );
         for ( const auto drop : { &Ui::DropElement<UiRect>, &Ui::DropElement<UiImage>, &Ui::DropElement<UiText>,
                                   &Ui::DropElement<UiButton>, &Ui::DropElement<UiToggle>, &Ui::DropElement<UiSlider>,
-                                  &Ui::DropElement<UiCanvas> } )
+                                  &Ui::DropElement<UiInput>, &Ui::DropElement<UiCanvas> } )
             ( this->*drop )();
         world.AddStep( Phase::Ui, [this]( f32 ) { LayOut(); } );
         world.GetServices().Add( mScene );
@@ -216,11 +217,20 @@ public:
     void Focus( Entity entity ) override
     {
         const Scene& scene = mWorld.GetScene();
-        mFocused = entity != Entity::Null and Interactive( scene, entity ) ? entity : Entity::Null;
+        FocusOn( entity != Entity::Null and Interactive( scene, entity ) ? entity : Entity::Null );
     }
+
+    bool TakesText() const override { return mFocused != Entity::Null and mWorld.GetScene().Has<UiInput>( mFocused ); }
+
+    void SetClipboard( function<string()> text ) override { mClipboard = std::move( text ); }
 
     bool Take( const InputEvent& event ) override
     {
+        const auto isCtrl = []( Key key ) { return key == Key::LeftCtrl or key == Key::RightCtrl; };
+        if ( const auto* down = get_if<KeyDown>( &event ); down != nullptr and isCtrl( down->mKey ) )
+            mCtrl = true;
+        else if ( const auto* up = get_if<KeyUp>( &event ); up != nullptr and isCtrl( up->mKey ) )
+            mCtrl = false;
         if ( const auto* move = get_if<MouseMove>( &event ) )
             return PointerMoved( move->mPosition );
         if ( const auto* down = get_if<MouseDown>( &event ) )
@@ -241,6 +251,21 @@ public:
             const bool taken = PointerUp( touch->mPosition * screen );
             mHovered = Entity::Null;
             return taken;
+        }
+        if ( TakesText() )
+        {
+            if ( const auto* text = get_if<TextInput>( &event ) )
+            {
+                Type( text->mText );
+                return true;
+            }
+            if ( const auto* key = get_if<KeyDown>( &event ) )
+            {
+                EditingKey( key->mKey );
+                // None of them is the game's: "w" is a letter.
+                mTakenKeys.insert( static_cast<u32>( key->mKey ) );
+                return true;
+            }
         }
         if ( const auto* key = get_if<KeyDown>( &event ) )
             return KeyPressed( key->mKey );
@@ -267,12 +292,13 @@ private:
     static bool IsElement( const Scene& scene, Entity entity )
     {
         return scene.Has<UiRect>( entity ) or scene.Has<UiImage>( entity ) or scene.Has<UiText>( entity ) or
-               scene.Has<UiButton>( entity ) or scene.Has<UiToggle>( entity ) or scene.Has<UiSlider>( entity );
+               IsControl( scene, entity );
     }
 
     static bool IsControl( const Scene& scene, Entity entity )
     {
-        return scene.Has<UiButton>( entity ) or scene.Has<UiToggle>( entity ) or scene.Has<UiSlider>( entity );
+        return scene.Has<UiButton>( entity ) or scene.Has<UiToggle>( entity ) or scene.Has<UiSlider>( entity ) or
+               scene.Has<UiInput>( entity );
     }
 
     static bool Interactive( const Scene& scene, Entity entity )
@@ -283,6 +309,8 @@ private:
             return not toggleMaybe->mDisabled;
         if ( const auto sliderMaybe = scene.TryGet<UiSlider>( entity ) )
             return not sliderMaybe->mDisabled;
+        if ( const auto inputMaybe = scene.TryGet<UiInput>( entity ) )
+            return not inputMaybe->mDisabled;
         return false;
     }
 
@@ -411,7 +439,14 @@ private:
                 note( entry->Error() );
 
         if ( textMaybe )
+        {
             element.mShown = ShownBy( *textMaybe );
+            if ( const auto inputMaybe = scene.TryGet<UiInput>( entity );
+                 inputMaybe and element.mShown.empty() and entity != mFocused )
+                element.mShown = inputMaybe->mPlaceholder;
+        }
+        else if ( scene.Has<UiInput>( entity ) )
+            note( "ui_input: a ui_text beside it is what is typed" );
 
         // A text is as large as it is, unless its box says otherwise. Only a
         // leaf is measured: Yoga lays out a node's children or measures it.
@@ -494,6 +529,11 @@ private:
             return sliderMaybe->mDisabled ? vec4( 0.5f, 0.5f, 0.5f, 0.6f )
                    : lit or held          ? vec4( 0.85f, 0.85f, 0.85f, 1.0f )
                                           : vec4( 1.0f );
+        if ( const auto inputMaybe = scene.TryGet<UiInput>( entity ) )
+            return inputMaybe->mDisabled ? vec4( 0.5f, 0.5f, 0.5f, 0.6f )
+                   : entity == mFocused  ? vec4( 1.4f, 1.4f, 1.4f, 1.0f )
+                   : lit                 ? vec4( 1.2f, 1.2f, 1.2f, 1.0f )
+                                         : vec4( 1.0f );
         return vec4( 1.0f );
     }
 
@@ -575,7 +615,16 @@ private:
                                  .mColor = ToLinear( sliderMaybe->mFill ) * tint } );
             }
             if ( const auto textMaybe = scene.TryGet<UiText>( child ) )
-                AddText( canvas, box, element, *textMaybe, scene.TryGet<UiRect>( child ) );
+            {
+                UiText text = *textMaybe;
+                const auto inputMaybe = scene.TryGet<UiInput>( child );
+                if ( inputMaybe and text.mText.empty() )
+                    text.mColor.mA *= 0.45f;
+                AddText( canvas, box, element, text, rectMaybe );
+                if ( inputMaybe and child == mFocused )
+                    AddCaret( canvas, box, element, text, rectMaybe ? rectMaybe->mPadding : 0.0f,
+                              ToLinear( inputMaybe->mCaret ) );
+            }
             // What draws nothing and does nothing - a row, a column - only lays
             // out: a press goes through it.
             if ( IsControl( scene, child ) or scene.Has<UiImage>( child ) or scene.Has<UiText>( child ) )
@@ -618,6 +667,120 @@ private:
                              .mFont = element.mFont } );
     }
 
+    // Where the next letter goes: on and off, half a second each.
+    void AddCaret( u32 canvas, const UiBox& box, const UiElement& element, const UiText& text, f32 padding, vec4 color )
+    {
+        const auto fontMaybe = element.mFont.TryGet();
+        if ( not fontMaybe or fmod( mTime - mCaretSince, 1.0 ) > 0.5 )
+            return;
+        const string_view before = string_view( text.mText ).substr( 0, min( mCaret, text.mText.size() ) );
+        const f32 width = TextWidth( text.mText, *fontMaybe, text.mSize );
+        const f32 room = box.mMax.x - box.mMin.x - 2.0f * padding - width;
+        const auto align = TryChoice( text.mAlign, "ui_text.align", cTextAligns ).value_or( TextAlign::Start );
+        const f32 start = align == TextAlign::Start ? 0.0f : align == TextAlign::End ? room : room * 0.5f;
+        const vec2 min = box.mMin + vec2( padding + start + TextWidth( before, *fontMaybe, text.mSize ), padding );
+        AddQuad( UiQuad{ .mCanvas = canvas,
+                         .mMin = min,
+                         .mMax = min + vec2( max( 1.0f, text.mSize * 0.07f ), fontMaybe->mLineHeight * text.mSize ),
+                         .mColor = color } );
+    }
+
+    void FocusOn( Entity entity )
+    {
+        if ( entity == mFocused )
+            return;
+        mFocused = entity;
+        if ( TakesText() )
+        {
+            const auto textMaybe = mWorld.GetScene().TryGet<UiText>( entity );
+            mCaret = textMaybe ? textMaybe->mText.size() : 0;
+            mCaretSince = mTime;
+        }
+    }
+
+    // `text` where the caret is, as much of it as there is room for: what is
+    // no letter - a new line of something pasted - is left out.
+    void Type( string_view text )
+    {
+        Scene& scene = mWorld.GetScene();
+        const auto textMaybe = scene.TryGet<UiText>( mFocused );
+        if ( not textMaybe or not Utf8Valid( text ) )
+            return;
+        string& line = textMaybe->mText;
+        mCaret = min( mCaret, line.size() );
+        const auto most = static_cast<size_t>( max( scene.Get<UiInput>( mFocused ).mMostLetters, 0 ) );
+        string added;
+        for ( size_t at = 0, count = Utf8CodePoints( line ); at < text.size() and count < most; )
+            if ( const char32_t c = Utf8Next( text, at ); c >= 32 and c != 127 )
+            {
+                Utf8Append( added, c );
+                ++count;
+            }
+        if ( added.empty() )
+            return;
+        line.insert( mCaret, added );
+        mCaret += added.size();
+        mCaretSince = mTime;
+        Call( mFocused, "on_change"_n, { ScriptArg( line ) } );
+    }
+
+    void EditingKey( Key key )
+    {
+        const auto textMaybe = mWorld.GetScene().TryGet<UiText>( mFocused );
+        if ( not textMaybe )
+            return;
+        string& line = textMaybe->mText;
+        mCaret = min( mCaret, line.size() );
+        // A letter's bytes go together.
+        const auto inLetter = [&]( size_t at ) {
+            return at < line.size() and ( static_cast<u8>( line[at] ) & 0xC0 ) == 0x80;
+        };
+        const auto before = [&] {
+            size_t at = mCaret;
+            while ( at > 0 and inLetter( --at ) )
+                ;
+            return at;
+        };
+        const auto after = [&] {
+            size_t at = min( mCaret + 1, line.size() );
+            while ( inLetter( at ) )
+                ++at;
+            return at;
+        };
+        const auto erase = [&]( size_t from, size_t to ) {
+            if ( from == to )
+                return;
+            line.erase( from, to - from );
+            mCaret = from;
+            Call( mFocused, "on_change"_n, { ScriptArg( line ) } );
+        };
+        mCaretSince = mTime;
+        switch ( key )
+        {
+            case Key::Backspace: erase( before(), mCaret ); break;
+            case Key::Delete: erase( mCaret, after() ); break;
+            case Key::Left: mCaret = before(); break;
+            case Key::Right: mCaret = after(); break;
+            case Key::Home: mCaret = 0; break;
+            case Key::End: mCaret = line.size(); break;
+            case Key::Enter:
+            case Key::KeypadEnter:
+                Call( mFocused, "on_submit"_n, { ScriptArg( line ) } );
+                mFocused = Entity::Null;
+                break;
+            case Key::Escape: mFocused = Entity::Null; break;
+            case Key::V:
+                if ( mCtrl and mClipboard )
+                    Type( mClipboard() );
+                break;
+            case Key::Tab:
+                if ( Navigating() )
+                    FocusNext();
+                break;
+            default: break;
+        }
+    }
+
     // An element hidden, or no longer laid out: no box, no focus.
     void Forget( Entity entity )
     {
@@ -639,6 +802,7 @@ private:
     void LayOut()
     {
         BUBBLE_PROFILE_ZONE_NAMED( "Ui: layout" );
+        mTime += mWorld.RealDt();
         Scene& scene = mWorld.GetScene();
         mScene.mCanvases.clear();
         mScene.mQuads.clear();
@@ -789,12 +953,16 @@ private:
         PointerMoved( screen );
         const auto targetMaybe = TryTargetAt( screen );
         mPointerTaken = targetMaybe.has_value();
+        // A press anywhere else is the end of typing.
+        if ( TakesText() and ( not targetMaybe or targetMaybe->mEntity != mFocused ) )
+            mFocused = Entity::Null;
         if ( not targetMaybe )
             return false;
         if ( targetMaybe->mInteractive )
         {
             mPressed = targetMaybe->mEntity;
-            mFocused = targetMaybe->mNavigable ? targetMaybe->mEntity : Entity::Null;
+            const bool typed = mWorld.GetScene().Has<UiInput>( mPressed );
+            FocusOn( targetMaybe->mNavigable or typed ? targetMaybe->mEntity : Entity::Null );
             if ( mWorld.GetScene().Has<UiSlider>( mPressed ) )
                 SlideTo( mPressed, screen );
         }
@@ -828,7 +996,7 @@ private:
             for ( const Target& target : mTargets )
                 if ( target.mNavigable )
                 {
-                    mFocused = target.mEntity;
+                    FocusOn( target.mEntity );
                     return;
                 }
             return;
@@ -854,7 +1022,7 @@ private:
             }
         }
         if ( chosen != Entity::Null )
-            mFocused = chosen;
+            FocusOn( chosen );
     }
 
     bool Navigating() const
@@ -938,7 +1106,7 @@ private:
         if ( navigable.empty() )
             return;
         const auto at = find( navigable.begin(), navigable.end(), mFocused );
-        mFocused = at == navigable.end() or at + 1 == navigable.end() ? navigable.front() : *( at + 1 );
+        FocusOn( at == navigable.end() or at + 1 == navigable.end() ? navigable.front() : *( at + 1 ) );
     }
 
     World& mWorld;
@@ -952,6 +1120,13 @@ private:
     Entity mPressed;
     Entity mFocused;
     bool mPointerTaken = false;
+    // In the ui_input with the focus: how many bytes are before the caret,
+    // and since when it is seen.
+    size_t mCaret = 0;
+    f64 mCaretSince = 0;
+    f64 mTime = 0;
+    bool mCtrl = false;
+    function<string()> mClipboard;
     // Keys and buttons whose press the UI took: their release is its too.
     hset<u32> mTakenKeys;
     hset<u32> mTakenButtons;
@@ -981,7 +1156,8 @@ void ScriptsOfUi( ScriptApi& api )
         "    focused: () -> entity?,\n"
         "}\n" );
     api.AddCallback( "on_click", "on_click( self )" );
-    api.AddCallback( "on_change", "on_change( self, value: number | boolean )" );
+    api.AddCallback( "on_change", "on_change( self, value: number | boolean | string )" );
+    api.AddCallback( "on_submit", "on_submit( self, text: string )" );
 }
 }
 
@@ -1087,6 +1263,16 @@ ModuleType UiModule( AssetRegistry& assets )
                     .Field<&UiSlider::mDisabled>( "disabled", { .mTooltip = "Does not move" } )
                     .Field<&UiSlider::mFill>(
                         "fill", { .mFlags = FieldInfo::Color, .mTooltip = "The color of the part up to the value" } );
+                reflection.Type<UiInput>( "ui_input" )
+                    .Note( "A line the player types, kept in the ui_text beside it: on_change( self, text ), and "
+                           "on_submit( self, text ) at Enter" )
+                    .Field<&UiInput::mPlaceholder>( "placeholder",
+                                                    { .mTooltip = "Said, paler, while nothing is typed" } )
+                    .Field<&UiInput::mMostLetters>( "most_letters",
+                                                    { .mMin = 0, .mTooltip = "How many letters it takes" } )
+                    .Field<&UiInput::mDisabled>( "disabled", { .mTooltip = "Takes no text" } )
+                    .Field<&UiInput::mCaret>( "caret", { .mFlags = FieldInfo::Color,
+                                                         .mTooltip = "The color of where the next letter goes" } );
                 componentTypes.Add<UiCanvas>( "ui" );
                 componentTypes.Add<UiRect>( "ui" );
                 componentTypes.Add<UiImage>( "ui" );
@@ -1094,6 +1280,7 @@ ModuleType UiModule( AssetRegistry& assets )
                 componentTypes.Add<UiButton>( "ui" );
                 componentTypes.Add<UiToggle>( "ui" );
                 componentTypes.Add<UiSlider>( "ui" );
+                componentTypes.Add<UiInput>( "ui" );
             },
         .mCreate = [&assets]( World& world ) -> Scope<Module> { return CreateScope<Ui>( world, assets ); },
         .mScripts = &ScriptsOfUi,

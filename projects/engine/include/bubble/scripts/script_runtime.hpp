@@ -26,6 +26,9 @@ using ScriptInstanceHandle = Handle<struct ScriptInstanceTag>;
 //                                   props, but not set by the scene or saved
 //                                   (both return their table, for self's type:
 //                                   type Self = typeof( P ) & { entity: entity })
+//   synced { ... }, owned { ... }   more of self, the same on every machine of a
+//                                   networked entity: the first is written by the
+//                                   server, the second by whose the entity is
 //   prop( default, info )           a property with hints for the inspector
 //   require( "./x" | "@alias/x" )   a library's value, shared by the world
 //   start( fn, ... )                runs fn as a coroutine of the instance
@@ -87,10 +90,25 @@ public:
     // Takes it off its events and stops its coroutines. Safe from inside
     // its own callback, and on a handle that is gone already.
     void Destroy( ScriptInstanceHandle instanceHandle );
+    // Its entity is gone, and it is kept for its last callback alone: it
+    // hears no more events and its coroutines are not resumed.
+    void Retire( ScriptInstanceHandle instanceHandle );
     bool Alive( ScriptInstanceHandle instanceHandle ) const;
     bool Enabled( ScriptInstanceHandle instanceHandle ) const;
     // Its self table; nil for an instance that is gone.
     LuaTable Self( ScriptInstanceHandle instanceHandle ) const;
+
+    // The names in self that a networked entity's machines share, each list
+    // in the same order wherever the same file runs. An instance that is
+    // gone has none.
+    struct SharedNames
+    {
+        vector<string> mSynced;
+        vector<string> mOwned;
+
+        friend bool operator==( const SharedNames&, const SharedNames& ) = default;
+    };
+    SharedNames SharedOf( ScriptInstanceHandle instanceHandle ) const;
 
     // Calls the callback with self and `args`; false when it failed or the
     // instance is gone. A script error is the runtime's to handle: it logs
@@ -117,6 +135,11 @@ public:
         EmitWith( event, LuaRest{ { mLua.Value( args )... } } );
     }
 
+    void EmitWith( string_view event, const LuaRest& args );
+    // As on( event, fn ) in the script running: a logic of its own for a
+    // module's events. Outside an instance's code a LuaError.
+    void Subscribe( const string& event, const LuaFunction& fn );
+
 private:
     struct Script
     {
@@ -124,8 +147,11 @@ private:
         AssetRef<ScriptAsset> mAssetRef;
         LuaTable mEnvironment;
         LuaTable mProps;
-        // State each instance starts with, not set from the scene.
+        // State each instance starts with, not set from the scene; the part
+        // of it that machines share.
         LuaTable mLocals;
+        LuaTable mSynced;
+        LuaTable mOwned;
         // By callback index; nil where the file has none.
         vector<LuaFunction> mCallbacks;
     };
@@ -152,7 +178,11 @@ private:
         // The events it is on, to take itself off them when it goes.
         hset<string> mEvents;
         bool mEnabled = true;
+        bool mRetired = false;
     };
+
+    // Enabled, and its entity still there.
+    bool Listens( ScriptInstanceHandle instanceHandle ) const;
 
     struct Library
     {
@@ -174,6 +204,8 @@ private:
         LuaTable mEnvironment;
         LuaTable mProps;
         LuaTable mLocals;
+        LuaTable mSynced;
+        LuaTable mOwned;
         vector<LuaFunction> mCallbacks;
     };
 
@@ -211,7 +243,11 @@ private:
     expected<ScriptFile, ScriptError> TryRunScript( string_view path, const AssetRef<ScriptAsset>& assetRef );
     expected<LibraryFile, ScriptError> TryRunLibrary( string_view path, const AssetRef<ScriptAsset>& assetRef );
     expected<void, string> TryCheckProps( const LuaTable& props );
-    expected<void, string> TryCheckLocals( const LuaTable& locals, const LuaTable& props );
+    // `what`: "local" or "value in synced", for messages; `others`: the tables
+    // self has its other names from.
+    expected<void, string> TryCheckState( const LuaTable& state,
+                                          const char* what,
+                                          span<const pair<LuaTable, const char*>> others );
     expected<void, string> TryCopyInto( const LuaTable& self, const LuaTable& from, bool onlyMissing );
     // Lays `overrides` on `self`, which holds the props: each key a prop of
     // `script`, of the kind its default is.
@@ -230,7 +266,6 @@ private:
     void Changed( const AssetEntryBase& entry );
     expected<void, ScriptError> TryRerun( ScriptHandle scriptHandle );
 
-    void EmitWith( string_view event, const LuaRest& args );
     void Fail( ScriptInstanceHandle instanceHandle, const ScriptError& error );
     void Start( ScriptInstanceHandle instanceHandle, const LuaFunction& fn, const LuaRest& args );
     void Resume( ScriptInstanceHandle instanceHandle, const LuaThread& thread, const LuaRest& args );
@@ -256,6 +291,8 @@ private:
     LuaTable mPathOf;
     LuaTable mPropsOf;
     LuaTable mLocalsOf;
+    LuaTable mSyncedOf;
+    LuaTable mOwnedOf;
     LuaTable mLibraryOf;
     LuaTable mRequiresOf;
     // Metatables of a file's environment while it runs (reads go to the

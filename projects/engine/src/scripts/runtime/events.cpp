@@ -13,7 +13,7 @@ void ScriptRuntime::EmitWith( string_view event, const LuaRest& args )
     const vector<Subscriber> subscribers = found->second;
     for ( const Subscriber& subscriber : subscribers )
     {
-        if ( not Enabled( subscriber.mInstanceHandle ) )
+        if ( not Listens( subscriber.mInstanceHandle ) )
             continue;
         expected<LuaValue, ScriptError> calledMaybe;
         {

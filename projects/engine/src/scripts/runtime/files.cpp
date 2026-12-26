@@ -73,8 +73,16 @@ expected<ScriptRuntime::ScriptFile, ScriptError> ScriptRuntime::TryRunScript( st
     if ( auto checkedMaybe = TryCheckProps( file.mProps ); not checkedMaybe )
         return fail( checkedMaybe.error() );
     file.mLocals = PassportOf( mLocalsOf, env );
-    if ( auto checkedMaybe = TryCheckLocals( file.mLocals, file.mProps ); not checkedMaybe )
-        return fail( checkedMaybe.error() );
+    file.mSynced = PassportOf( mSyncedOf, env );
+    file.mOwned = PassportOf( mOwnedOf, env );
+    const array<pair<LuaTable, const char*>, 4> names{ { { file.mProps, "prop" },
+                                                         { file.mLocals, "local" },
+                                                         { file.mSynced, "value in synced" },
+                                                         { file.mOwned, "value in owned" } } };
+    for ( size_t at = 1; at < names.size(); ++at )
+        if ( auto checkedMaybe = TryCheckState( names[at].first, names[at].second, span( names ).first( at ) );
+             not checkedMaybe )
+            return fail( checkedMaybe.error() );
 
     for ( const string& name : mCallbacks )
     {
@@ -135,19 +143,29 @@ expected<void, string> ScriptRuntime::TryCheckProps( const LuaTable& props )
     return {};
 }
 
-// Locals are not saved, so any value will do; what matters is that self
-// has one meaning for each name.
-expected<void, string> ScriptRuntime::TryCheckLocals( const LuaTable& locals, const LuaTable& props )
+// Locals are not saved, so any value will do; what machines share has to
+// be data. self has one meaning for each name.
+expected<void, string> ScriptRuntime::TryCheckState( const LuaTable& state,
+                                                     const char* what,
+                                                     span<const pair<LuaTable, const char*>> others )
 {
-    for ( const auto& [key, value] : locals.Pairs() )
+    const bool shared = what != "local"sv;
+    for ( const auto& [key, value] : state.Pairs() )
     {
         const auto nameMaybe = key.TryAs<string>();
         if ( not nameMaybe )
-            return unexpected( "locals are named, " + key.Describe() + " is not a name" );
+            return unexpected( format( "{} are named, {} is not a name", shared ? "synced and owned values" : "locals",
+                                       key.Describe() ) );
         if ( *nameMaybe == "entity" )
-            return unexpected( "a local cannot be called 'entity': self.entity is the engine's"s );
-        if ( not props.RawGet( key ).IsNil() )
-            return unexpected( format( "{} is both a prop and a local; self has one of each name", *nameMaybe ) );
+            return unexpected( format( "a {} cannot be called 'entity': self.entity is the engine's", what ) );
+        for ( const auto& [other, otherWhat] : others )
+            if ( not other.RawGet( key ).IsNil() )
+                return unexpected(
+                    format( "{} is both a {} and a {}; self has one of each name", *nameMaybe, otherWhat, what ) );
+        if ( not shared )
+            continue;
+        if ( auto encodedMaybe = mLua.TryEncode( value ); not encodedMaybe )
+            return unexpected( format( "{} {}: {}", what, *nameMaybe, encodedMaybe.error() ) );
     }
     return {};
 }

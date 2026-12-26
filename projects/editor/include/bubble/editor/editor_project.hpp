@@ -7,6 +7,7 @@
 #include "bubble/import/project_assets.hpp"
 #include "bubble/import/script_importer.hpp"
 #include "bubble/localization/localization.hpp"
+#include "bubble/network/network_session.hpp"
 #include "bubble/world/app.hpp"
 #include "bubble/world/project.hpp"
 
@@ -83,6 +84,8 @@ public:
     // The project's texts: shown in its main language here, whatever the
     // system's, until the player's settings above choose another.
     Localization& GetLocalization() { return *mLocalization; }
+    // Who plays with a game played here: left as it stops.
+    NetworkSession& GetNetwork() { return *mNetwork; }
     // Runs an operator on the workspace; its error is logged, as a menu or a
     // key that ran it has no one else to tell.
     bool Run( string_view id, const Json& args = Json() );
@@ -113,6 +116,8 @@ private:
     ProjectAssets mProject;
     AssetRegistry mAssets;
     Ref<Localization> mLocalization = CreateRef<Localization>( mAssets );
+    // Known to others by the name the project had as it was opened.
+    Ref<NetworkSession> mNetwork;
     // Its documents hold worlds, which hold the registry's assets: after
     // both, so it goes first.
     Workspace mWorkspace;

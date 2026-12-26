@@ -1,4 +1,6 @@
-// bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--import-only] [--build [folder]]
+// bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--level path]
+//               [--host | --server | --join address] [--port N] [--players N] [--name text]
+//               [--import-only] [--build [folder]]
 //
 // Plays a project - its project.bubble, or the folder it is in -: its sources imported into .bubble/imported
 // as it starts and again as they change - the registry reloading them -, its
@@ -8,11 +10,15 @@
 // with --frames, or until the window is closed -, and
 // --import-only imports and quits: .import files are written for the sources
 // that had none. --build makes the game that ships instead - its executable
-// and its data, in .bubble/game when no folder is given.
+// and its data, in .bubble/game when no folder is given. --level starts with
+// another level than the project's; --host lets others join from the start,
+// --join joins one who does, --server runs the game for others alone, with no
+// window, until Ctrl+C (bubble/game/play_options.hpp).
 #include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/core/utf8.hpp"
 #include "bubble/game/game_player.hpp"
+#include "bubble/game/game_server.hpp"
 #include "bubble/import/game_build.hpp"
 #include "bubble/import/project_assets.hpp"
 #include "bubble/import/project_setup.hpp"
@@ -69,7 +75,8 @@ expected<Arguments, string> TryArguments( int argc, char** argv )
     }
     if ( not rooted )
         return unexpected(
-            "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--import-only] "
+            "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--level path] "
+            "[--host | --server | --join address] [--port N] [--players N] [--name text] [--import-only] "
             "[--build [folder]]"s );
     return arguments;
 }
@@ -116,17 +123,24 @@ int main( int argc, char** argv )
 
     App app;
     AssetRegistry assets( project.GetCatalog(), AssetRegistry::FromDirectory( arguments.mRoot ), app.GetJobs() );
-    const auto platformMaybe = Platform::TryStart( PlatformOptions{ .mVideoDriver = {}, .mMouseAsTouch = false } );
+    const bool serves = arguments.mPlay.mPlay == PlayOptions::Play::Serve;
+    // A server's machine need not have a screen, nor speakers.
+    const auto platformMaybe =
+        Platform::TryStart( PlatformOptions{ .mVideoDriver = serves ? "dummy" : "", .mMouseAsTouch = false } );
     if ( not platformMaybe )
     {
         LogError( "{}", platformMaybe.error() );
         return 1;
     }
     Platform& platform = **platformMaybe;
-    auto deviceMaybe = AudioDevice::TryStart();
-    if ( not deviceMaybe )
-        LogWarning( "{}", deviceMaybe.error() );
-    const Scope<AudioDevice> audio = deviceMaybe ? std::move( *deviceMaybe ) : AudioDevice::Offline();
+    Scope<AudioDevice> audio = AudioDevice::Offline();
+    if ( not serves )
+    {
+        if ( auto deviceMaybe = AudioDevice::TryStart() )
+            audio = std::move( *deviceMaybe );
+        else
+            LogWarning( "{}", deviceMaybe.error() );
+    }
     Ref<SaveSlots> saves;
     OsPath settingsFile;
     const string game = settings.mName.empty() ? "bubble" : settings.mName;
@@ -143,6 +157,7 @@ int main( int argc, char** argv )
     if ( const auto luaurcMaybe = project.GetFiles().TryRead( *AssetPath::TryFrom( ".luaurc" ) ) )
         if ( auto readMaybe = TryReadLuaurc( *luaurcMaybe ) )
             aliases = std::move( *readMaybe );
+    const auto network = CreateRef<NetworkSession>( NetworkSessionOptions{ .mGame = game } );
     AddEngineModules( app, assets, *audio,
                       ScriptModuleOptions{ .mGlobals = {},
                                            .mAliases = aliases,
@@ -150,7 +165,7 @@ int main( int argc, char** argv )
                                            .mProgress = CreateRef<ScriptProgress>(),
                                            .mSaves = saves,
                                            .mGameVersion = game },
-                      playerSettings, localization );
+                      playerSettings, localization, network );
 
     // Scripts are checked strictly against the engine's declarations with the
     // project's actions.
@@ -198,29 +213,18 @@ int main( int argc, char** argv )
     }
 
     RegisterEngineLoaders( assets );
-    const auto levelIdMaybe = settings.TryStartLevel( project.GetCatalog() );
+    const auto levelIdMaybe = TryLevelToPlay( arguments.mPlay, settings, project.GetCatalog() );
     if ( not levelIdMaybe )
     {
-        LogError( "{}: start_level: no such level in the project", cProjectFile );
+        LogError( "{}", levelIdMaybe.error() );
         return 1;
     }
     LevelLoader levels( [&project]( const AssetPath& path ) { return project.GetFiles().TryRead( path ); },
                         app.GetComponentTypes(), project.GetCatalog() );
-    const auto playerMaybe = GamePlayer::TryStart( app, assets, platform, *audio, std::move( levels ),
-                                                   GamePlayerOptions{ .mTitle = game,
-                                                                      .mActions = settings.mActions,
-                                                                      .mLevel = *levelIdMaybe,
-                                                                      .mSettings = playerSettings,
-                                                                      .mSettingsFile = settingsFile } );
-    if ( not playerMaybe )
-    {
-        LogError( "{}", playerMaybe.error() );
-        return 1;
-    }
+    // The project's files looked at now and then: what changed imported and
+    // reloaded, the game going on.
     f64 sinceLook = 0;
-    const auto playedMaybe = ( *playerMaybe )->TryPlay( arguments.mPlay, [&]( f64 elapsed ) {
-        // The project's files looked at now and then: what changed imported
-        // and reloaded, the game going on.
+    const auto look = [&]( f64 elapsed ) {
         sinceLook += elapsed;
         if ( sinceLook <= 0.5 )
             return;
@@ -232,7 +236,36 @@ int main( int argc, char** argv )
                 if ( auto reloadedMaybe = assets.TryReload( path ); not reloadedMaybe )
                     LogError( "{}", reloadedMaybe.error() );
         }
-    } );
+    };
+    if ( serves )
+    {
+        ServerOptions server = arguments.mPlay.mServer;
+        if ( server.mName.empty() )
+            server.mName = game;
+        const auto serverMaybe =
+            GameServer::TryStart( app, assets, std::move( levels ), network,
+                                  GameServerOptions{ .mLevel = *levelIdMaybe, .mServer = server } );
+        if ( not serverMaybe )
+        {
+            LogError( "{}", serverMaybe.error() );
+            return 1;
+        }
+        ( *serverMaybe )->Run( arguments.mPlay.TrySeconds(), look );
+        return 0;
+    }
+    const auto playerMaybe = GamePlayer::TryStart( app, assets, platform, *audio, std::move( levels ),
+                                                   GamePlayerOptions{ .mTitle = game,
+                                                                      .mActions = settings.mActions,
+                                                                      .mLevel = *levelIdMaybe,
+                                                                      .mSettings = playerSettings,
+                                                                      .mSettingsFile = settingsFile,
+                                                                      .mNetwork = network } );
+    if ( not playerMaybe )
+    {
+        LogError( "{}", playerMaybe.error() );
+        return 1;
+    }
+    const auto playedMaybe = ( *playerMaybe )->TryPlay( arguments.mPlay, look );
     if ( not playedMaybe )
         LogError( "{}", playedMaybe.error() );
     return playedMaybe ? 0 : 1;

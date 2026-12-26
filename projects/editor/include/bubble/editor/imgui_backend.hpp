@@ -46,8 +46,9 @@ public:
     // after the frame before.
     void NewFrame( f64 elapsed );
     // After the frame's widgets: the pointer and the keyboard as ImGui wants
-    // them - a text field takes text.
-    void EndFrame();
+    // them - a text field takes text, or, `gameTyped`, one of the game's
+    // played here.
+    void EndFrame( bool gameTyped = false );
 
 private:
     void Modifier( ImGuiKey modifier, Key left, Key right );

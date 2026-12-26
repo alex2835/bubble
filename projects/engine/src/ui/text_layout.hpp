@@ -40,4 +40,6 @@ TextLayout LayOutText( string_view text,
                        f32 wrapWidth,
                        f32 boxWidth,
                        TextAlign align );
+// How far one line of it goes, the spaces at its end too: where a caret is.
+f32 TextWidth( string_view text, const FontAsset& font, f32 size );
 }

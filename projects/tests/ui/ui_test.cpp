@@ -476,6 +476,68 @@ end
             CHECK( quad.mMax.x == doctest::Approx( 80.0f ) );
 }
 
+TEST_CASE( "A ui_input takes what is typed once pressed: letters where the caret is, what is pasted, Enter at the end" )
+{
+    UiFixture f;
+    const AssetId script = f.Script( "scripts/name.luau", R"(
+function on_change( self, value: number | boolean | string ) record( "now " .. tostring( value ) ) end
+function on_submit( self, text: string ) record( "done " .. text ) end
+)" );
+    Scene scene;
+    const Entity canvas = UiFixture::Canvas( scene );
+    const Entity name = UiFixture::Box( scene, canvas, "name", UiFixture::Sized( "200", "40" ) );
+    scene.Add<UiText>( name, UiText{ .mText = "", .mFont = f.Font(), .mSize = 20, .mColor = {}, .mWrap = false } );
+    scene.Add<UiInput>( name, UiInput{ .mPlaceholder = "AAAA", .mMostLetters = 5, .mCaret = {} } );
+    scene.Add<Script>( name, Script{ .mAsset = script } );
+    World world( f.mApp, std::move( scene ) );
+    f.Frames( world );
+    UiWorld& ui = world.Get<UiWorld>();
+    const auto text = [&] { return world.GetScene().Get<UiText>( name ).mText; };
+    const auto letters = [&] { return world.Get<UiScene>().mQuads.size(); };
+    const auto press = [&]( Key key ) {
+        CHECK( ui.Take( KeyDown{ .mKey = key } ) );
+        CHECK( ui.Take( KeyUp{ .mKey = key } ) );
+    };
+    CHECK( letters() == 4 );
+    CHECK_FALSE( ui.TakesText() );
+    CHECK_FALSE( ui.Take( KeyDown{ .mKey = Key::W } ) );
+
+    UiFixture::Click( world, vec2( 20.0f, 20.0f ) );
+    CHECK( ui.TakesText() );
+    f.Frames( world, 1 );
+    // Nothing but the caret.
+    CHECK( letters() == 1 );
+    press( Key::W );
+    CHECK( ui.Take( TextInput{ .mText = "Я" } ) );
+    CHECK( ui.Take( TextInput{ .mText = "A" } ) );
+    press( Key::Left );
+    press( Key::Left );
+    CHECK( ui.Take( TextInput{ .mText = "A" } ) );
+    CHECK( text() == "AЯA" );
+    press( Key::Delete );
+    CHECK( text() == "AA" );
+    press( Key::End );
+    press( Key::Backspace );
+    CHECK( text() == "A" );
+    // As much of it as there is room for, on one line.
+    ui.SetClipboard( [] { return "1\n23456"s; } );
+    CHECK( ui.Take( KeyDown{ .mKey = Key::LeftCtrl } ) );
+    press( Key::V );
+    press( Key::LeftCtrl );
+    CHECK( text() == "A1234" );
+    f.mRecorded.clear();
+    press( Key::Enter );
+    CHECK_FALSE( ui.TakesText() );
+    CHECK_FALSE( ui.Take( KeyDown{ .mKey = Key::W } ) );
+    f.Frames( world, 2 );
+    CHECK( f.mRecorded.back() == "done A1234" );
+    // A press elsewhere is the end of it too.
+    UiFixture::Click( world, vec2( 20.0f, 20.0f ) );
+    CHECK( ui.TakesText() );
+    UiFixture::Click( world, vec2( 600.0f, 600.0f ) );
+    CHECK_FALSE( ui.TakesText() );
+}
+
 TEST_CASE( "A world canvas puts its pixels about its entity, Y down; a wrong length is said once" )
 {
     LogWatch log;
@@ -511,7 +573,7 @@ TEST_CASE( "What the UI gives scripts is declared, and ui.focus moves the focus"
     const string declarations = WriteScriptDeclarations( f.mApp );
     CHECK( declarations.find( "declare ui: {\n    focus: (target: entity?) -> (),\n" ) != string::npos );
     CHECK( declarations.find( "--     on_click( self )\n" ) != string::npos );
-    CHECK( declarations.find( "--     on_change( self, value: number | boolean )\n" ) != string::npos );
+    CHECK( declarations.find( "--     on_change( self, value: number | boolean | string )\n" ) != string::npos );
     CHECK( declarations.find( "declare extern type ui_text with\n" ) != string::npos );
 
     const AssetId script = f.Script( "scripts/menu.luau", R"(

@@ -81,6 +81,8 @@ struct RigidBody
 // nothing. Jolt holds about ten to one between masses touching, and a body
 // far lighter shakes under the character until it seems to stand on nothing
 // a step in four: hence 10, not a person's 70, beside bodies' 1.
+// Kinematic, it is moved by its transform instead - by another machine's
+// player, in a cutscene -, through anything, and still knows the ground.
 struct CharacterController
 {
     f32 mRadius = 0.4f;
@@ -88,6 +90,7 @@ struct CharacterController
     f32 mMaxSlope = 0.7853982f;
     f32 mStepHeight = 0.35f;
     f32 mMass = 10.0f;
+    bool mKinematic = false;
 };
 
 // Holds the entity's body to another's, or to the world, so they move only

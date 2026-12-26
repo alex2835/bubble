@@ -18,6 +18,23 @@ Where the entity is, relative to its parent. Forward is -Z, up is +Y; angles tur
 | `rotation` | three angles | 0°, 0°, 0° | Pitch about X, yaw about Y, roll about Z. Radians in scripts and files |
 | `scale` | vector | 1, 1, 1 | How many times larger along each axis |
 
+## Network
+
+### networked
+
+The same entity on every machine that plays the level: moved by its owner's, shown by the others.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `owner` | whole number | 0 | The player whose machine moves it and writes its script's owned values; 0: the server's. The server sets it |
+
+In scripts besides:
+
+```
+mine: boolean
+velocity: vector
+```
+
 ## Scripts
 
 ### script
@@ -169,6 +186,7 @@ A character that walks, moved by the velocity its script sets; its origin is at 
 | `max_slope` | angle | 45° | The steepest ground it stands on |
 | `step_height` | number | 0.35 | Meters: the highest step it climbs |
 | `mass` | number | 10 | Kilograms it presses with on a body it stands on; keep it within about ten times theirs |
+| `kinematic` | on or off | off | Moved by its transform, through anything, instead of by its velocity; it still knows the ground |
 
 In scripts besides:
 
@@ -512,6 +530,17 @@ A value set by dragging: on_change( self, value ).
 | `disabled` | on or off | off | Does not move |
 | `fill` | color | 0.4, 0.6, 0.9, 1 | The color of the part up to the value |
 
+### ui_input
+
+A line the player types, kept in the ui_text beside it: on_change( self, text ), and on_submit( self, text ) at Enter.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `placeholder` | text |  | Said, paler, while nothing is typed |
+| `most_letters` | whole number | 32 | How many letters it takes |
+| `disabled` | on or off | off | Takes no text |
+| `caret` | color | 1, 1, 1, 1 | The color of where the next letter goes |
+
 ## Rendering
 
 ### terrain
@@ -783,6 +812,9 @@ Fog over the whole level: what is far takes its color. The level's first counts.
 What the engine calls in an entity's script, besides `on_start( self )`,
 `on_fixed_update( self, dt )`, `on_update( self, dt )` and `on_destroy( self )`:
 
+- `on_player_joined( self, player: number )`
+- `on_player_left( self, player: number )`
+- `on_synced( self, name: string )`
 - `on_arrive( self, reached: boolean )`
 - `on_collision( self, other: entity, point: vector, normal: vector )`
 - `on_trigger_enter( self, other: entity )`
@@ -791,4 +823,5 @@ What the engine calls in an entity's script, besides `on_start( self )`,
 - `on_animation_event( self, name: string )`
 - `on_language_change( self, language: string )`
 - `on_click( self )`
-- `on_change( self, value: number | boolean )`
+- `on_change( self, value: number | boolean | string )`
+- `on_submit( self, text: string )`

@@ -63,6 +63,8 @@ EditorProject::EditorProject( ProjectFiles files, AssetRegistry::ReadImported re
     : mSettings( std::move( settings ) ),
       mProject( files, Importers(), cEngineFileExtensions ),
       mAssets( mProject.GetCatalog(), std::move( read ), mApp.GetJobs() ),
+      mNetwork( CreateRef<NetworkSession>(
+          NetworkSessionOptions{ .mGame = mSettings.mName.empty() ? "bubble" : mSettings.mName } ) ),
       mWorkspace( mApp.GetComponentTypes(), files, mProject.GetCatalog() )
 {
 }
@@ -90,7 +92,7 @@ expected<void, string> EditorProject::TryStart( AudioDevice& audio )
                                            // memory, never over the player's slots.
                                            .mSaves = SaveSlotsInMemory(),
                                            .mGameVersion = game },
-                      mPlayerSettings, mLocalization );
+                      mPlayerSettings, mLocalization, mNetwork );
 
     auto checkMaybe = TryScriptCheck();
     if ( not checkMaybe )

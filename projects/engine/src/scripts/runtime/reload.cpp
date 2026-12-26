@@ -20,11 +20,13 @@ expected<void, ScriptError> ScriptRuntime::TryRerun( ScriptHandle scriptHandle )
     scriptMaybe->mEnvironment = std::move( ranMaybe->mEnvironment );
     scriptMaybe->mProps = std::move( ranMaybe->mProps );
     scriptMaybe->mLocals = std::move( ranMaybe->mLocals );
+    scriptMaybe->mSynced = std::move( ranMaybe->mSynced );
+    scriptMaybe->mOwned = std::move( ranMaybe->mOwned );
     scriptMaybe->mCallbacks = std::move( ranMaybe->mCallbacks );
 
     // Instances keep self, gain the new props and locals, and come back on.
-    const LuaTable props = scriptMaybe->mProps;
-    const LuaTable locals = scriptMaybe->mLocals;
+    const array<LuaTable, 4> declared{ scriptMaybe->mProps, scriptMaybe->mLocals, scriptMaybe->mSynced,
+                                       scriptMaybe->mOwned };
     for ( const ScriptInstanceHandle instanceHandle : mInstances.Handles() )
     {
         auto instanceMaybe = mInstances.TryGet( instanceHandle );
@@ -33,8 +35,8 @@ expected<void, ScriptError> ScriptRuntime::TryRerun( ScriptHandle scriptHandle )
         // Props copy as Create copied them, a failure there would have failed
         // the run; a copy fails only on tables nested past the limit, and
         // then the instance goes on without the new value.
-        (void)TryCopyInto( instanceMaybe->mSelf, props, true );
-        (void)TryCopyInto( instanceMaybe->mSelf, locals, true );
+        for ( const LuaTable& table : declared )
+            (void)TryCopyInto( instanceMaybe->mSelf, table, true );
         instanceMaybe->mEnabled = true;
     }
     return {};

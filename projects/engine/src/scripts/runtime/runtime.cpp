@@ -33,6 +33,8 @@ ScriptRuntime::ScriptRuntime( LuaState& lua, AssetRegistry& assets, vector<strin
     mPathOf = mLua.NewWeakKeyTable();
     mPropsOf = mLua.NewWeakKeyTable();
     mLocalsOf = mLua.NewWeakKeyTable();
+    mSyncedOf = mLua.NewWeakKeyTable();
+    mOwnedOf = mLua.NewWeakKeyTable();
     mLibraryOf = mLua.NewWeakKeyTable();
     mRequiresOf = mLua.NewWeakKeyTable();
 
@@ -72,15 +74,21 @@ void ScriptRuntime::RegisterGlobals()
         return props;
     };
 
-    globals["locals"] = [this]( const LuaTable& locals ) {
-        const LuaTable file = mLua.CallerEnvironment();
-        if ( mLibraryOf[file].Truthy() )
-            throw LuaError( "locals belong to entity scripts; a library keeps its state in its own locals" );
-        if ( not mLocalsOf[file].IsNil() )
-            throw LuaError( "locals is declared once, at the top of the file" );
-        mLocalsOf[file] = locals;
-        return locals;
+    const auto state = [&]( const char* name, LuaTable& tables ) {
+        globals[name] = [this, name, &tables]( const LuaTable& declared ) {
+            const LuaTable file = mLua.CallerEnvironment();
+            if ( mLibraryOf[file].Truthy() )
+                throw LuaError( format( "{} belong to entity scripts; a library keeps its state in its own locals",
+                                        name == "locals"sv ? "locals"s : format( "{} values", name ) ) );
+            if ( not tables[file].IsNil() )
+                throw LuaError( format( "{} is declared once, at the top of the file", name ) );
+            tables[file] = declared;
+            return declared;
+        };
     };
+    state( "locals", mLocalsOf );
+    state( "synced", mSyncedOf );
+    state( "owned", mOwnedOf );
 
     // The hints are for the inspector and are read on import; at run time
     // a prop is its default.
@@ -133,13 +141,16 @@ void ScriptRuntime::RegisterGlobals()
         return LuaYield{ tween };
     };
 
-    globals["on"] = [this]( const string& event, const LuaFunction& fn ) {
-        const ScriptInstanceHandle instanceHandle = Current( "on" );
-        mEvents[event].push_back( Subscriber{ instanceHandle, fn } );
-        mInstances.TryGet( instanceHandle )->mEvents.insert( event );
-    };
+    globals["on"] = [this]( const string& event, const LuaFunction& fn ) { Subscribe( event, fn ); };
 
     globals["emit"] = [this]( const string& event, const LuaRest& args ) { EmitWith( event, args ); };
+}
+
+void ScriptRuntime::Subscribe( const string& event, const LuaFunction& fn )
+{
+    const ScriptInstanceHandle instanceHandle = Current( "on" );
+    mEvents[event].push_back( Subscriber{ instanceHandle, fn } );
+    mInstances.TryGet( instanceHandle )->mEvents.insert( event );
 }
 
 ScriptInstanceHandle ScriptRuntime::Current( const char* what ) const

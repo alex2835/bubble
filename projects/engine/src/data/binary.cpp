@@ -2,10 +2,39 @@
 
 namespace bubble
 {
+namespace
+{
+template <typename T>
+void Append( string& bytes, T value )
+{
+    for ( u32 at = 0; at < sizeof( T ); ++at )
+        bytes.push_back( static_cast<char>( ( u64{ value } >> ( 8 * at ) ) & 0xff ) );
+}
+}
+
+void BinaryWriter::U8( u8 value )
+{
+    Append( mBytes, value );
+}
+
+void BinaryWriter::U16( u16 value )
+{
+    Append( mBytes, value );
+}
+
 void BinaryWriter::U32( u32 value )
 {
-    for ( u32 shift = 0; shift < 32; shift += 8 )
-        mBytes.push_back( static_cast<char>( ( value >> shift ) & 0xff ) );
+    Append( mBytes, value );
+}
+
+void BinaryWriter::U64( u64 value )
+{
+    Append( mBytes, value );
+}
+
+void BinaryWriter::F64( f64 value )
+{
+    U64( bit_cast<u64>( value ) );
 }
 
 void BinaryWriter::F32( f32 value )
@@ -29,15 +58,46 @@ void BinaryWriter::Text( string_view text )
     Bytes( text );
 }
 
+bool BinaryReader::HasMore( u64 count )
+{
+    mShort = mShort or Left() < count;
+    return not mShort;
+}
+
+opt<u64> BinaryReader::TryBits( u32 count )
+{
+    if ( not HasMore( count ) )
+        return nullopt;
+    u64 value = 0;
+    for ( u32 i = 0; i < count; ++i )
+        value |= u64{ static_cast<u8>( mBytes[mAt + i] ) } << ( 8 * i );
+    mAt += count;
+    return value;
+}
+
+opt<u8> BinaryReader::TryU8()
+{
+    return TryBits( 1 ).transform( []( u64 bits ) { return static_cast<u8>( bits ); } );
+}
+
+opt<u16> BinaryReader::TryU16()
+{
+    return TryBits( 2 ).transform( []( u64 bits ) { return static_cast<u16>( bits ); } );
+}
+
 opt<u32> BinaryReader::TryU32()
 {
-    if ( Left() < 4 )
-        return nullopt;
-    u32 value = 0;
-    for ( u32 i = 0; i < 4; ++i )
-        value |= u32{ static_cast<u8>( mBytes[mAt + i] ) } << ( 8 * i );
-    mAt += 4;
-    return value;
+    return TryBits( 4 ).transform( []( u64 bits ) { return static_cast<u32>( bits ); } );
+}
+
+opt<u64> BinaryReader::TryU64()
+{
+    return TryBits( 8 );
+}
+
+opt<f64> BinaryReader::TryF64()
+{
+    return TryU64().transform( []( u64 bits ) { return bit_cast<f64>( bits ); } );
 }
 
 opt<f32> BinaryReader::TryF32()
@@ -50,7 +110,7 @@ opt<f32> BinaryReader::TryF32()
 
 opt<string_view> BinaryReader::TryBytes( u64 count )
 {
-    if ( Left() < count )
+    if ( not HasMore( count ) )
         return nullopt;
     const string_view taken = mBytes.substr( mAt, static_cast<size_t>( count ) );
     mAt += static_cast<size_t>( count );

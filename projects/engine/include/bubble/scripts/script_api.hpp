@@ -4,6 +4,7 @@
 #include "bubble/scripts/lua.hpp"
 #include "bubble/types/containers.hpp"
 #include "bubble/types/function.hpp"
+#include "bubble/types/handle.hpp"
 #include "bubble/types/math.hpp"
 #include "bubble/types/variant.hpp"
 
@@ -11,6 +12,7 @@ namespace bubble
 {
 class App;
 class World;
+using ScriptInstanceHandle = Handle<struct ScriptInstanceTag>;
 
 // A component as a world's scripts hold it: its entity. Each component has
 // a Luau type of its own over it, so the type says which.
@@ -46,6 +48,7 @@ class ScriptApi
 public:
     using Extend = function<void( LuaTypeBuilder<ScriptComponent>& type, World& world )>;
     using Add = function<void( LuaState& lua, World& world )>;
+    using Starting = function<void( World& world, Entity entity, ScriptInstanceHandle instanceHandle )>;
 
     struct Extension
     {
@@ -73,15 +76,20 @@ public:
     void ExtendComponent( Name component, Extend extend, string declaration );
     void AddGlobals( Add add, string declaration );
     void AddCallback( string name, string signature );
+    // Called for every instance made, its self whole, right before its
+    // on_start: what the module knows better than the file's defaults.
+    void BeforeStart( Starting fn ) { mStarting.push_back( std::move( fn ) ); }
 
     span<const Extension> Extensions() const { return mExtensions; }
     span<const Globals> AllGlobals() const { return mGlobals; }
     span<const Callback> Callbacks() const { return mCallbacks; }
+    span<const Starting> AllStarting() const { return mStarting; }
 
 private:
     vector<Extension> mExtensions;
     vector<Globals> mGlobals;
     vector<Callback> mCallbacks;
+    vector<Starting> mStarting;
 };
 
 // Every App module's, in App's order.

@@ -128,4 +128,19 @@ TextLayout LayOutText( string_view text, const FontAsset& font, f32 size, f32 wr
     }
     return layout;
 }
+
+f32 TextWidth( string_view text, const FontAsset& font, f32 size )
+{
+    f32 width = 0;
+    u32 previous = 0;
+    for ( size_t at = 0; at < text.size(); )
+    {
+        const auto c = static_cast<u32>( Utf8Next( text, at ) );
+        width += previous != 0 ? font.Kerning( previous, c ) : 0.0f;
+        if ( const auto glyphMaybe = font.TryGlyph( c ) )
+            width += glyphMaybe->mAdvance;
+        previous = c;
+    }
+    return width * size;
+}
 }

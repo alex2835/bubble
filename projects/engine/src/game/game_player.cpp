@@ -51,30 +51,6 @@ RendererOptions OptionsOf( const PlayerSettings& settings )
 }
 }
 
-expected<bool, string> TryTakePlayOption( PlayOptions& options, int argc, const char* const* argv, int& at )
-{
-    const string_view argument( argv[at] );
-    if ( argument == "--timings" )
-    {
-        options.mTimings = true;
-        return true;
-    }
-    if ( ( argument != "--frames" and argument != "--screenshot" ) or at + 1 >= argc )
-        return false;
-    const string_view value( argv[++at] );
-    if ( argument == "--screenshot" )
-    {
-        options.mScreenshot = value;
-        return true;
-    }
-    u64 frames = 0;
-    const auto [end, error] = from_chars( value.data(), value.data() + value.size(), frames );
-    if ( error != errc() or end != value.data() + value.size() )
-        return unexpected( format( "--frames {}: a whole number of frames", value ) );
-    options.mFramesMaybe = frames;
-    return true;
-}
-
 namespace
 {
 // The world drawn for what the drawing loads and compiles, into a texture
@@ -161,6 +137,7 @@ GamePlayer::GamePlayer( App& app,
       mInput( std::move( options.mActions ) ),
       mSettings( std::move( options.mSettings ) ),
       mSettingsFile( std::move( options.mSettingsFile ) ),
+      mNetwork( std::move( options.mNetwork ) ),
       mStartup( Gpu::Start( mWindow ) ),
       mView( CreateScope<RenderView>() )
 {
@@ -190,6 +167,7 @@ void GamePlayer::MakeWorld( Scene scene, const AssetId& levelId )
     mWorld = CreateScope<World>( mApp, std::move( scene ), WorldOptions{ .mLevel = levelId } );
     mWorld->SetInput( WorldInput{ .mLatchStep = [this] { return mInput.LatchStep(); },
                                   .mLatchFrame = [this] { return mInput.LatchFrame(); } } );
+    mWorld->Get<UiWorld>().SetClipboard( [this] { return mPlatform.ClipboardText(); } );
     // A frame of no time gathers what it shows, which starts the loads.
     mWorld->Frame( 0.0 );
     mLoadingForMaybe = 0.0;
@@ -218,6 +196,7 @@ void GamePlayer::TakeInput()
             continue;
         mInput.Handle( event );
     }
+    mWindow.SetTextInput( ui.TakesText() );
 }
 
 void GamePlayer::ServeGame()
@@ -402,6 +381,9 @@ bool GamePlayer::Frame( f64 elapsed )
     BUBBLE_PROFILE_ZONE_NAMED( "Game frame" );
     TakeInput();
     mApp.GetJobs().RunMainQueue();
+    // While a level loads too, or the others would think this one gone.
+    if ( mNetwork )
+        mNetwork->Update();
     // A level's time begins as it is seen.
     if ( Loading( elapsed ) )
         return mError.empty() and not mPlatform.QuitRequested();
@@ -427,6 +409,11 @@ expected<void, string> GamePlayer::TryPlay( const PlayOptions& options, function
     f64 shown = 0;
     opt<ZoneTimings> timingsMaybe;
     mUnpaced = options.mTimings;
+    if ( options.mPlay == PlayOptions::Play::Join and mNetwork )
+        mNetwork->Join( options.mAddress );
+    else if ( options.mPlay == PlayOptions::Play::Host and mNetwork )
+        if ( const auto hostedMaybe = mNetwork->TryHost( options.mServer ); not hostedMaybe )
+            return unexpected( format( "others cannot join: {}", hostedMaybe.error() ) );
     mPlatform.Run( [&]( f64 elapsed ) {
         if ( timingsMaybe )
             timingsMaybe->EndFrame();
