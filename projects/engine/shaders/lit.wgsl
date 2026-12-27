@@ -60,6 +60,9 @@ struct Light
     shadow_count: u32,
     // How much of a lamp's light shows in the fog.
     fog_share: f32,
+    // How much of its shadow is there: the farthest lamps of those that have
+    // one go over to none.
+    shadow_share: f32,
 }
 
 // One way a light looks at the scene: a layer of its kind's shadow map.
@@ -564,7 +567,7 @@ fn light_through( light: Light, world: vec3f, normal: vec3f ) -> f32
     {
         return light_through_cascades( light, world, normal );
     }
-    return light_through_lamp( light, world, normal );
+    return mix( 1.0, light_through_lamp( light, world, normal ), light.shadow_share );
 }
 
 // 1 / the distance of a point along the way the camera looks.

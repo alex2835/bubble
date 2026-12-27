@@ -85,7 +85,8 @@ MaterialShader::MaterialShader( Gpu& gpu,
       mObjectsLayout( objects ),
       mSkyLightLayout( skyLight ),
       mShadowFrameLayout( shadowFrame ),
-      mSamples( samples )
+      mSamples( samples ),
+      mTimed( source.contains( ".time" ) )
 {
     auto layoutMaybe = TryReflectMaterial( source, label );
     if ( not layoutMaybe )
@@ -545,6 +546,7 @@ GpuMaterial GpuMaterials::Build( const MaterialShader& shader,
                           .mTransparent = transparent,
                           .mDoubleSided = doubleSided,
                           .mCutout = cutout,
+                          .mTimed = cutout and shader.Timed(),
                           .mBends = glm::packUnorm4x8( vec4( cut, ways.mSway, ways.mFlutter, 0.0f ) ),
                           .mGeneration = ++mBuilt,
                           .mUniforms = {},

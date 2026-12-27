@@ -36,4 +36,11 @@ ShadowView SpotShadowView( const RenderLight& light, u32 mapSize );
 // A point light's, every way around it: +X, -X, +Y, -Y, +Z, -Z, a face each
 // and a little over its edges, so what is looked up there is in one map.
 array<ShadowView, 6> PointShadowViews( const RenderLight& light, u32 mapSize );
+
+// The box around all that a lamp lights: its range, a spot light's cone
+// alone.
+pair<vec3, vec3> LampBounds( const RenderLight& light );
+// Whether a lamp may light something in a box: false only where none of its
+// light comes, so what is there has no shadow in it either.
+bool LampReaches( const RenderLight& light, vec3 boundsMin, vec3 boundsMax );
 }

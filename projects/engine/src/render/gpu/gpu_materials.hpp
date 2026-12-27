@@ -56,6 +56,8 @@ public:
     // its file.
     const string& Error() const { return mError; }
     const MaterialLayout& Layout() const { return mLayout; }
+    // Whether what it draws may change with the time.
+    bool Timed() const { return mTimed; }
     WGPUBindGroupLayout GroupLayout() const { return mGroupLayout.Get(); }
     WGPURenderPipeline Pipeline( bool transparent, bool doubleSided, bool skinned ) const;
     // Its pipelines for a cut-out material, made when the first asks: most
@@ -100,6 +102,7 @@ private:
     WGPUBindGroupLayout mSkyLightLayout = nullptr;
     WGPUBindGroupLayout mShadowFrameLayout = nullptr;
     u32 mSamples = 1;
+    bool mTimed = false;
     // Nothing until a cut-out material asks.
     opt<State> mCutoutStateMaybe;
     array<GpuRenderPipelineHandle, 4> mCutoutPipelines;
@@ -129,6 +132,8 @@ struct GpuMaterial
     bool mTransparent = false;
     bool mDoubleSided = false;
     bool mCutout = false;
+    // What is cut out of it may change with the time: its shader asks for it.
+    bool mTimed = false;
     // lit.wgsl's Object::bends.
     u32 mBends = 0;
     // Another each time one is built: what is made from it is made again.

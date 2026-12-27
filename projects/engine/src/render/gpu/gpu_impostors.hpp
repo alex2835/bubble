@@ -115,6 +115,7 @@ private:
     // Entries stay where they are: what is drawn keeps links to them.
     vector<Scope<Entry>> mEntries;
     u64 mFrame = 0;
+    u32 mTakes = 0;
     bool mTook = false;
     bool mWaiting = false;
 };

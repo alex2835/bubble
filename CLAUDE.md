@@ -218,7 +218,7 @@ projects/engine/include/bubble/
                               group 0 -, only for a fog that glows, RendererOptions::mLightShafts; shadows are
                               views - a matrix, a layer of its kind's map: the sun's, the spot lights', the point
                               lights' - a light has a run of: the first shadowed directional light its cascades, the
-                              nearest lamps with shadows on one or six - ChooseShadows -, the maps grown as needed;
+                              nearest lamps with shadows on one or six - ChooseShadows, the farthest's shadow fading -, the maps grown as needed, a layer drawn anew only when the print of what is in it changes - PlaceShadows -;
                               PCF 3x3; a pixel goes over the lights of its cell of the view alone - light_grid, lit.wgsl's
                               lights_from: grass, water and particles too -; surfaces drawn with 4 samples a pixel - RendererOptions::mSamples -, made one
                               in src/render/gpu/gpu_post, a bright sample weighing less, then its bloom and

@@ -69,12 +69,16 @@ TEST_CASE( "What the camera does not see is not drawn, and it still casts its sh
     RenderFixture f( cSize );
     const AssetId box = f.ImportModel( "models/box.glb", MakeBox( vec3( 1.0f ) ) );
     Scene scene;
-    AddModel( scene, "ahead", box, { 0.0f, 0.5f, -5.0f } );
+    const Entity ahead = AddModel( scene, "ahead", box, { 0.0f, 0.5f, -5.0f } );
     AddModel( scene, "behind", box, { 0.0f, 0.5f, 20.0f } );
     AddSun( scene );
     AddCamera( scene, Transform{ .mPosition = { 0.0f, 1.0f, 0.0f } } );
     World world( f.mApp, std::move( scene ) );
     f.Draw( world );
+    // The shadows' maps are kept while all is as it was: it moves, and they
+    // are drawn again.
+    world.GetScene().Get<Transform>( ahead ).mPosition.x = 0.1f;
+    f.Draw( world, 1 );
 
     const RenderStats& stats = f.mView.Stats();
     CHECK( stats.mItems == 2 );

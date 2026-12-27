@@ -27,12 +27,14 @@ struct RendererOptions
     // The slices of the camera's view the sun's shadows are drawn in, each
     // with a map of its own (shadow_views.hpp).
     u32 mShadowCascades = 4;
-    // The lamps that have their shadows drawn at most, the nearest first,
-    // and their maps' sizes: a layer a spot light, six a point light. The
-    // maps grow as they are needed.
-    u32 mSpotShadows = 8;
+    // The lamps that have shadows at most, the nearest first - those behind
+    // the eye count too, so to turn changes nothing; the farthest of them go
+    // over to none by and by -, and their maps' sizes: a layer a spot light,
+    // six a point light. The maps grow as they are needed, and are drawn
+    // anew only when what is in them changes.
+    u32 mSpotShadows = 32;
     u32 mSpotShadowMapSize = 1024;
-    u32 mPointShadows = 4;
+    u32 mPointShadows = 8;
     u32 mPointShadowMapSize = 512;
     // How far, in pixels, a level of detail may stray from the full mesh
     // on screen: the coarsest that keeps within it is drawn.
@@ -70,9 +72,10 @@ struct RenderStats
     u32 mInstances = 0;
     u64 mTriangles = 0;
     u32 mShadowDrawCalls = 0;
-    // The layers of the shadow maps drawn: cascades, spot lights, six a
-    // point light.
+    // The layers of the shadow maps looked up: cascades, spot lights, six a
+    // point light. And those of them drawn, the rest being as they were.
     u32 mShadowViews = 0;
+    u32 mShadowViewsDrawn = 0;
     // Whether the fog's light was worked out with its shadows.
     bool mLightShafts = false;
     // Blades of grass sent to the GPU, those among them it finds no ground
@@ -366,21 +369,38 @@ private:
         ivec2 mMax{ 0 };
     };
 
-    // A shadow map's layer this frame: who looks, and what it draws. A light
-    // has its views one after another, first and count in its LightData.
+    // What a light has of the shadow views, one after another, and how much
+    // of its shadow is there: less than all for the farthest of those that
+    // have one.
+    struct LightShadow
+    {
+        u32 mFirst = 0;
+        u32 mCount = 0;
+        f32 mShare = 1;
+    };
+    // A shadow map's layer this frame: who looks, and what it draws.
     enum class ShadowKind : u8
     {
         Sun,
         Spot,
         Point,
     };
+    // What a layer holds from the frames before: the print of what was drawn
+    // into it - 0, nothing -, and the last Draw that looked it up.
+    struct ShadowLayer
+    {
+        GpuTextureViewHandle mView;
+        u64 mPrint = 0;
+        u64 mUsed = 0;
+    };
     // The layers of one kind's views, one size for all.
     struct ShadowMap
     {
         u32 mSize = 0;
+        u32 mMost = 0;
         string_view mLabel;
         GpuTexture mTexture;
-        vector<GpuTextureViewHandle> mLayers;
+        vector<ShadowLayer> mLayers;
     };
     struct ShadowPass
     {
@@ -389,8 +409,14 @@ private:
         u32 mLayer = 0;
         // The light's own entity, whose model it shines out of.
         Entity mExcept;
+        // Of the scene's lights.
+        u32 mLight = 0;
         // Where the light is; with 0 in w, the way to it.
         vec4 mFrom{ 0.0f };
+        // Of the view and all that it draws: the same, and so is its map.
+        u64 mPrint = 0;
+        // Its layer has it already.
+        bool mKept = false;
         vector<DrawCall> mDraws;
         vector<u32> mOrder;
         vector<Batch> mBatches;
@@ -400,9 +426,16 @@ private:
     void MakeShadowMaps();
     // What each light has of shadow views this frame, and their passes.
     void ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen );
-    void AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except, vec4 from );
+    void AddShadow( const ShadowView& shadow, ShadowKind kind, const RenderScene& scene, u32 light );
     // Makes a map with as many layers, and says whether it had fewer.
     bool FitLayers( ShadowMap& map, u32 layers );
+    // One draw more for a shadow, `print` its own.
+    static void Cast( ShadowPass& shadow, const DrawCall& draw, u64 print );
+    // Of all that shows of a draw in a shadow map.
+    u64 PrintOf( const DrawCall& draw, span<const byte> wind, f32 time ) const;
+    // Gives each view its layer, one that holds what it draws if there is:
+    // says whether a map was made anew.
+    bool PlaceShadows( span<ShadowPass> shadows );
     void Resize( RenderView& view, ivec2 size );
     void Collect( const RenderScene& scene, vec3 eye );
     // What is near enough of the scene's scatters, an item each.
@@ -530,8 +563,10 @@ private:
     // As many as there may be; this frame's are the first ones.
     vector<ShadowPass> mShadowPasses;
     vector<ShadowViewData> mShadowViewData;
-    // Each light's first view and how many it has.
-    vector<pair<u32, u32>> mLightShadows;
+    // Each light's.
+    vector<LightShadow> mLightShadows;
+    // Draws so far.
+    u64 mFrames = 0;
     // The views the item looked at is in.
     vector<u32> mCastsInto;
     vector<u32> mOrder;

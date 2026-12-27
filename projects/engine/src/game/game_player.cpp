@@ -34,17 +34,17 @@ RendererOptions OptionsOf( const PlayerSettings& settings )
     {
         options.mShadowMapSize = 1024;
         options.mShadowCascades = 2;
-        options.mSpotShadows = 4;
+        options.mSpotShadows = 8;
         options.mSpotShadowMapSize = 512;
-        options.mPointShadows = 1;
+        options.mPointShadows = 2;
         options.mPointShadowMapSize = 256;
     }
     else if ( shadows == "medium" )
     {
         options.mShadowCascades = 3;
-        options.mSpotShadows = 6;
+        options.mSpotShadows = 16;
         options.mSpotShadowMapSize = 512;
-        options.mPointShadows = 2;
+        options.mPointShadows = 4;
     }
     return options;
 }

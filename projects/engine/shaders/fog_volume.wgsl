@@ -50,11 +50,13 @@ fn light_to_air( light: Light, world: vec3f ) -> f32
     }
     if ( light.shadow_count == 1u )
     {
-        return light_in_view_once( spot_shadow_map, light.shadow_first,
-                                   in_shadow_view( light.shadow_first, world, vec3f( 0.0 ) ) );
+        return mix( 1.0, light_in_view_once( spot_shadow_map, light.shadow_first,
+                                             in_shadow_view( light.shadow_first, world, vec3f( 0.0 ) ) ),
+                    light.shadow_share );
     }
     let view = light.shadow_first + lamp_face( light, world );
-    return light_in_view_once( point_shadow_map, view, in_shadow_view( view, world, vec3f( 0.0 ) ) );
+    return mix( 1.0, light_in_view_once( point_shadow_map, view, in_shadow_view( view, world, vec3f( 0.0 ) ) ),
+                light.shadow_share );
 }
 
 const most_lamps = 16u;

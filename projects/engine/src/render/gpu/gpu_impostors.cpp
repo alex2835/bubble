@@ -414,6 +414,7 @@ GpuImpostor GpuImpostors::Take( const ModelAsset& asset,
     impostor.mMaterial.mDepthPipelines = { mDepthPipeline.Get(), nullptr };
     impostor.mMaterial.mDoubleSided = true;
     impostor.mMaterial.mCutout = true;
+    impostor.mMaterial.mGeneration = ++mTakes;
     // All of it leans at once; its leaves are too far off to be seen to
     // tremble.
     impostor.mMaterial.mBends = glm::packUnorm4x8( vec4( 0.0f, sway, 0.0f, 0.0f ) );

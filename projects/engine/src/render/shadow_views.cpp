@@ -120,4 +120,37 @@ array<ShadowView, 6> PointShadowViews( const RenderLight& light, u32 mapSize )
     }
     return views;
 }
+
+pair<vec3, vec3> LampBounds( const RenderLight& light )
+{
+    vec3 low = light.mPosition;
+    vec3 high = light.mPosition;
+    const f32 half =
+        light.mKind == RenderLightKind::Spot ? acos( glm::clamp( light.mOuterCos, -1.0f, 1.0f ) ) : glm::pi<f32>();
+    for ( i32 axis = 0; axis < 3; ++axis )
+    {
+        // The way in the cone that goes farthest along the axis, and back.
+        const f32 along = acos( glm::clamp( light.mDirection[axis], -1.0f, 1.0f ) );
+        const auto farthest = [&]( f32 angle ) { return light.mRange * max( cos( max( angle - half, 0.0f ) ), 0.0f ); };
+        high[axis] += farthest( along );
+        low[axis] -= farthest( glm::pi<f32>() - along );
+    }
+    return { low, high };
+}
+
+bool LampReaches( const RenderLight& light, vec3 boundsMin, vec3 boundsMax )
+{
+    const vec3 nearest = glm::clamp( light.mPosition, boundsMin, boundsMax ) - light.mPosition;
+    if ( glm::dot( nearest, nearest ) >= light.mRange * light.mRange )
+        return false;
+    if ( light.mKind != RenderLightKind::Spot or light.mOuterCos <= 0.0f )
+        return true;
+    // The sphere around the box, by how far it is from the cone's side.
+    const vec3 centre = ( boundsMin + boundsMax ) * 0.5f - light.mPosition;
+    const f32 radius = glm::length( boundsMax - boundsMin ) * 0.5f;
+    const f32 along = glm::dot( centre, light.mDirection );
+    const f32 across = sqrt( max( glm::dot( centre, centre ) - along * along, 0.0f ) );
+    const f32 sine = sqrt( 1.0f - light.mOuterCos * light.mOuterCos );
+    return light.mOuterCos * across - sine * along <= radius;
+}
 }

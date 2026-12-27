@@ -159,6 +159,55 @@ TEST_CASE( "A point light's six views hold every way around it, the face it lies
     }
 }
 
+TEST_CASE( "A lamp's bounds hold all it lights and no more, and it reaches no box its light does not come to" )
+{
+    for ( const RenderLightKind kind : { RenderLightKind::Spot, RenderLightKind::Point } )
+        for ( const vec3 way : { vec3( 1.0f, -2.0f, 0.5f ), vec3( 0.0f, -1.0f, 0.0f ), vec3( -1.0f, 0.1f, 3.0f ) } )
+        {
+            RenderLight light = Lamp( kind );
+            light.mDirection = glm::normalize( way );
+            CAPTURE( light.mDirection );
+            const auto [low, high] = LampBounds( light );
+            vec3 least( numeric_limits<f32>::max() );
+            vec3 most( -numeric_limits<f32>::max() );
+            const auto lights = [&]( vec3 point ) {
+                const vec3 to = point - light.mPosition;
+                const f32 away = glm::length( to );
+                return away < light.mRange and ( kind == RenderLightKind::Point or away < 1e-3f or
+                                                 glm::dot( to / away, light.mDirection ) > light.mOuterCos );
+            };
+            u32 wrong = 0;
+            u32 dark = 0;
+            u32 cut = 0;
+            constexpr f32 cStep = 0.25f;
+            for ( f32 x = -9.0f; x <= 9.0f; x += cStep )
+                for ( f32 y = -9.0f; y <= 9.0f; y += cStep )
+                    for ( f32 z = -9.0f; z <= 9.0f; z += cStep )
+                    {
+                        const vec3 point = light.mPosition + vec3( x, y, z );
+                        // The point is a corner of the box, wherever that lies.
+                        const bool reached = LampReaches( light, point, point + vec3( 0.3f, 0.5f, 0.2f ) );
+                        if ( lights( point ) )
+                        {
+                            least = glm::min( least, point );
+                            most = glm::max( most, point );
+                            wrong += reached ? 0 : 1;
+                        }
+                        else
+                        {
+                            ++dark;
+                            cut += reached ? 0 : 1;
+                        }
+                    }
+            CHECK( wrong == 0 );
+            CHECK( cut > dark * 8 / 10 );
+            CHECK( glm::all( glm::lessThanEqual( low, least ) ) );
+            CHECK( glm::all( glm::greaterThanEqual( high, most ) ) );
+            CHECK( glm::all( glm::greaterThan( low, least - 2.0f * cStep ) ) );
+            CHECK( glm::all( glm::lessThan( high, most + 2.0f * cStep ) ) );
+        }
+}
+
 #ifndef __EMSCRIPTEN__
 #include "render/render_fixture.hpp"
 
@@ -291,12 +340,86 @@ TEST_CASE( "Shadows are drawn for the nearest lamps alone, and for none whose li
 {
     LampRoom room;
     // Ahead, each farther than the last, one of them over the point looked at.
-    for ( u32 lamp = 0; lamp < 6; ++lamp )
+    for ( u32 lamp = 0; lamp < 10; ++lamp )
         room.Lamp( false, vec3( 0.0f, 2.0f, -3.0f * static_cast<f32>( lamp ) ) );
     room.Lamp( true, vec3( 0.0f, 2.0f, 60.0f ) );
     room.Box( "plate", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.6f, 0.05f, 0.6f ) );
     room.FloorAt( vec3( 0.0f ) );
     CHECK( room.mDrawing.mView.Stats().mShadowViews == RendererOptions().mPointShadows * 6 );
+}
+
+TEST_CASE( "A lamp's shadow goes by and by as the lamp grows too far among many, not at once" )
+{
+    LampRoom room;
+    room.Box( "plate", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.6f, 0.05f, 0.6f ) );
+    RendererOptions options;
+    options.mSpotShadows = 2;
+    room.mDrawing.mRenderer.SetOptions( options );
+    room.Lamp( true, vec3( 0.0f, 2.0f, 0.0f ) );
+    // Behind the eye, out of its view: they count all the same.
+    const Entity near = room.Lamp( true, vec3( 0.0f, 0.4f, 40.0f ) );
+    const Entity other = room.Lamp( true, vec3( 0.0f, 0.4f, 40.0f ) );
+    const auto under = [&]( f32 behind ) {
+        room.mScene.Get<Transform>( near ).mPosition.z = 4.0f + behind;
+        room.mScene.Get<Transform>( other ).mPosition.z = 4.0f + behind;
+        return room.FloorAt( vec3( 0.0f ) );
+    };
+    const f32 dark = under( 30.0f );
+    const f32 open = under( 1.0f );
+    CHECK( dark < 0.02f );
+    CHECK( open > 0.2f );
+    // The lamp over the plate is 4.3 meters off: the nearer the others come,
+    // the less of its shadow there is, a little at a time.
+    f32 before = dark;
+    for ( f32 behind = 6.2f; behind > 4.0f; behind -= 0.1f )
+    {
+        const f32 now = under( behind );
+        CAPTURE( behind );
+        CHECK( now >= before - 0.005f );
+        CHECK( now - before < 0.2f );
+        before = now;
+    }
+    CHECK( before == doctest::Approx( open ).epsilon( 0.03 ) );
+}
+
+TEST_CASE( "A shadow map is drawn anew only when what is in it changes" )
+{
+    for ( const bool spot : { false, true } )
+    {
+        CAPTURE( spot );
+        LampRoom room;
+        const Entity lamp = room.Lamp( spot, vec3( 0.0f, 2.0f, 0.0f ) );
+        const Entity plate = room.Box( "plate", vec3( 0.0f, 1.0f, 0.0f ), vec3( 0.6f, 0.05f, 0.6f ) );
+        const RenderStats& stats = room.mDrawing.mView.Stats();
+        const vec3 under( 0.0f );
+        const vec3 beside( 1.1f, 0.0f, 0.0f );
+        const f32 dark = room.FloorAt( under );
+        const f32 lit = room.FloorAt( beside );
+        CHECK( stats.mShadowViews == ( spot ? 1 : 6 ) );
+        CHECK( stats.mShadowViewsDrawn == 0 );
+        CHECK( stats.mShadowDrawCalls == 0 );
+        CHECK( lit > dark + 0.1f );
+        // One frame, in which it moved.
+        const auto next = [&] {
+            room.mDrawing.Draw( room.mWorld, 1 );
+            return stats.mShadowViewsDrawn;
+        };
+        room.mScene.Get<Transform>( plate ).mPosition.x = 0.55f;
+        CHECK( next() > 0 );
+        CHECK( next() == 0 );
+        CHECK( room.FloorAt( beside ) < lit * 0.5f );
+        CHECK( room.FloorAt( under ) > dark + 0.1f );
+        // The lamp itself, a color, which casts the same, and none cast.
+        room.mScene.Get<Transform>( lamp ).mPosition.x = 0.1f;
+        CHECK( next() > 0 );
+        CHECK( next() == 0 );
+        room.mScene.Get<Model>( plate ).mTint = Color{ .mR = 1.0f, .mG = 0.0f, .mB = 0.0f, .mA = 1.0f };
+        CHECK( next() == 0 );
+        room.mScene.Get<Model>( plate ).mCastsShadows = false;
+        CHECK( next() > 0 );
+        CHECK( next() == 0 );
+        CHECK( room.FloorAt( beside ) == doctest::Approx( lit ).epsilon( 0.1 ) );
+    }
 }
 
 TEST_CASE( "A renderer told otherwise draws fewer shadows, none, and all of them again" )

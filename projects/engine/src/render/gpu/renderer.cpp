@@ -83,8 +83,11 @@ struct Renderer::LightData
     u32 mShadowFirst = 0;
     u32 mShadowCount = 0;
     f32 mFogShare = 1;
+    // How much of its shadow is there.
+    f32 mShadowShare = 1;
+    array<u32, 3> mPadding{};
 };
-static_assert( sizeof( Renderer::LightData ) == 64 );
+static_assert( sizeof( Renderer::LightData ) == 80 );
 static_assert( offsetof( Renderer::LightData, mRadiance ) == 32 );
 
 struct Renderer::ObjectData
@@ -181,6 +184,28 @@ namespace
 {
 // Meters from the eye.
 constexpr f32 cNearestImpostor = 25.0f;
+
+// A print of bytes, told apart from others by its 64 bits; `print` is what
+// came before them.
+u64 Printed( u64 print, span<const byte> bytes )
+{
+    while ( not bytes.empty() )
+    {
+        u64 word = 0;
+        const size_t count = min( bytes.size(), sizeof( word ) );
+        std::memcpy( &word, bytes.data(), count );
+        print = ( print ^ word ) * 0x9e3779b97f4a7c15ull;
+        print ^= print >> 32;
+        bytes = bytes.subspan( count );
+    }
+    return print;
+}
+
+template <typename T>
+u64 PrintedOf( u64 print, const T& value )
+{
+    return Printed( print, AsBytes( value ) );
+}
 // A uniform's offset is a multiple of this on any GPU.
 constexpr u64 cUniformStride = 256;
 constexpr WGPUTextureFormat cPickFormat = WGPUTextureFormat_R32Uint;
@@ -481,11 +506,17 @@ Renderer::~Renderer() = default;
 
 void Renderer::MakeShadowMaps()
 {
-    mShadowMaps[static_cast<size_t>( ShadowKind::Sun )] = { mOptions.mShadowMapSize, "sun shadows", {}, {} };
-    mShadowMaps[static_cast<size_t>( ShadowKind::Spot )] = { mOptions.mSpotShadowMapSize, "spot shadows", {}, {} };
-    mShadowMaps[static_cast<size_t>( ShadowKind::Point )] = { mOptions.mPointShadowMapSize, "point shadows", {}, {} };
-    for ( ShadowMap& map : mShadowMaps )
+    const auto set = [&]( ShadowKind kind, u32 size, u32 most, string_view label ) {
+        ShadowMap& map = mShadowMaps[static_cast<size_t>( kind )];
+        map = {};
+        map.mSize = size;
+        map.mMost = most;
+        map.mLabel = label;
         FitLayers( map, 0 );
+    };
+    set( ShadowKind::Sun, mOptions.mShadowMapSize, mOptions.mShadowCascades, "sun shadows" );
+    set( ShadowKind::Spot, mOptions.mSpotShadowMapSize, mOptions.mSpotShadows, "spot shadows" );
+    set( ShadowKind::Point, mOptions.mPointShadowMapSize, mOptions.mPointShadows * 6, "point shadows" );
     const u32 most = max( mOptions.mShadowCascades + mOptions.mSpotShadows + mOptions.mPointShadows * 6, 1u );
     mShadowPasses.resize( most );
     mShadowFrame = GpuBuffer( mGpu, WGPUBufferUsage_Uniform, ( most + 1 ) * cUniformStride, "shadow frame" );
@@ -657,8 +688,12 @@ void Renderer::MakeBindGroups()
 
 bool Renderer::FitLayers( ShadowMap& map, u32 layers )
 {
-    if ( map.mTexture and layers <= map.mLayers.size() )
+    const u32 had = static_cast<u32>( map.mLayers.size() );
+    if ( map.mTexture and layers <= had )
         return false;
+    // Twice as many: who walks past lamps does not have them made again at
+    // every one.
+    layers = layers == 0 ? 0 : max( layers, min( had * 2, map.mMost ) );
     // Until there is something to draw, a texel to bind. Two at least: a view
     // of one layer would be no array to the shader.
     const i32 size = layers == 0 ? 1 : static_cast<i32>( map.mSize );
@@ -671,30 +706,104 @@ bool Renderer::FitLayers( ShadowMap& map, u32 layers )
                                  .mLabel = map.mLabel } );
     map.mLayers.clear();
     for ( u32 layer = 0; layer < layers; ++layer )
-        map.mLayers.push_back( map.mTexture.MakeLayerView( layer ) );
+        map.mLayers.push_back( ShadowLayer{ .mView = map.mTexture.MakeLayerView( layer ) } );
     return true;
 }
 
-void Renderer::AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except, vec4 from )
+void Renderer::AddShadow( const ShadowView& shadow, ShadowKind kind, const RenderScene& scene, u32 light )
 {
+    const RenderLight& from = scene.mLights[light];
     ShadowPass& pass = mShadowPasses[mShadowViewData.size()];
     pass.mViewProjection = shadow.mViewProjection;
     pass.mKind = kind;
-    pass.mLayer = layer;
-    pass.mExcept = except;
-    pass.mFrom = from;
+    pass.mLight = light;
+    pass.mExcept = kind == ShadowKind::Sun ? Entity::Null : from.mEntity;
+    pass.mFrom = kind == ShadowKind::Sun ? vec4( -from.mDirection, 0.0f ) : vec4( from.mPosition, 1.0f );
+    pass.mPrint = PrintedOf( 1, shadow.mViewProjection );
+    pass.mKept = false;
     pass.mDraws.clear();
     mShadowViewData.push_back( ShadowViewData{ .mViewProjection = shadow.mViewProjection,
                                                .mNormalOffset = shadow.mTexel * 1.5f,
-                                               .mLayer = layer,
+                                               .mLayer = 0,
                                                .mPadding = {} } );
+}
+
+void Renderer::Cast( ShadowPass& shadow, const DrawCall& draw, u64 print )
+{
+    shadow.mDraws.push_back( draw );
+    shadow.mPrint = PrintedOf( shadow.mPrint, print );
+}
+
+u64 Renderer::PrintOf( const DrawCall& draw, span<const byte> wind, f32 time ) const
+{
+    const Item& item = mItems[draw.mItem];
+    const ObjectData object = ObjectOf( draw );
+    const AssetEntryBase& model = item.mSource.mModel.Entry();
+    u64 print = PrintedOf( 1, model.Id() );
+    print = PrintedOf( print, array<u32, 4>{ model.Version(), draw.mMesh, draw.mLod, object.mBends } );
+    print = PrintedOf( print, object.mModel );
+    // Its picture is chosen by it; for the rest it is where the skin is, and
+    // that may be another place with the same in it.
+    if ( draw.mImpostor != ~0u )
+        print = PrintedOf( print, object.mSkin );
+    else if ( draw.mSkinned )
+        print = Printed(
+            print, AsBytes( mSkinData )
+                       .subspan( object.mSkin * sizeof( mat4 ), item.mModel.RestSkin().size() * sizeof( mat4 ) ) );
+    // What of it is cut out is its material's and its tint's; any other color
+    // casts the same.
+    if ( draw.mMaterial.mCutout )
+        print = PrintedOf( PrintedOf( print, draw.mMaterial.mGeneration ), object.mTint );
+    if ( draw.mMaterial.mTimed )
+        print = PrintedOf( print, time );
+    // Its sway and flutter.
+    if ( ( object.mBends & 0x00ffff00u ) != 0 )
+        print = Printed( print, wind );
+    return print;
+}
+
+bool Renderer::PlaceShadows( span<ShadowPass> shadows )
+{
+    array<u32, 3> wanted{};
+    for ( const ShadowPass& shadow : shadows )
+        ++wanted[static_cast<size_t>( shadow.mKind )];
+    bool grown = false;
+    for ( size_t kind = 0; kind < wanted.size(); ++kind )
+        grown = FitLayers( mShadowMaps[kind], wanted[kind] ) or grown;
+
+    const auto take = [&]( size_t at, ShadowLayer& layer ) {
+        ShadowPass& shadow = shadows[at];
+        shadow.mLayer = static_cast<u32>( &layer - mShadowMaps[static_cast<size_t>( shadow.mKind )].mLayers.data() );
+        shadow.mKept = layer.mPrint == shadow.mPrint;
+        layer.mPrint = shadow.mPrint;
+        layer.mUsed = mFrames;
+        mShadowViewData[at].mLayer = shadow.mLayer;
+    };
+    // First those that are there, so none of them is drawn over; the others
+    // where nobody looked for longest.
+    for ( const bool there : { true, false } )
+        for ( size_t at = 0; at < shadows.size(); ++at )
+        {
+            vector<ShadowLayer>& layers = mShadowMaps[static_cast<size_t>( shadows[at].mKind )].mLayers;
+            if ( there )
+            {
+                const auto found = ranges::find_if( layers, [&]( const ShadowLayer& layer ) {
+                    return layer.mPrint == shadows[at].mPrint and layer.mUsed != mFrames;
+                } );
+                if ( found != layers.end() )
+                    take( at, *found );
+            }
+            else if ( not shadows[at].mKept )
+                take( at, *ranges::min_element( layers, {}, &ShadowLayer::mUsed ) );
+        }
+    return grown;
 }
 
 void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen )
 {
     BUBBLE_PROFILE_ZONE_NAMED( "Render: shadow views" );
     mShadowViewData.clear();
-    mLightShadows.assign( scene.mLights.size(), pair<u32, u32>( 0, 0 ) );
+    mLightShadows.assign( scene.mLights.size(), LightShadow() );
     if ( mItems.empty() )
         return;
     const auto views = [&] { return static_cast<u32>( mShadowViewData.size() ); };
@@ -705,44 +814,50 @@ void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& came
     } );
     if ( sun != scene.mLights.end() and mOptions.mShadowCascades > 0 )
     {
+        const u32 sunAt = static_cast<u32>( sun - scene.mLights.begin() );
         for ( const ShadowView& cascade : CascadesOf( sun->mDirection, camera, aspect, sun->mShadowDistance, mBoundsMin,
                                                       mBoundsMax, mOptions.mShadowCascades, mOptions.mShadowMapSize ) )
-            AddShadow( cascade, ShadowKind::Sun, views(), Entity::Null, vec4( -sun->mDirection, 0.0f ) );
-        mLightShadows[static_cast<size_t>( sun - scene.mLights.begin() )] = pair<u32, u32>( 0, views() );
+            AddShadow( cascade, ShadowKind::Sun, scene, sunAt );
+        mLightShadows[sunAt] = LightShadow{ .mFirst = 0, .mCount = views() };
     }
 
-    // The lamps whose light may be seen, the nearest for their reach first.
+    // The lamps nearest for their reach, wherever the eye looks; of them those
+    // whose light may be seen. What is nearly too far has only some of its
+    // shadow, none where the first left out is: walking by, one goes over
+    // into the other.
     const vec3 eye( camera.mWorld[3] );
     const Frustum frustum = FrustumOf( seen );
-    const auto nearest = [&]( RenderLightKind kind, u32 most ) {
+    const auto forNearest = [&]( RenderLightKind kind, u32 most, const auto& add ) {
         vector<pair<f32, u32>> lamps;
         for ( u32 at = 0; at < scene.mLights.size(); ++at )
         {
             const RenderLight& light = scene.mLights[at];
-            if ( light.mKind == kind and light.mShadows and light.mRange > 0.0f and
-                 Overlaps( frustum, light.mPosition - light.mRange, light.mPosition + light.mRange ) )
+            if ( light.mKind == kind and light.mShadows and light.mRange > 0.0f )
                 lamps.emplace_back( glm::length( light.mPosition - eye ) / light.mRange, at );
         }
         ranges::sort( lamps );
+        const bool all = lamps.size() <= most;
+        const f32 end = all ? 0.0f : lamps[most].first;
         lamps.resize( min( lamps.size(), size_t{ most } ) );
-        return lamps;
+        for ( const auto& [distance, at] : lamps )
+        {
+            const RenderLight& light = scene.mLights[at];
+            const f32 share = all ? 1.0f : min( ( end - distance ) / max( end * 0.25f, 1e-4f ), 1.0f );
+            const auto [low, high] = LampBounds( light );
+            if ( share <= 0.0f or not Overlaps( frustum, low, high ) )
+                continue;
+            const u32 first = views();
+            add( light, at );
+            mLightShadows[at] = LightShadow{ .mFirst = first, .mCount = views() - first, .mShare = share };
+        }
     };
-    u32 layer = 0;
-    for ( const auto& [distance, at] : nearest( RenderLightKind::Spot, mOptions.mSpotShadows ) )
-    {
-        const RenderLight& light = scene.mLights[at];
-        mLightShadows[at] = pair<u32, u32>( views(), 1 );
-        AddShadow( SpotShadowView( light, mOptions.mSpotShadowMapSize ), ShadowKind::Spot, layer++, light.mEntity,
-                   vec4( light.mPosition, 1.0f ) );
-    }
-    layer = 0;
-    for ( const auto& [distance, at] : nearest( RenderLightKind::Point, mOptions.mPointShadows ) )
-    {
-        const RenderLight& light = scene.mLights[at];
-        mLightShadows[at] = pair<u32, u32>( views(), 6 );
+    forNearest( RenderLightKind::Spot, mOptions.mSpotShadows, [&]( const RenderLight& light, u32 at ) {
+        AddShadow( SpotShadowView( light, mOptions.mSpotShadowMapSize ), ShadowKind::Spot, scene, at );
+    } );
+    forNearest( RenderLightKind::Point, mOptions.mPointShadows, [&]( const RenderLight& light, u32 at ) {
         for ( const ShadowView& face : PointShadowViews( light, mOptions.mPointShadowMapSize ) )
-            AddShadow( face, ShadowKind::Point, layer++, light.mEntity, vec4( light.mPosition, 1.0f ) );
-    }
+            AddShadow( face, ShadowKind::Point, scene, at );
+    } );
 }
 
 void Renderer::Resize( RenderView& view, ivec2 size )
@@ -1314,6 +1429,7 @@ void Renderer::Draw( RenderView& view,
     const ivec2 drawn = glm::max( ivec2( glm::round( whole * scale ) ), ivec2( 1 ) );
     Resize( view, drawn );
     ++view.mFrames;
+    ++mFrames;
     mMaterials->BeginFrame();
     mImpostors->BeginFrame();
     const vec3 eye( camera.mWorld[3] );
@@ -1366,6 +1482,9 @@ void Renderer::Draw( RenderView& view,
         lit.push_back( FrustumOf( shadow.mViewProjection ) );
     }
     const f32 pixelsAtOne = static_cast<f32>( drawn.y ) / ( 2.0f * tan( camera.mFov * 0.5f ) );
+    // Still air is as good as none, whatever its time.
+    const span<const byte> wind =
+        frame.mWind.mStrength > 0.0f ? span<const byte>( AsBytes( frame.mWind ) ) : span<const byte>();
     mDraws.clear();
     mImpostorData.clear();
     view.mStats = RenderStats();
@@ -1388,7 +1507,9 @@ void Renderer::Draw( RenderView& view,
         if ( item.mSource.mCastsShadows )
             for ( u32 shadow = 0; shadow < lit.size(); ++shadow )
                 if ( shadowPasses[shadow].mExcept != item.mSource.mEntity and
-                     Overlaps( lit[shadow], item.mMin, item.mMax ) )
+                     Overlaps( lit[shadow], item.mMin, item.mMax ) and
+                     ( shadowPasses[shadow].mKind == ShadowKind::Sun or
+                       LampReaches( scene.mLights[shadowPasses[shadow].mLight], item.mMin, item.mMax ) ) )
                     mCastsInto.push_back( shadow );
         const vector<GpuMesh>& meshes = item.mModel.Meshes();
         const auto materialOf = [&]( u32 mesh ) {
@@ -1420,7 +1541,8 @@ void Renderer::Draw( RenderView& view,
                 const vec4 from = shadowPasses[shadow].mFrom;
                 if ( glm::length( vec3( from ) - item.mCentre * from.w ) <= item.mRadius * 2.0f and from.w > 0.0f )
                     return false;
-                shadowPasses[shadow].mDraws.push_back( ImpostorOf( item, at, from, 1.0f ) );
+                const DrawCall cast = ImpostorOf( item, at, from, 1.0f );
+                Cast( shadowPasses[shadow], cast, PrintOf( cast, wind, frame.mTime ) );
                 return true;
             } );
         const bool whole = pictured < 1.0f;
@@ -1449,15 +1571,17 @@ void Renderer::Draw( RenderView& view,
                 mDraws.back().mGone = pictured;
             }
             // What is transparent casts no shadow.
-            if ( not material.mTransparent )
+            if ( not material.mTransparent and not mCastsInto.empty() )
+            {
+                DrawCall cast = draw;
+                cast.mLod = min( lod + 1, static_cast<u32>( meshes[mesh].mLods.size() - 1 ) );
+                const u64 print = PrintOf( cast, wind, frame.mTime );
                 for ( const u32 shadow : mCastsInto )
-                {
-                    vector<DrawCall>& cast = shadowPasses[shadow].mDraws;
-                    cast.push_back( draw );
-                    cast.back().mLod = min( lod + 1, static_cast<u32>( meshes[mesh].mLods.size() - 1 ) );
-                }
+                    Cast( shadowPasses[shadow], cast, print );
+            }
         }
     }
+    const bool placedAnew = PlaceShadows( shadowPasses );
     mParticles->Prepare( scene, eye, [&]( vec3 low, vec3 high ) { return Overlaps( seen, low, high ); }, mAssets );
     // The debug drawing's lines, in linear light.
     mLineData.clear();
@@ -1480,6 +1604,9 @@ void Renderer::Draw( RenderView& view,
     Order( mDraws, mOrder, mBatches, false );
     for ( ShadowPass& shadow : shadowPasses )
     {
+        if ( shadow.mKept )
+            continue;
+        ++view.mStats.mShadowViewsDrawn;
         Order( shadow.mDraws, shadow.mOrder, shadow.mBatches, true );
         view.mStats.mShadowDrawCalls += static_cast<u32>( shadow.mBatches.size() );
     }
@@ -1506,7 +1633,7 @@ void Renderer::Draw( RenderView& view,
     mLightData.clear();
     for ( const RenderLight& sceneLight : scene.mLights )
     {
-        const auto [shadowFirst, shadowCount] = mLightShadows[mLightData.size()];
+        const LightShadow& shadow = mLightShadows[mLightData.size()];
         mLightData.push_back( LightData{ .mPosition = sceneLight.mPosition,
                                          .mRange = sceneLight.mRange,
                                          .mDirection = sceneLight.mDirection,
@@ -1514,9 +1641,10 @@ void Renderer::Draw( RenderView& view,
                                          .mRadiance = sceneLight.mRadiance,
                                          .mOuterCos = sceneLight.mOuterCos,
                                          .mDirectional = sceneLight.mKind == RenderLightKind::Directional ? 1u : 0u,
-                                         .mShadowFirst = shadowFirst,
-                                         .mShadowCount = shadowCount,
-                                         .mFogShare = sceneLight.mFogShare } );
+                                         .mShadowFirst = shadow.mFirst,
+                                         .mShadowCount = shadow.mCount,
+                                         .mFogShare = sceneLight.mFogShare,
+                                         .mShadowShare = shadow.mShare } );
     }
 
     bool grown = Fit( mLights, max<u64>( mLightData.size(), 1 ) * sizeof( LightData ), "lights" );
@@ -1525,11 +1653,7 @@ void Renderer::Draw( RenderView& view,
     grown = Fit( mSkins, max<u64>( mSkinData.size(), 1 ) * sizeof( mat4 ), "skins" ) or grown;
     grown = Fit( mSkyZones, max<u64>( mSkyZoneData.size(), 1 ) * sizeof( SkyZoneData ), "sky zones" ) or grown;
     grown = Fit( mDecals, max<u64>( mDecalData.size(), 1 ) * sizeof( DecalData ), "decals" ) or grown;
-    array<u32, 3> layers{};
-    for ( const ShadowPass& shadow : shadowPasses )
-        ++layers[static_cast<size_t>( shadow.mKind )];
-    for ( size_t kind = 0; kind < layers.size(); ++kind )
-        grown = FitLayers( mShadowMaps[kind], layers[kind] ) or grown;
+    grown = placedAnew or grown;
     grown = mFogVolume->Fit( shafts ) or grown;
     mUiBatches.clear();
     if ( uiMaybe )
@@ -1626,8 +1750,10 @@ void Renderer::Draw( RenderView& view,
     for ( size_t shadow = 0; shadow < shadowPasses.size(); ++shadow )
     {
         const ShadowPass& drawn = shadowPasses[shadow];
+        if ( drawn.mKept )
+            continue;
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        depth.view = mShadowMaps[static_cast<size_t>( drawn.mKind )].mLayers[drawn.mLayer].Get();
+        depth.view = mShadowMaps[static_cast<size_t>( drawn.mKind )].mLayers[drawn.mLayer].mView.Get();
         depth.depthLoadOp = WGPULoadOp_Clear;
         depth.depthStoreOp = WGPUStoreOp_Store;
         depth.depthClearValue = 0.0f;
