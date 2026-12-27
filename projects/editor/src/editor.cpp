@@ -246,9 +246,11 @@ void Editor::Frame( f64 elapsed )
         // Looked up for this part alone: a key, the menu or a tab below may
         // stop the game, and its document and world go with it.
         const auto shownMaybe = TryShownWorld();
-        mViewport.Prepare( workspace.TryShownScene(),
-                           shownMaybe ? OptRef<World>( shownMaybe->Get() ) : OptRef<World>() );
         const auto playMaybe = mProject.TryPlaying();
+        // A game held has no frame to draw the helpers in.
+        const bool stands = playMaybe and playMaybe->Held() and shownMaybe and &playMaybe->View() == &*shownMaybe;
+        mViewport.Prepare( workspace.TryShownScene(),
+                           shownMaybe and not stands ? OptRef<World>( shownMaybe->Get() ) : OptRef<World>() );
         if ( shownMaybe )
         {
             // A game shown has its frame below, not an editing world's. Its
@@ -264,7 +266,8 @@ void Editor::Frame( f64 elapsed )
         }
         if ( playMaybe )
         {
-            playMaybe->Frame( elapsed );
+            if ( not playMaybe->Held() )
+                playMaybe->Frame( elapsed );
             // Begun: the game has the input at once.
             if ( not mWasPlaying )
                 mReleased = false;
@@ -323,7 +326,13 @@ void Editor::Frame( f64 elapsed )
                 // Below, out of the way of the game's own UI: how the input
                 // goes to the game and comes back - a held cursor shows no
                 // way out of itself.
-                if ( mViewport.ShowsGame() )
+                if ( playMaybe->Held() )
+                    ImGui::GetWindowDrawList()->AddText(
+                        ImVec2( mViewport.Corner().x + 8,
+                                mViewport.Corner().y + mViewport.Size().y - ImGui::GetFontSize() - 6 ),
+                        IM_COL32( 255, 255, 255, 220 ),
+                        "An agent plays; Ctrl+Shift+P goes on with the game yourself, Ctrl+P stops it" );
+                else if ( mViewport.ShowsGame() )
                     ImGui::GetWindowDrawList()->AddText(
                         ImVec2( mViewport.Corner().x + 8,
                                 mViewport.Corner().y + mViewport.Size().y - ImGui::GetFontSize() - 6 ),
@@ -501,7 +510,7 @@ void Editor::PlayButtons()
     }
     else
         button( "Play", "play.start", "Ctrl+P: the scene shown, played on a copy" );
-    const bool paused = playMaybe and playMaybe->GetWorld().Paused();
+    const bool paused = playMaybe and ( playMaybe->GetWorld().Paused() or playMaybe->Held() );
     button( paused ? "Resume" : "Pause", "play.pause", "Ctrl+Shift+P" );
     button( "Step", "play.step", "One fixed step of the game paused" );
 }
@@ -510,8 +519,8 @@ void Editor::GameInput()
 {
     const auto playMaybe = mProject.TryPlaying();
     const auto shownMaybe = mProject.GetWorkspace().TryShownScene();
-    const bool gameInput =
-        playMaybe and shownMaybe and &*shownMaybe == &playMaybe->Played() and mViewport.ShowsGame() and not mReleased;
+    const bool gameInput = playMaybe and not playMaybe->Held() and shownMaybe and
+                           &*shownMaybe == &playMaybe->Played() and mViewport.ShowsGame() and not mReleased;
     // Turned away, the game lets go of what was held: nothing stays down.
     if ( mGameInput and not gameInput and playMaybe )
         playMaybe->Release();

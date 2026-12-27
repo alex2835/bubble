@@ -344,9 +344,15 @@ TEST_CASE( "A click on the viewport's picture picks what is drawn there; the giz
     view.Button( false );
     REQUIRE( view.Until( [&] { return view.GetDocument().GetSelection().Active() == view.Cube(); } ) );
 
-    // Selected, it shows its box.
-    view.Frame();
-    CHECK( not WorldOf( view.mProject->GetApp(), view.GetDocument() ).Get<RenderScene>().mLines.empty() );
+    // Selected, it shows its collider; the floor's grid is not left behind.
+    const auto lines = [&] {
+        view.Frame();
+        return WorldOf( view.mProject->GetApp(), view.GetDocument() ).Get<RenderScene>().mLines.size();
+    };
+    CHECK( lines() == 0 );
+    REQUIRE( view.mProject->Run( "component.add", *Json::TryParse( R"({ "component": "box_collider" })" ) ) );
+    CHECK( lines() > 0 );
+    REQUIRE( view.mProject->Run( "edit.undo" ) );
 
     // The gizmo's middle square drags it across the view.
     view.MoveTo( middle );

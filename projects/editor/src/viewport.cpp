@@ -1432,11 +1432,14 @@ void Viewport::Draw( World& world, const EditorCamera& camera )
             world.Get<UiScene>() );
         return;
     }
-    // Among the lines the world gathered, which it gathers anew next frame.
+    // Among the lines the world gathered, which it gathers anew next frame
+    // - unless it is a game held, so they are taken back.
+    const size_t gathered = scene.mLines.size();
     if ( mGridShown )
         ranges::copy( FloorGrid( camera ), back_inserter( scene.mLines ) );
     mRenderer.Draw( mView, scene, camera.ToRenderCamera(),
                     RenderTarget{ .mView = mPicture.View(), .mSize = mPicture.Size(), .mFormat = mPicture.Format() },
                     mUiShown ? OptRef<const UiScene>( world.Get<UiScene>() ) : nullopt );
+    scene.mLines.resize( gathered );
 }
 }

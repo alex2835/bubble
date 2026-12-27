@@ -537,7 +537,13 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               thread by Serve between frames; McpProtocol - the JSON-RPC apart from the sockets -),
                               EditorMcpTools (editor_state, scene_tree, get_entity, set_field - JSON as files write
                               it, by the field's type -, list_operators, run_operator, run_lua, list_assets,
-                              read_log; ViewportScreenshotTool: the viewport's picture shrunk, a PNG in base64; started by
+                              read_log; ViewportScreenshotTool: the viewport's picture shrunk, a PNG in base64; PlayTool,
+                              on agent_play - AgentPlayer: the game played as a player would, by fixed steps as fast as
+                              they go: actions, keys, clicks and letters laid out in time, by whatever they are bound to -;
+                              values watched, the log, pictures by the game's camera or from beside an entity; between
+                              calls the game is held - PlaySession::SetHeld -, play.pause gives it to the person; a moment
+                              kept is the orders up to it, gone back to by playing them over, so libraries' state and
+                              coroutines are as they were -; started by
                               --mcp or the preferences, moved or stopped as they change). RecentProjects
                               (recent.json beside editor.json: the projects opened, the last first) and
                               TryCreateProject (a folder with project.bubble, levels/main.scene, .gitignore);

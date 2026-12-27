@@ -1,9 +1,11 @@
 #include "bubble/editor/play_session.hpp"
+#include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/editor/document_world.hpp"
 #include "bubble/editor/editor_project.hpp"
 #include "bubble/scene/scene_file.hpp"
 #include "bubble/scene/scene_snapshot.hpp"
+#include "bubble/scripts/script_module.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/ui/ui.hpp"
 #include "bubble/world/game.hpp"
@@ -70,6 +72,8 @@ void PlaySession::StartWorld( const AssetId& levelId )
         const char* text = ImGui::GetCurrentContext() != nullptr ? ImGui::GetClipboardText() : nullptr;
         return string( text != nullptr ? text : "" );
     } );
+    if ( mHeld )
+        GetWorld().Get<AudioWorld>().SetAudible( false );
 }
 
 void PlaySession::LoadAskedLevel()
@@ -134,6 +138,7 @@ World& PlaySession::GetWorld()
 
 void PlaySession::Frame( f64 elapsed )
 {
+    mPlayedByHand = mPlayedByHand or not mHeld;
     if ( const PlayerSettings& settings = mProject.GetPlayerSettings(); settings.Changes() != mChangesApplied )
     {
         mChangesApplied = settings.Changes();
@@ -196,5 +201,93 @@ void PlaySession::Release()
         Handle( MouseUp{ .mButton = button, .mPosition = mCorner } );
     mKeysDown.clear();
     mButtonsDown.clear();
+}
+
+void PlaySession::SetHeld( bool held )
+{
+    if ( held == mHeld )
+        return;
+    mHeld = held;
+    Release();
+    GetWorld().Get<AudioWorld>().SetAudible( not held );
+}
+
+string LiveText( const LuaValue& value )
+{
+    if ( const auto numberMaybe = value.TryAs<f64>() )
+        return format( "{:.6g}", *numberMaybe );
+    if ( const auto vectorMaybe = value.TryAs<vec3>() )
+        return format( "{:.4g}, {:.4g}, {:.4g}", vectorMaybe->x, vectorMaybe->y, vectorMaybe->z );
+    if ( const auto tableMaybe = value.TryAs<LuaTable>() )
+        return format( "a table of {}", tableMaybe->Pairs().size() );
+    return value.Describe();
+}
+
+namespace
+{
+opt<LuaTable> TrySelf( World& world, Entity entity )
+{
+    const auto instanceMaybe = world.GetScene().TryGet<ScriptInstance>( entity );
+    if ( not instanceMaybe )
+        return nullopt;
+    const ScriptRuntime& runtime = world.Get<ScriptRuntime>();
+    if ( not runtime.Alive( instanceMaybe->mInstanceHandle ) )
+        return nullopt;
+    return runtime.Self( instanceMaybe->mInstanceHandle );
+}
+
+// A table's entries by name; a list's, by their numbers.
+vector<pair<string, string>> EntriesOf( const LuaTable& table )
+{
+    vector<pair<string, string>> entries;
+    for ( const auto& [key, value] : table.Pairs() )
+    {
+        const auto nameMaybe = key.TryAs<string>();
+        entries.emplace_back( nameMaybe ? *nameMaybe : key.Describe(), LiveText( value ) );
+    }
+    ranges::sort( entries );
+    return entries;
+}
+}
+
+vector<pair<string, string>> LiveSelf( World& world, Entity entity )
+{
+    const auto selfMaybe = TrySelf( world, entity );
+    if ( not selfMaybe )
+        return {};
+    vector<pair<string, string>> entries = EntriesOf( *selfMaybe );
+    erase_if( entries, []( const auto& entry ) { return entry.first == "entity"; } );
+    return entries;
+}
+
+expected<string, string> TryLiveSelf( World& world, Entity entity, span<const string> keys )
+{
+    const auto selfMaybe = TrySelf( world, entity );
+    if ( not selfMaybe )
+        return unexpected( world.GetScene().Has<Script>( entity ) ? "its script has not started, or failed"s
+                                                                  : "no script runs on it"s );
+    LuaValue value = *selfMaybe;
+    string at = "self";
+    for ( const string& key : keys )
+    {
+        const auto tableMaybe = value.TryAs<LuaTable>();
+        if ( not tableMaybe )
+            return unexpected( format( "{} is no table", at ) );
+        LuaValue next;
+        for ( const auto& [name, entry] : tableMaybe->Pairs() )
+            if ( const auto textMaybe = name.TryAs<string>(); ( textMaybe ? *textMaybe : name.Describe() ) == key )
+                next = entry;
+        if ( next.IsNil() )
+            return unexpected( format( "{} has no {} now", at, key ) );
+        value = next;
+        at += "." + key;
+    }
+    const auto tableMaybe = value.TryAs<LuaTable>();
+    if ( not tableMaybe )
+        return LiveText( value );
+    string text;
+    for ( const auto& [name, shown] : keys.empty() ? LiveSelf( world, entity ) : EntriesOf( *tableMaybe ) )
+        text += ( text.empty() ? "" : ", " ) + name + ": " + shown;
+    return "{ " + text + " }";
 }
 }

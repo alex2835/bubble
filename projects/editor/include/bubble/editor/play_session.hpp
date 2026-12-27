@@ -2,6 +2,7 @@
 #include "bubble/editing/document.hpp"
 #include "bubble/input/input.hpp"
 #include "bubble/input/input_event.hpp"
+#include "bubble/scripts/lua.hpp"
 #include "bubble/world/world.hpp"
 
 namespace bubble
@@ -41,11 +42,24 @@ public:
     // Where the game is shown, in the window's units: its screen, and what
     // the mouse's positions are made relative to.
     void SetScreen( vec2 corner, vec2 size );
+    vec2 ScreenSize() const { return mSize; }
     // The player's input, as the platform polled it: the game's UI first,
     // then its actions.
     void Handle( const InputEvent& event );
     // The player turned away: what they held goes up, as if let go.
     void Release();
+
+    // Held: an agent plays it by TryPlay, which steps it as it asks. The
+    // editor gives it no frames and no input meanwhile, and it is silent.
+    // Let go, it goes on as any other.
+    void SetHeld( bool held );
+    bool Held() const { return mHeld; }
+
+    // Whether a player had it, or it ran by itself, for any of its time: an
+    // agent cannot play it over then.
+    bool PlayedByHand() const { return mPlayedByHand; }
+    // This session's alone, as long as anybody keeps it.
+    const Ref<const u8>& Token() const { return mToken; }
 
 private:
     // Whether `event` is the mouse's while the game holds the cursor: its
@@ -66,5 +80,17 @@ private:
     // What went down through Handle and has not come up: Release lets it go.
     vector<Key> mKeysDown;
     vector<MouseButton> mButtonsDown;
+    bool mHeld = false;
+    bool mPlayedByHand = false;
+    Ref<const u8> mToken = CreateRef<const u8>( u8{ 0 } );
 };
+
+// A value of a script's as a person reads it: a number short, a vector's
+// three, a table by how many it has.
+string LiveText( const LuaValue& value );
+// What an entity's script has in `self` now, by name.
+vector<pair<string, string>> LiveSelf( World& world, Entity entity );
+// One of it, a table's entry by the keys after - and of a table, or of self
+// whole with no keys, every entry -; the error says what is not there.
+expected<string, string> TryLiveSelf( World& world, Entity entity, span<const string> keys );
 }

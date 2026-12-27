@@ -289,7 +289,10 @@ void EditorProject::AddPlayOperators()
         .mTryRun = [this]( Workspace&, const OperatorArgs& args ) -> Result {
             World& world = mPlay->GetWorld();
             const auto pausedMaybe = args.TryGet<bool>( *Name::TryFrom( "paused" ) );
-            world.SetPaused( pausedMaybe ? *pausedMaybe : not world.Paused() );
+            // One an agent holds stands too; either way it is the player's now.
+            const bool stands = world.Paused() or mPlay->Held();
+            mPlay->SetHeld( false );
+            world.SetPaused( pausedMaybe ? *pausedMaybe : not stands );
             return {};
         } } );
     mOperators.Add( Operator{ .mId = "play.step",
@@ -297,7 +300,7 @@ void EditorProject::AddPlayOperators()
                               .mArgs = {},
                               .mEdits = false,
                               .mTryPoll = [this]( const Workspace&, const OperatorArgs& ) -> Result {
-                                  if ( not mPlay or not mPlay->GetWorld().Paused() )
+                                  if ( not mPlay or not( mPlay->GetWorld().Paused() or mPlay->Held() ) )
                                       return unexpected( "a game steps one step at a time while it is paused"s );
                                   return {};
                               },

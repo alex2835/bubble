@@ -16,6 +16,7 @@
 #include "bubble/core/log.hpp"
 #include "bubble/core/utf8.hpp"
 #include "bubble/data/png.hpp"
+#include "bubble/editor/agent_play.hpp"
 #include "bubble/editor/editor.hpp"
 #include "bubble/editor/editor_mcp.hpp"
 #include "bubble/editor/editor_preferences.hpp"
@@ -319,6 +320,9 @@ int main( int argc, char** argv )
                 {
                     vector<McpTool> tools = EditorMcpTools( *session.mProject );
                     tools.push_back( ViewportScreenshotTool( *gpu, session.mEditor->GetViewport() ) );
+                    tools.push_back( PlayTool( *session.mProject, [&]( i32 longest ) {
+                        return PlayPictures( *session.mProject, *gpu, *session.mRenderer, longest );
+                    } ) );
                     auto serverMaybe = McpServer::TryStart( *wantedMaybe, std::move( tools ), EditorMcpInstructions() );
                     if ( serverMaybe )
                     {

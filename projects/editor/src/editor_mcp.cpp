@@ -4,6 +4,7 @@
 #include "bubble/data/png.hpp"
 #include "bubble/data/value_json.hpp"
 #include "bubble/editing/editor_lua.hpp"
+#include "bubble/editor/agent_play.hpp"
 #include "bubble/editor/editor_project.hpp"
 #include "bubble/editor/play_session.hpp"
 #include "bubble/editor/viewport.hpp"
@@ -59,6 +60,13 @@ Json Schema( initializer_list<Param> params )
 Json::Array Said( string text )
 {
     return Json::Array{ McpText( std::move( text ) ) };
+}
+
+Json PictureContent( const Rgba8Picture& picture )
+{
+    return Object( { { "type", Json( "image"s ) },
+                     { "data", Json( EncodeBase64( EncodePng( picture.mPixels, picture.mSize ) ) ) },
+                     { "mimeType", Json( "image/png"s ) } } );
 }
 
 opt<string> TextArg( const Json& args, string_view name )
@@ -196,6 +204,7 @@ McpTool StateTool( EditorProject& project )
                                          { "selection", Json( std::move( selection ) ) },
                                          { "active_entity", activeEntity },
                                          { "game", Json( not playMaybe                    ? "stopped"s
+                                                         : playMaybe->Held()              ? "held"s
                                                          : playMaybe->GetWorld().Paused() ? "paused"s
                                                                                           : "playing"s ) } } );
             return Said( state.Write() );
@@ -543,10 +552,72 @@ McpTool ViewportScreenshotTool( Gpu& gpu, const Viewport& viewport )
                         const i32 longest =
                             static_cast<i32>( clamp( NumberArg( args, "max_size" ).value_or( 640 ), 64.0, 2048.0 ) );
                         const Rgba8Picture shrunk = ShrinkRgba8( *pixelsMaybe, picture.Size(), longest );
-                        const string png = EncodePng( shrunk.mPixels, shrunk.mSize );
-                        return Json::Array{ Object( { { "type", Json( "image"s ) },
-                                                      { "data", Json( EncodeBase64( png ) ) },
-                                                      { "mimeType", Json( "image/png"s ) } } ) };
+                        return Json::Array{ PictureContent( shrunk ) };
+                    } };
+}
+
+McpTool PlayTool( EditorProject& project, function<TakePlayPicture( i32 longest )> pictures )
+{
+    // Said as a schema of its own: its input is a list of objects.
+    static constexpr string_view cSchema = R"({
+  "type": "object",
+  "properties": {
+    "seconds": { "type": "number", "description": "How much of the game to play, up to 60; 1 when left out. It runs as fast as the machine goes, usually many times faster than real time" },
+    "input": { "type": "array", "description": "What the player does, each item one of action, key, click and type", "items": { "type": "object", "properties": {
+      "at": { "type": "number", "description": "Seconds after this call begins; 0 when left out" },
+      "for": { "type": "number", "description": "How long it is held, in seconds; 0.1 when left out" },
+      "action": { "type": "string", "description": "An action of project.bubble, as jump or move_forward: whatever it is bound to is held" },
+      "value": { "type": "number", "description": "For an action: 1, or -1 for the other side of an axis. For one the mouse's move drives, as look_x: how much of it in all, as scripts read it - usually radians of turn" },
+      "key": { "type": "string", "description": "A key by its name, as w, space, enter, escape, left_shift, 1" },
+      "click": { "description": "An element of the game's UI by its path, as /hud/play, or a place [across, down] as shares of the screen from the top left" },
+      "type": { "type": "string", "description": "Letters for the ui_input that has the focus" }
+    } } },
+    "watch": { "type": "array", "items": { "type": "string" }, "description": "Values told as they change, each an entity's path, a space and what of it: \"/player world_position\", \"/player transform.position\", \"/gate joint.broken\", \"/player self.health\" - a script's own -, \"/player self\" for all of it" },
+    "every": { "type": "number", "description": "Seconds between the values watched; a tenth of the time when left out" },
+    "pictures": { "description": "How many pictures, spread over the time with the last at its end - 0 to 8, 1 when left out -, or a list of times: [0.1, 0.2, 0.5]" },
+    "view": { "type": "object", "description": "Pictures from beside an entity instead of the game's camera, with no UI: an animation from its side", "properties": {
+      "entity": { "type": "string", "description": "Its path; the camera goes where it goes" },
+      "from": { "type": "array", "items": { "type": "number" }, "description": "Where the camera stands from it, meters along the world's axes; [0, 2, 5] when left out" },
+      "to": { "type": "array", "items": { "type": "number" }, "description": "What it looks at, from the entity; [0, 1, 0] when left out" }
+    }, "required": ["entity"] },
+    "max_size": { "type": "integer", "description": "A picture's longer side in pixels, 64 to 1280; 640 when left out" },
+    "restart": { "type": "boolean", "description": "Begin the game anew" },
+    "keep": { "type": "string", "description": "Keep the game as it is at the end under this name" },
+    "from": { "type": "string", "description": "Go back to a moment kept, then play: another try of the same second. The game is begun anew and all that was played up to there played over, so a script or a level changed since is tried with the same input" }
+  }
+})";
+    return McpTool{ .mName = "play",
+                    .mDescription =
+                        "Plays the game as a player would and tells what came of it: values watched, everything "
+                        "logged, pictures. Begins it - the shown scene, on a copy - when none plays; a call goes on "
+                        "where the last one ended, the game standing still between them. Fixed steps: the same "
+                        "calls play the same game. Files changed are imported first; what is held at the end is "
+                        "let go. scene_tree and get_entity show the played copy meanwhile; run_operator play.stop "
+                        "ends it.",
+                    .mInputSchema = *Json::TryParse( cSchema ),
+                    .mTryCall = [player = CreateRef<AgentPlayer>( project ), pictures = std::move( pictures )](
+                                    const Json& args ) -> expected<Json::Array, string> {
+                        const auto orderMaybe = TryPlayOrder( args );
+                        if ( not orderMaybe )
+                            return unexpected( orderMaybe.error() );
+                        const i32 longest =
+                            static_cast<i32>( clamp( NumberArg( args, "max_size" ).value_or( 640 ), 64.0, 1280.0 ) );
+                        const auto reportMaybe = player->TryPlay( *orderMaybe, pictures( longest ) );
+                        if ( not reportMaybe )
+                            return unexpected( reportMaybe.error() );
+                        Json::Array content{ McpText( Describe( *reportMaybe, *orderMaybe ) ) };
+                        for ( const PlayReport::Picture& picture : reportMaybe->mPictures )
+                        {
+                            if ( not picture.mPictureMaybe )
+                            {
+                                content.push_back( McpText( format( "no picture at {:.2f} s: {}", picture.mAt,
+                                                                    picture.mPictureMaybe.error() ) ) );
+                                continue;
+                            }
+                            content.push_back( McpText( format( "at {:.2f} s:", picture.mAt ) ) );
+                            content.push_back( PictureContent( *picture.mPictureMaybe ) );
+                        }
+                        return content;
                     } };
 }
 
@@ -561,6 +632,9 @@ string EditorMcpInstructions()
            "run_lua runs the editor's Luau for many changes at once, editor.group making them one step.\n"
            "Every change is a step of the document's history, undone by run_operator edit.undo, and stays in "
            "memory until document.save writes the file. document.open { \"path\": ... } opens a level or prefab; "
-           "play.start and play.stop play the shown scene on a copy.";
+           "play.start and play.stop play the shown scene on a copy.\n"
+           "Trying the game: play presses what a player would and gives back pictures, the log and the values it "
+           "was told to watch - play with { \"seconds\": 2, \"input\": [{ \"action\": \"jump\" }], \"watch\": "
+           "[\"/player world_position\"], \"pictures\": 3 }. Look at what comes of a change rather than suppose it.";
 }
 }
