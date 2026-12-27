@@ -34,6 +34,9 @@ constexpr string_view cLevel = R"({
           "script": { "asset": { "asset": "5c0a1e5c0a1e5c0a1e5c0a1e5c0a1e5c", "path": "glow.luau" } }
         }
       },
+      { "name": "noises", "components": { "script": {
+          "asset": { "asset": "d1c7d1c7d1c7d1c7d1c7d1c7d1c7d1c7", "path": "noises.luau" },
+          "props": { "loud": { "shot": [1, 2], "step": [3] }, "tag": 5 } } } },
       { "name": "sun", "components": { "directional_light": { "shadows": true } } },
       { "name": "caption", "components": { "ui_text": { "text": "hello" } } },
       { "name": "lantern",
@@ -57,12 +60,29 @@ end
 constexpr string_view cScriptImport =
     R"({ "version": 1, "asset": "5c0a1e5c0a1e5c0a1e5c0a1e5c0a1e5c", "settings": {} })";
 
+// Values by name, which import declares as a list of them; and one that was a
+// number when the level was saved.
+constexpr string_view cNoises = R"(local P = props {
+    loud = {} :: { [string]: { number } },
+    tag = "none",
+    speed = 1,
+}
+
+type Self = typeof( P ) & { entity: entity }
+
+function on_update( self: Self, dt: number )
+end
+)";
+
 struct Ui
 {
     hmap<string, string> mFiles{ { "project.bubble", string( cProject ) },
                                  { "main.scene", string( cLevel ) },
                                  { "glow.luau", string( cScript ) },
                                  { "glow.luau.import", string( cScriptImport ) },
+                                 { "noises.luau", string( cNoises ) },
+                                 { "noises.luau.import",
+                                   R"({ "version": 1, "asset": "d1c7d1c7d1c7d1c7d1c7d1c7d1c7d1c7", "settings": {} })" },
                                  { "lantern.prefab", R"({
   "version": 1,
   "asset": "1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e",
@@ -243,6 +263,34 @@ TEST_CASE( "A script's props come from its file; one edited is set in the scene,
     CHECK( *set[0].mValue.TryAs<f64>() > 40.0 );
     REQUIRE( ui.mProject->Run( "edit.undo" ) );
     CHECK( ui.GetScene().Get<Script>( ui.At( "/lamp" ) ).mProps.TryAs<Value::Record>()->empty() );
+}
+
+TEST_CASE( "A script's prop is shown as what the scene holds, whatever its file declares" )
+{
+    Ui ui;
+    ui.Select( "/noises" );
+    const auto open = [&]( string_view row ) {
+        ui.MoveTo( ui.Where( row ) );
+        ui.Button( true );
+        ui.Button( false );
+        ui.Frame();
+    };
+    // A dictionary: its values under their names.
+    open( "script.props.loud" );
+    REQUIRE( ui.mInspector->TryWhere( "script.props.loud.step" ) );
+    open( "script.props.loud.shot" );
+    ui.Drag( "script.props.loud.shot[2]", 60.0f );
+    const auto held = [&]( Name name ) -> const Value& {
+        const Value::Record& set = *ui.GetScene().Get<Script>( ui.At( "/noises" ) ).mProps.TryAs<Value::Record>();
+        return ranges::find( set, name, &ValueField::mName )->mValue;
+    };
+    const Value::Record& loud = *held( "loud"_n ).TryAs<Value::Record>();
+    REQUIRE( loud.size() == 2 );
+    const auto shot = ranges::find( loud, "shot"_n, &ValueField::mName );
+    CHECK( *( *shot->mValue.TryAs<Value::List>() )[1].TryAs<f64>() > 2.0 );
+    // A number where the file has a text by now.
+    CHECK( ui.mInspector->TryWhere( "script.props.tag" ) );
+    CHECK( *held( "tag"_n ).TryAs<f64>() == 5.0 );
 }
 
 TEST_CASE( "On a prefab's instance the inspector tells apart the fields it has otherwise than its prefab" )

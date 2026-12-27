@@ -51,6 +51,16 @@ ValueKind KindOf( const Value& value )
     return ValueKind::Record;
 }
 
+// What to show a value as: what it is declared to be, when it is that. It may
+// not be: a dictionary { [string]: T } is declared as a list of T, and a
+// script may take another type for a prop than the scene has kept.
+ValueKind ShownAs( const Value& value, const ValueType& type )
+{
+    const ValueKind held = KindOf( value );
+    const bool whole = type.mKind == ValueKind::Integer and held == ValueKind::Number;
+    return whole ? type.mKind : held;
+}
+
 // Case aside, for ASCII: what a filter matches.
 bool Contains( string_view text, string_view part )
 {
@@ -2016,7 +2026,7 @@ bool Inspector::ValueRows( const Scene& scene,
                            const ValueType& type,
                            const FieldInfo& info )
 {
-    const ValueKind kind = type.mKind == ValueKind::Any ? KindOf( value ) : type.mKind;
+    const ValueKind kind = ShownAs( value, type );
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     if ( kind != ValueKind::List and kind != ValueKind::Record )
@@ -2031,6 +2041,7 @@ bool Inspector::ValueRows( const Scene& scene,
     if ( row.mSet )
         ImGui::PushStyleColor( ImGuiCol_Text, cSet );
     const bool open = ImGui::TreeNodeEx( ( row.mLabel + "##" + row.mPath ).c_str(), ImGuiTreeNodeFlags_SpanFullWidth );
+    Shown( format( "{}.{}", row.mComponent.ToString(), row.mPath ) );
     if ( row.mSet )
         ImGui::PopStyleColor();
     MixedMark( row );
@@ -2070,8 +2081,10 @@ bool Inspector::ValueRows( const Scene& scene,
         for ( ValueField& field : record )
         {
             const auto declared = ranges::find( type.mFields, field.mName, &ValueTypeField::mName );
-            const ValueType fieldType =
-                declared != type.mFields.end() ? declared->mType : ValueType::Of( ValueKind::Any );
+            // A dictionary's are all of the one type.
+            const ValueType fieldType = declared != type.mFields.end() ? declared->mType
+                                        : type.mElement                ? *type.mElement
+                                                                       : ValueType::Of( ValueKind::Any );
             changed |= ValueRows( scene,
                                   Row{ .mLabel = FieldLabel( field.mName.ToString() ),
                                        .mPath = format( "{}.{}", row.mPath, field.mName.ToString() ),

@@ -167,6 +167,8 @@ private:
         vec2 mMin{ 0.0f };
         vec2 mMax{ 0.0f };
         f32 mToCanvas = 1;
+        // It draws something of its own; else it only holds others.
+        bool mDraws = false;
     };
     struct UiDragging
     {
@@ -204,7 +206,8 @@ private:
     vec2 Turned( vec2 moved ) const;
     // A marker's disc on the screen, which a click takes.
     f32 MarkerRadius() const;
-    // The innermost UI element at a point of the picture.
+    // The innermost UI element that draws something at a point of the
+    // picture: a click goes through one that only holds others.
     OptRef<const UiBoxShown> TryUiAt( vec2 at ) const;
     // A drag of an element going on: its left and top set, one step.
     void UiDrag( Document& document );

@@ -403,6 +403,46 @@ TEST_CASE( "A click on the scene's UI over the picture picks the element there" 
     CHECK( view.GetScene().Get<UiRect>( panel ).mLeft == "20" );
 }
 
+TEST_CASE( "A click goes through a UI element that draws nothing, to what is seen there" )
+{
+    // A HUD as games have it: boxes across the whole screen that only hold
+    // others, an image not seen yet, a line of text not said yet.
+    View view( R"({
+  "version": 1,
+  "root": { "children": [
+    { "name": "cube", "components": { "transform": {}, "model": { "asset": {
+        "asset": "c0be0000c0be0000c0be0000c0be0000", "path": "cube.obj" } } } },
+    { "name": "hud", "components": { "ui_canvas": {} }, "children": [
+      { "name": "middle", "components": {
+        "ui_rect": { "position": "absolute", "left": "0", "top": "0", "width": "100%", "height": "100%" } },
+        "children": [
+          { "name": "hurt", "components": {
+            "ui_rect": { "position": "absolute", "width": "100%", "height": "100%" },
+            "ui_image": { "color": [ 1, 0, 0, 0 ] } } },
+          { "name": "says", "components": {
+            "ui_rect": { "position": "absolute", "width": "100%", "height": "100%" },
+            "ui_text": { "text": "" } } },
+          { "name": "badge", "components": {
+            "ui_rect": { "position": "absolute", "left": "20", "top": "120", "width": "80", "height": "60" },
+            "ui_image": { "color": [ 1, 0, 0, 1 ] } } } ] } ] } ] }
+})" );
+    // The cube comes once its model has loaded.
+    REQUIRE( view.Until( [&] {
+        const World& world = WorldOf( view.mProject->GetApp(), view.GetDocument() );
+        const auto& items = const_cast<World&>( world ).Get<RenderScene>().mItems;
+        return not items.empty() and items.front().mModel.TryGet().HasValue();
+    } ) );
+    // The GPU answers a click on the picture some frames later.
+    const auto picks = [&]( ImVec2 at, Entity wanted ) {
+        view.MoveTo( at );
+        view.Button( true );
+        view.Button( false );
+        return view.Until( [&] { return view.GetDocument().GetSelection().Active() == wanted; } );
+    };
+    CHECK( picks( ImVec2( 20, 50 ), *TryResolve( view.GetScene(), EntityPath{ Make( "/hud/middle/badge" ) } ) ) );
+    CHECK( picks( ImVec2( cSize.x * 0.5f, cSize.y * 0.5f ), view.Cube() ) );
+}
+
 TEST_CASE( "The brush shapes the terrain under the mouse while Sculpt is on, a stroke one step" )
 {
     View view;

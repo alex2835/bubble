@@ -169,6 +169,18 @@ mat4 WorldOf( const Scene& scene, Entity entity )
         return worldMaybe->mMatrix;
     return ComputeWorldMatrix( scene, entity );
 }
+
+// Whether an element of the UI is seen by itself, and is not only a box for
+// others: a HUD has such boxes across the whole screen.
+bool DrawsItself( const Scene& scene, Entity entity )
+{
+    if ( const auto imageMaybe = scene.TryGet<UiImage>( entity ); imageMaybe and imageMaybe->mColor.mA > 0.01f )
+        return true;
+    if ( scene.Has<UiInput>( entity ) )
+        return true;
+    const auto textMaybe = scene.TryGet<UiText>( entity );
+    return textMaybe and textMaybe->mColor.mA > 0.01f and not( textMaybe->mText.empty() and textMaybe->mKey.empty() );
+}
 }
 
 Decomposed Decompose( const mat4& matrix )
@@ -513,7 +525,8 @@ void Viewport::Helpers( Document& document, World& world )
                 mUiBoxes.push_back( UiBoxShown{ .mEntity = entity,
                                                 .mMin = boxMaybe->mMin * toPicture,
                                                 .mMax = boxMaybe->mMax * toPicture,
-                                                .mToCanvas = 1.0f / toPicture } );
+                                                .mToCanvas = 1.0f / toPicture,
+                                                .mDraws = DrawsItself( scene, entity ) } );
         }
     }
 
@@ -1308,12 +1321,12 @@ void Viewport::Gizmo( Document& document, const EditorCamera& editorCamera, vec2
 
 OptRef<const Viewport::UiBoxShown> Viewport::TryUiAt( vec2 at ) const
 {
-    // The smallest box around the point: the innermost element there.
+    // The smallest box around the point.
     OptRef<const UiBoxShown> found;
     f32 area = numeric_limits<f32>::max();
     for ( const UiBoxShown& box : mUiBoxes )
     {
-        if ( at.x < box.mMin.x or at.y < box.mMin.y or at.x > box.mMax.x or at.y > box.mMax.y )
+        if ( not box.mDraws or at.x < box.mMin.x or at.y < box.mMin.y or at.x > box.mMax.x or at.y > box.mMax.y )
             continue;
         const vec2 size = box.mMax - box.mMin;
         if ( size.x * size.y < area )
