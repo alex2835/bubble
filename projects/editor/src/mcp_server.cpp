@@ -483,16 +483,12 @@ struct McpServer::Listener
 
 expected<Scope<McpServer>, string> McpServer::TryStart( u16 port, vector<McpTool> tools, string instructions )
 {
-#if defined( __EMSCRIPTEN__ )
-    return unexpected( "the MCP server is the desktop's alone"s );
-#else
     auto listener = CreateScope<Listener>();
     auto portMaybe = listener->TryListen( port );
     if ( not portMaybe )
         return unexpected( format( "MCP server: {}", portMaybe.error() ) );
     return Scope<McpServer>( new McpServer( McpProtocol( std::move( tools ), std::move( instructions ) ),
                                             std::move( listener ), *portMaybe ) );
-#endif
 }
 
 McpServer::McpServer( McpProtocol protocol, Scope<Listener> listener, u16 port )

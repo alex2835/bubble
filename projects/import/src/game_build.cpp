@@ -2,12 +2,14 @@
 #include "bubble/assets/asset_registry.hpp"
 #include "bubble/core/profile.hpp"
 #include "bubble/core/utf8.hpp"
+#include "bubble/data/json.hpp"
 #include "bubble/game/game_manifest.hpp"
 #include "bubble/game/game_pak.hpp"
 #include "bubble/game/level_loader.hpp"
 #include "bubble/import/language_importer.hpp"
 #include "bubble/import/script_importer.hpp"
 #include "bubble/types/format.hpp"
+#include "bubble/types/stream.hpp"
 #include "bubble/world/project.hpp"
 
 namespace bubble
@@ -26,6 +28,10 @@ constexpr string_view cGpuLibrary = "libwgpu_native.so";
 #endif
 // Made by the engine's build beside its programs: cmake/licenses.cmake.
 constexpr string_view cLicenses = "licenses.txt";
+// The web's player: the page - projects/game/web/index.html, the game's name
+// not in it yet - and the engine it loads.
+constexpr string_view cWebPage = "bubble_game.html";
+constexpr array<string_view, 2> cWebPlayer{ "bubble_game.js", "bubble_game.wasm" };
 
 string_view ExtensionOf( const AssetPath& path )
 {
@@ -41,6 +47,59 @@ expected<void, string> TryCopy( const OsPath& from, const OsPath& to )
         return unexpected( format( "{} cannot be copied to {}: {}", PathToUtf8( from ), PathToUtf8( to ),
                                    fs::exists( from ) ? "is the game running?" : "it is not there" ) );
     return {};
+}
+
+string Replaced( string text, string_view from, string_view to )
+{
+    for ( size_t at = text.find( from ); at != string::npos; at = text.find( from, at + to.size() ) )
+        text.replace( at, from.size(), to );
+    return text;
+}
+
+string EscapedForHtml( string_view text )
+{
+    string escaped;
+    for ( const char character : text )
+        switch ( character )
+        {
+            case '&': escaped += "&amp;"; break;
+            case '<': escaped += "&lt;"; break;
+            case '>': escaped += "&gt;"; break;
+            case '"': escaped += "&quot;"; break;
+            default: escaped += character;
+        }
+    return escaped;
+}
+
+// Where the web's player is: beside the engine's programs, or, in the
+// engine's own tree, where the web preset has built it.
+expected<OsPath, string> TryWebPlayer( const OsPath& tools )
+{
+    for ( const OsPath& folder : { tools / "web", tools / ".." / ".." / "web" / "bin" } )
+        if ( error_code error; fs::exists( folder / PathFromUtf8( cWebPage ), error ) )
+            return folder;
+    return unexpected( "the web's player is not built: build bubble_game with the preset \"web\", or put it into " +
+                       PathToUtf8( tools / "web" ) );
+}
+
+// The page with the game's name in it, beside what it loads.
+expected<OsPath, string> TryWritePage( const OsPath& player, const OsPath& folder, const string& name )
+{
+    ifstream in( player / PathFromUtf8( cWebPage ), ios::binary );
+    string page = ( ostringstream() << in.rdbuf() ).str();
+    string quoted = Json( name ).Write();
+    if ( quoted.ends_with( '\n' ) )
+        quoted.pop_back();
+    // A script's text ends at its closing tag, inside a string too.
+    page = Replaced( std::move( page ), "{{title_json}}", Replaced( std::move( quoted ), "<", "\\u003c" ) );
+    page = Replaced( std::move( page ), "{{title}}", EscapedForHtml( name ) );
+    const OsPath file = folder / "index.html";
+    ofstream out( file, ios::binary | ios::trunc );
+    out << page;
+    out.close();
+    if ( not in or not out )
+        return unexpected( format( "{}: cannot be written", PathToUtf8( file ) ) );
+    return file;
 }
 }
 
@@ -158,16 +217,21 @@ string GameFileName( string_view name )
     return made.empty() ? "game" : made;
 }
 
-OsPath GameFolderOf( const OsPath& projectRoot )
+OsPath GameFolderOf( const OsPath& projectRoot, GameTarget target )
 {
-    return projectRoot / ".bubble" / "game";
+    return projectRoot / ".bubble" / ( target == GameTarget::Web ? "game_web" : "game" );
 }
 
 expected<GameBuild, string> TryBuildGame( ProjectAssets& project,
                                           const ComponentTypes& componentTypes,
                                           const OsPath& tools,
-                                          const OsPath& folder )
+                                          const OsPath& folder,
+                                          GameTarget target )
 {
+    const bool web = target == GameTarget::Web;
+    const auto webPlayerMaybe = web ? TryWebPlayer( tools ) : expected<OsPath, string>();
+    if ( not webPlayerMaybe )
+        return unexpected( webPlayerMaybe.error() );
     const auto textMaybe = project.GetFiles().TryRead( *AssetPath::TryFrom( cProjectFile ) );
     const auto settingsMaybe = TryReadProjectSettings( textMaybe.value_or( string() ) );
     if ( not settingsMaybe )
@@ -188,6 +252,22 @@ expected<GameBuild, string> TryBuildGame( ProjectAssets& project,
     build.mWarnings.append_range(
         CompareLanguages( project.GetFiles(), project.GetCatalog(), settingsMaybe->mLanguage ) );
     vector<pair<OsPath, OsPath>> copies;
+    if ( web )
+    {
+        // The name the game itself takes, empty or not: its saves are by it.
+        auto pageMaybe =
+            TryWritePage( *webPlayerMaybe, folder, settingsMaybe->mName.empty() ? "bubble" : settingsMaybe->mName );
+        if ( not pageMaybe )
+            return unexpected( std::move( pageMaybe.error() ) );
+        build.mExecutable = std::move( *pageMaybe );
+        for ( const string_view file : cWebPlayer )
+            copies.emplace_back( *webPlayerMaybe / PathFromUtf8( file ), folder / PathFromUtf8( file ) );
+        copies.emplace_back( *webPlayerMaybe / PathFromUtf8( cLicenses ), folder / PathFromUtf8( cLicenses ) );
+        for ( const auto& [from, to] : copies )
+            if ( auto copiedMaybe = TryCopy( from, to ); not copiedMaybe )
+                return unexpected( std::move( copiedMaybe.error() ) );
+        return build;
+    }
     copies.emplace_back( tools / PathFromUtf8( "bubble_game" + string( cExecutableExtension ) ), build.mExecutable );
     copies.emplace_back( tools / PathFromUtf8( cGpuLibrary ), folder / PathFromUtf8( cGpuLibrary ) );
     copies.emplace_back( tools / PathFromUtf8( cLicenses ), folder / PathFromUtf8( cLicenses ) );

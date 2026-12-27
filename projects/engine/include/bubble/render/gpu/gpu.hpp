@@ -90,6 +90,22 @@ private:
     Ref<State> mState;
 };
 
+// Whether the GPU has done all it was given before a Gpu::Fence. A browser
+// compiles pipelines behind the page's back, and what is drawn with them
+// waits: seconds, the first time a player opens the game. It answers at a
+// Poll. Copies share the answer.
+class GpuFence
+{
+public:
+    bool Passed() const { return *mPassed; }
+
+private:
+    friend class Gpu;
+    explicit GpuFence( Ref<const bool> passed ) : mPassed( std::move( passed ) ) {}
+
+    Ref<const bool> mPassed;
+};
+
 // A Gpu on its way: the system is asked for an adapter and a device, and
 // answers at once on the desktop, at a later frame in a browser.
 class GpuStartup
@@ -156,6 +172,8 @@ public:
     const WGPUPassTimestampWrites* TimePass( string_view label );
     // Finishes the encoder's commands and hands them to the queue.
     void Submit( const GpuCommandEncoderHandle& encoder );
+    // Passed once what is submitted by now is done.
+    GpuFence Fence();
     // Fills `target` with one color, as picked: in sRGB, which an sRGB target
     // stores as it is.
     void Clear( WGPUTextureView target, Color color );

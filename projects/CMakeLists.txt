@@ -1,7 +1,10 @@
 add_subdirectory( engine )
 add_subdirectory( import )
 add_subdirectory( editing )
-add_subdirectory( editor )
+# The desktop's alone: a browser runs what the editor makes.
+if( NOT EMSCRIPTEN )
+    add_subdirectory( editor )
+endif()
 add_subdirectory( demo )
 add_subdirectory( game )
 add_subdirectory( runner )

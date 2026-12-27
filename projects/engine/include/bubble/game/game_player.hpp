@@ -5,6 +5,7 @@
 #include "bubble/game/player_settings.hpp"
 #include "bubble/input/input.hpp"
 #include "bubble/platform/platform.hpp"
+#include "bubble/render/gpu/gpu.hpp"
 #include "bubble/types/function.hpp"
 #include "bubble/types/pointer.hpp"
 #include "bubble/world/world.hpp"
@@ -12,8 +13,6 @@
 namespace bubble
 {
 class AudioDevice;
-class Gpu;
-class GpuStartup;
 class Renderer;
 class RenderView;
 
@@ -54,7 +53,8 @@ public:
 
     // The whole of it, on the platform's frames, until it is over; what it
     // could not go on without is the error. `beforeFrame` hears each frame's
-    // seconds first. On the web it does not return.
+    // seconds first. On the web it returns at once, the game going on after:
+    // the player outlives main there, and an error is shown on the page.
     expected<void, string> TryPlay( const PlayOptions& options, function<void( f64 elapsed )> beforeFrame = {} );
 
     // `elapsed` seconds of it, and its picture. False once it is over: quit,
@@ -65,8 +65,11 @@ public:
     const string& Error() const { return mError; }
     // Pictures shown so far.
     u64 FramesDrawn() const { return mFramesDrawn; }
-    // The last frame's picture as a PNG.
+#ifndef __EMSCRIPTEN__
+    // The last frame's picture as a PNG. Not on the web: it waits for the
+    // GPU.
     expected<string, string> TryScreenshot();
+#endif
 
 private:
     GamePlayer( App& app,
@@ -121,6 +124,8 @@ private:
     opt<f64> mLoadingForMaybe;
     // Frames of it in a row with nothing more to load.
     u32 mSettledFrames = 0;
+    // The GPU still at what those frames drew: its pipelines, in a browser.
+    opt<GpuFence> mDrawnMaybe;
     Scope<Next> mNext;
     Scope<World> mWorld;
     string mError;

@@ -70,6 +70,9 @@ public:
     // a player, who sees no log. Before a Platform starts, or after it
     // failed to, too.
     static void ShowError( const string& title, const string& text );
+    // A game's first picture is on the screen: the web's page takes its
+    // loading bar away. Nothing elsewhere.
+    static void HideLoading();
 
     // What happened since the call before, in order: input in the engine's
     // terms - for the UI first, then Input - while gamepads coming and
@@ -104,8 +107,9 @@ public:
 
     // Calls `frame` with the seconds since the call before - 0 the first
     // time - until it returns false: a loop on the desktop, the browser's
-    // animation frames on the web. There Run never returns, and what is on
-    // the stack when it is called stays alive, as the page goes on.
+    // animation frames on the web. There Run returns at once, before the
+    // first of them, and so does main: whatever `frame` uses must not be on
+    // the stack.
     void Run( function<bool( f64 elapsed )> frame );
 
 private:

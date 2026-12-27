@@ -316,7 +316,8 @@ void EditorProject::AddBuildOperator()
     mOperators.Add( Operator{
         .mId = "project.build",
         .mLabel = "Build Game",
-        .mArgs = { OperatorArg{ .mName = *Name::TryFrom( "folder" ), .mType = ValueType::Of( ValueKind::Text ) } },
+        .mArgs = { OperatorArg{ .mName = *Name::TryFrom( "folder" ), .mType = ValueType::Of( ValueKind::Text ) },
+                   OperatorArg{ .mName = *Name::TryFrom( "web" ), .mType = ValueType::Of( ValueKind::Bool ) } },
         .mEdits = false,
         .mTryPoll = [this]( const Workspace& workspace, const OperatorArgs& ) -> Result {
             if ( not mRootMaybe )
@@ -334,9 +335,11 @@ void EditorProject::AddBuildOperator()
         },
         .mTryRun = [this]( Workspace&, const OperatorArgs& args ) -> Result {
             const auto folderMaybe = args.TryGet<Text>( *Name::TryFrom( "folder" ) );
-            const auto buildMaybe =
-                TryBuildGame( mProject, mApp.GetComponentTypes(), Platform::ExecutableFolder(),
-                              folderMaybe ? PathFromUtf8( folderMaybe->View() ) : GameFolderOf( *mRootMaybe ) );
+            const auto webMaybe = args.TryGet<bool>( *Name::TryFrom( "web" ) );
+            const GameTarget target = webMaybe and *webMaybe ? GameTarget::Web : GameTarget::Desktop;
+            const auto buildMaybe = TryBuildGame(
+                mProject, mApp.GetComponentTypes(), Platform::ExecutableFolder(),
+                folderMaybe ? PathFromUtf8( folderMaybe->View() ) : GameFolderOf( *mRootMaybe, target ), target );
             if ( not buildMaybe )
                 return unexpected( buildMaybe.error() );
             LogInfo( "{}", buildMaybe->Describe() );

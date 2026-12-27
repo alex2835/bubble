@@ -30,6 +30,8 @@ TEST_CASE( "Profiler zones do not change what the code does" )
     CHECK( result == 610 );
 }
 
+// The web has one thread.
+#ifndef __EMSCRIPTEN__
 TEST_CASE( "Zones added up are a tree, each under the one it runs in, by the frame" )
 {
     const auto inner = [] {
@@ -65,3 +67,4 @@ TEST_CASE( "Zones added up are a tree, each under the one it runs in, by the fra
     // No zone of its own at the top.
     CHECK( text.find( "\n  inner" ) == string::npos );
 }
+#endif

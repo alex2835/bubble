@@ -8,6 +8,9 @@
 // PNG, --timings logs what the frames' time went to: how a build is checked,
 // and nothing is shown then. --server runs the game for others to join, with
 // no window; the rest is bubble/game/play_options.hpp's.
+//
+// On the web it is the page's bubble_game.js: web/index.html fetches
+// game.pak and puts it beside it before main.
 #include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/core/utf8.hpp"
@@ -23,44 +26,78 @@ using namespace bubble;
 
 namespace
 {
+// A game being played and all it stands on, each outliving what is below it.
+// Not on main's stack: a page goes on after main has returned.
+struct Played
+{
+    Scope<Platform> mPlatform;
+    GamePak mPak;
+    ProjectSettings mProject;
+    GameManifest mManifest;
+    Scope<AudioDevice> mAudio;
+    App mApp;
+    AssetRegistry mAssets{ mManifest.mCatalog,
+                           AssetRegistry::AtOnce( [pak = mPak]( const AssetId& assetId, string_view kind ) {
+                               return pak.TryRead( ImportedPath( assetId, kind ).View() );
+                           } ),
+                           mApp.GetJobs() };
+    Ref<PlayerSettings> mSettings = CreateRef<PlayerSettings>();
+    Ref<Localization> mLocalization = CreateRef<Localization>( mAssets );
+    Ref<NetworkSession> mNetwork;
+    Scope<GamePlayer> mPlayer;
+
+    Played( Scope<Platform> platform,
+            GamePak pak,
+            ProjectSettings project,
+            GameManifest manifest,
+            Scope<AudioDevice> audio )
+        : mPlatform( std::move( platform ) ),
+          mPak( std::move( pak ) ),
+          mProject( std::move( project ) ),
+          mManifest( std::move( manifest ) ),
+          mAudio( std::move( audio ) )
+    {
+    }
+};
+
 expected<void, string> TryPlay( const PlayOptions& play, string& title )
 {
     const bool serves = play.mPlay == PlayOptions::Play::Serve;
     // A server's machine need not have a screen, nor speakers.
-    const auto platformMaybe =
+    auto platformMaybe =
         Platform::TryStart( PlatformOptions{ .mVideoDriver = serves ? "dummy" : "", .mMouseAsTouch = false } );
     if ( not platformMaybe )
         return unexpected( platformMaybe.error() );
-    Platform& platform = **platformMaybe;
 
-    const auto pakMaybe = GamePak::TryOpen( Platform::ExecutableFolder() / PathFromUtf8( cGamePakFile ) );
+    auto pakMaybe = GamePak::TryOpen( Platform::ExecutableFolder() / PathFromUtf8( cGamePakFile ) );
     if ( not pakMaybe )
         return unexpected( pakMaybe.error() );
-    const GamePak& pak = *pakMaybe;
-    const auto settingsTextMaybe = pak.TryRead( cProjectFile );
+    const auto settingsTextMaybe = pakMaybe->TryRead( cProjectFile );
     if ( not settingsTextMaybe )
         return unexpected( settingsTextMaybe.error() );
-    const auto settingsMaybe = TryReadProjectSettings( *settingsTextMaybe );
+    auto settingsMaybe = TryReadProjectSettings( *settingsTextMaybe );
     if ( not settingsMaybe )
         return unexpected( format( "{}:{}", cProjectFile, settingsMaybe.error() ) );
     if ( not settingsMaybe->mName.empty() )
         title = settingsMaybe->mName;
 
-    // What went wrong at a player's is read where the saves are.
-    const auto folderMaybe = platform.TrySaveFolder( title );
-    if ( folderMaybe )
-        LogToFile( *folderMaybe / ( serves ? "server_log.txt" : "log.txt" ) );
-    else
+    // What went wrong at a player's is read where the saves are; a
+    // browser's own console has it.
+    const auto folderMaybe = ( *platformMaybe )->TrySaveFolder( title );
+    if ( not folderMaybe )
         LogWarning( "{}", folderMaybe.error() );
+#ifndef __EMSCRIPTEN__
+    else
+        LogToFile( *folderMaybe / ( serves ? "server_log.txt" : "log.txt" ) );
+#endif
 
-    const auto manifestTextMaybe = pak.TryRead( cGameManifest );
+    const auto manifestTextMaybe = pakMaybe->TryRead( cGameManifest );
     if ( not manifestTextMaybe )
         return unexpected( manifestTextMaybe.error() );
-    const auto manifestMaybe = TryReadGameManifest( *manifestTextMaybe );
+    auto manifestMaybe = TryReadGameManifest( *manifestTextMaybe );
     if ( not manifestMaybe )
         return unexpected( manifestMaybe.error() );
-    const AssetCatalog& catalog = manifestMaybe->mCatalog;
-    const auto levelMaybe = TryLevelToPlay( play, *settingsMaybe, catalog );
+    const auto levelMaybe = TryLevelToPlay( play, *settingsMaybe, manifestMaybe->mCatalog );
     if ( not levelMaybe )
         return unexpected( levelMaybe.error() );
 
@@ -72,52 +109,55 @@ expected<void, string> TryPlay( const PlayOptions& play, string& title )
         else
             LogWarning( "{}", deviceMaybe.error() );
     }
-    const auto settings = CreateRef<PlayerSettings>();
-    App app;
-    AssetRegistry assets( catalog, AssetRegistry::AtOnce( [pak]( const AssetId& assetId, string_view kind ) {
-                              return pak.TryRead( ImportedPath( assetId, kind ).View() );
-                          } ),
-                          app.GetJobs() );
-    const auto localization = CreateRef<Localization>( assets );
-    localization->SetMain( settingsMaybe->mLanguage );
-    localization->SetPreferred( platform.PreferredLanguages() );
-    const auto network = CreateRef<NetworkSession>( NetworkSessionOptions{ .mGame = title } );
-    AddEngineModules( app, assets, *audio,
+    auto played = CreateScope<Played>( std::move( *platformMaybe ), std::move( *pakMaybe ), std::move( *settingsMaybe ),
+                                       std::move( *manifestMaybe ), std::move( audio ) );
+    App& app = played->mApp;
+    AssetRegistry& assets = played->mAssets;
+    played->mLocalization->SetMain( played->mProject.mLanguage );
+    played->mLocalization->SetPreferred( played->mPlatform->PreferredLanguages() );
+    played->mNetwork = CreateRef<NetworkSession>( NetworkSessionOptions{ .mGame = title } );
+    AddEngineModules( app, assets, *played->mAudio,
                       ScriptModuleOptions{ .mGlobals = {},
-                                           .mAliases = manifestMaybe->mAliases,
+                                           .mAliases = played->mManifest.mAliases,
                                            .mTimeLimit = 1.0,
                                            .mProgress = CreateRef<ScriptProgress>(),
                                            .mSaves = folderMaybe ? SaveSlotsInFolder( *folderMaybe, app.GetJobs() )
                                                                  : Ref<SaveSlots>(),
                                            .mGameVersion = title },
-                      settings, localization, network );
+                      played->mSettings, played->mLocalization, played->mNetwork );
     RegisterEngineLoaders( assets );
 
-    LevelLoader levels( [pak]( const AssetPath& path ) { return pak.TryRead( path.View() ); }, app.GetComponentTypes(),
-                        catalog );
+    LevelLoader levels( [pak = played->mPak]( const AssetPath& path ) { return pak.TryRead( path.View() ); },
+                        app.GetComponentTypes(), played->mManifest.mCatalog );
     if ( serves )
     {
         ServerOptions server = play.mServer;
         if ( server.mName.empty() )
             server.mName = title;
-        const auto serverMaybe = GameServer::TryStart( app, assets, std::move( levels ), network,
+        const auto serverMaybe = GameServer::TryStart( app, assets, std::move( levels ), played->mNetwork,
                                                        GameServerOptions{ .mLevel = *levelMaybe, .mServer = server } );
         if ( not serverMaybe )
             return unexpected( serverMaybe.error() );
         ( *serverMaybe )->Run( play.TrySeconds() );
         return {};
     }
-    const auto playerMaybe = GamePlayer::TryStart(
-        app, assets, platform, *audio, std::move( levels ),
+    auto playerMaybe = GamePlayer::TryStart(
+        app, assets, *played->mPlatform, *played->mAudio, std::move( levels ),
         GamePlayerOptions{ .mTitle = title,
-                           .mActions = settingsMaybe->mActions,
+                           .mActions = played->mProject.mActions,
                            .mLevel = *levelMaybe,
-                           .mSettings = settings,
+                           .mSettings = played->mSettings,
                            .mSettingsFile = folderMaybe ? *folderMaybe / cPlayerSettingsFile : OsPath(),
-                           .mNetwork = network } );
+                           .mNetwork = played->mNetwork } );
     if ( not playerMaybe )
         return unexpected( playerMaybe.error() );
-    return ( *playerMaybe )->TryPlay( play );
+    played->mPlayer = std::move( *playerMaybe );
+#ifdef __EMSCRIPTEN__
+    // Till the page is closed.
+    return played.release()->mPlayer->TryPlay( play );
+#else
+    return played->mPlayer->TryPlay( play );
+#endif
 }
 }
 

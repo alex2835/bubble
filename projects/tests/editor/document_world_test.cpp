@@ -10,7 +10,7 @@
 
 using namespace bubble;
 
-#if defined( BUBBLE_IMPORT_MODELS ) and not defined( __EMSCRIPTEN__ )
+#ifdef BUBBLE_IMPORT_MODELS
 namespace
 {
 constexpr string_view cProject = R"({ "version": 1, "name": "views", "actions": {} })";

@@ -6,6 +6,7 @@
 #include "bubble/render/gpu/gpu.hpp"
 #include "bubble/render/gpu/gpu_texture.hpp"
 #include "bubble/types/stream.hpp"
+#include "bubble/types/thread.hpp"
 #include "render/gpu_helpers.hpp"
 #include <doctest.h>
 
@@ -37,6 +38,30 @@ TEST_CASE( "A GPU clears a texture to a color picked in sRGB and reads its pixel
         CHECK( rgba[2] == 0 );
         CHECK( rgba[3] == 255 );
     }
+}
+
+TEST_CASE( "A fence passes at a poll once the GPU has done what was given it before, and stays passed" )
+{
+    const Scope<Gpu> gpu = StartGpu();
+    const GpuTexture texture( *gpu, GpuTextureOptions{ .mSize = { 256, 256 },
+                                                       .mMips = 1,
+                                                       .mFormat = WGPUTextureFormat_RGBA8UnormSrgb,
+                                                       .mUsage = WGPUTextureUsage_RenderAttachment,
+                                                       .mLabel = "target" } );
+    gpu->Clear( texture.View(), Color{} );
+    const GpuFence fence = gpu->Fence();
+    // Answers come at a poll alone.
+    CHECK_FALSE( fence.Passed() );
+    for ( u32 polls = 0; not fence.Passed() and polls < 5000; ++polls )
+    {
+        gpu->Poll();
+        this_thread::sleep_for( chrono::milliseconds( 1 ) );
+    }
+    CHECK( fence.Passed() );
+    gpu->Clear( texture.View(), Color{} );
+    CHECK( fence.Passed() );
+    // One left behind harms no one.
+    (void)gpu->Fence();
 }
 
 TEST_CASE( "A window with nothing to draw into stops the GPU's start, and a start answers once" )

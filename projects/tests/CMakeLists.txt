@@ -1,10 +1,17 @@
 include( CheckCXXCompilerFlag )
 
 file( GLOB_RECURSE BUBBLE_TEST_SOURCES CONFIGURE_DEPENDS *.cpp )
+# The web has no editor and no network to test, nor the guides' files.
+if( EMSCRIPTEN )
+    list( FILTER BUBBLE_TEST_SOURCES EXCLUDE REGEX "/tests/(editor/|network/|import/docs_test)" )
+endif()
 
 add_executable( bubble_tests ${BUBBLE_TEST_SOURCES} )
-target_link_libraries( bubble_tests PRIVATE bubble_engine bubble_import bubble_editing bubble_editor imguizmo doctest luau luau_analysis
+target_link_libraries( bubble_tests PRIVATE bubble_engine bubble_import bubble_editing doctest luau luau_analysis
                                            wgsl_reflect )
+if( NOT EMSCRIPTEN )
+    target_link_libraries( bubble_tests PRIVATE bubble_editor imguizmo )
+endif()
 # The platform's tests push SDL's own events.
 target_link_libraries( bubble_tests PRIVATE SDL3::SDL3-static )
 # Folders follow the engine's: core/, scripts/, scripts/lua/; deps/ checks

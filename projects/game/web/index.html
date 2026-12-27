@@ -1,0 +1,208 @@
+<!doctype html>
+<!-- The page a game built for the web is in: bubble/import/game_build.hpp
+     puts the game's name in and calls it index.html. It fetches game.pak,
+     shows how much of it has come, mounts the browser's database where the
+     game keeps its saves, and says so when the game cannot run or is over.
+     Everything beside it is asked for by a relative address: the folder
+     works wherever it is put. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>{{title}}</title>
+<!-- None: a browser asks for one that is not there otherwise. -->
+<link rel="icon" href="data:,">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #101216; }
+#canvas { position: fixed; inset: 0; width: 100%; height: 100%; outline: none; touch-action: none; }
+#cover { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+         gap: 18px; padding: 24px; box-sizing: border-box; text-align: center; background: #101216; color: #d8dce4;
+         font: 16px/1.5 system-ui, sans-serif; }
+#cover[hidden] { display: none; }
+#cover h1 { margin: 0; font-size: 28px; font-weight: 600; }
+#text { margin: 0; max-width: 34em; white-space: pre-wrap; overflow-wrap: anywhere; }
+#bar { width: min( 320px, 80vw ); height: 6px; border-radius: 3px; background: #262b34; overflow: hidden; }
+#filled { width: 0; height: 100%; background: #6f93c8; }
+#again { padding: 10px 22px; border: 0; border-radius: 6px; background: #35507a; color: #fff; font: inherit;
+         cursor: pointer; }
+#bar[hidden], #again[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<div id="cover">
+  <h1>{{title}}</h1>
+  <div id="bar"><div id="filled"></div></div>
+  <p id="text" role="status"></p>
+  <button id="again" hidden></button>
+</div>
+<script>
+'use strict';
+const russian = ( navigator.language || '' ).toLowerCase().startsWith( 'ru' );
+const say = russian ? {
+    loading: 'Загрузка…',
+    starting: 'Запуск…',
+    over: 'Игра закрыта.',
+    again: 'Играть ещё раз',
+    retry: 'Попробовать снова',
+    failed: 'Игра не работает.',
+    noGpu: 'Этот браузер не умеет WebGPU, а без него игру не нарисовать. Нужен свежий Chrome, Edge, Firefox или Safari.',
+    insecure: 'WebGPU работает только на страницах по https и на localhost.',
+    file: 'Игру нельзя открыть прямо из папки: её должен отдавать веб-сервер.',
+} : {
+    loading: 'Loading…',
+    starting: 'Starting…',
+    over: 'The game is closed.',
+    again: 'Play again',
+    retry: 'Try again',
+    failed: 'The game does not run.',
+    noGpu: 'This browser has no WebGPU, which the game is drawn with. A recent Chrome, Edge, Firefox or Safari has it.',
+    insecure: 'WebGPU works only on pages served over https and on localhost.',
+    file: 'The game cannot be opened from a folder: a web server has to serve it.',
+};
+document.documentElement.lang = russian ? 'ru' : 'en';
+
+const at = id => document.getElementById( id );
+let failed = false;
+
+function show( text, button )
+{
+    at( 'cover' ).hidden = false;
+    at( 'bar' ).hidden = Boolean( button );
+    at( 'text' ).textContent = text;
+    at( 'again' ).hidden = !button;
+    at( 'again' ).textContent = button || '';
+    // Held by the game for its camera; the button wants it.
+    if ( button && document.pointerLockElement )
+        document.exitPointerLock();
+}
+
+// The first thing that went wrong: what follows is of its making.
+function fail( why )
+{
+    if ( failed )
+        return;
+    failed = true;
+    show( say.failed + '\n' + why, say.retry );
+}
+
+at( 'again' ).onclick = () => location.reload();
+// The game has the right button.
+at( 'canvas' ).addEventListener( 'contextmenu', event => event.preventDefault() );
+
+async function fetchPak()
+{
+    const response = await fetch( 'game.pak' );
+    if ( !response.ok )
+        throw new Error( `game.pak: ${response.status} ${response.statusText}` );
+    // The length is the packed one when the server packs: a bar that would
+    // go past its end stays there.
+    const total = Number( response.headers.get( 'Content-Length' ) ) || 0;
+    const parts = [];
+    let size = 0;
+    for ( const reader = response.body.getReader();; )
+    {
+        const { done, value } = await reader.read();
+        if ( done )
+            break;
+        parts.push( value );
+        size += value.length;
+        at( 'filled' ).style.width = total ? `${Math.min( 100, 100 * size / total )}%` : '50%';
+        at( 'text' ).textContent = `${say.loading} ${( size / 1048576 ).toFixed( 1 )} MB`;
+    }
+    const pak = new Uint8Array( size );
+    let where = 0;
+    for ( const part of parts )
+    {
+        pak.set( part, where );
+        where += part.length;
+    }
+    return pak;
+}
+
+// Where SDL_GetPrefPath( "bubble", name ) is, which the game saves to. A
+// database a game: they are one by the path, and games may share a site.
+const saves = '/libsdl/bubble/' + {{title_json}};
+
+var Module = {
+    canvas: at( 'canvas' ),
+    // ?level=levels/lake.scene starts with another level, as --level does.
+    arguments: new URLSearchParams( location.search ).getAll( 'level' ).flatMap( level => [ '--level', level ] ),
+    preRun: [ () => {
+        Module.addRunDependency( 'game' );
+        const mounted = new Promise( done => {
+            Module.FS.mkdirTree( saves );
+            // Written back by itself after every change.
+            Module.FS.mount( Module.IDBFS, { autoPersist: true }, saves );
+            Module.FS.syncfs( true, error => {
+                // A browser that keeps nothing still plays.
+                if ( error )
+                    console.warn( 'saves:', error );
+                done();
+            } );
+        } );
+        Promise.all( [ fetchPak(), mounted ] ).then( ( [ pak ] ) => {
+            at( 'filled' ).style.width = '100%';
+            at( 'text' ).textContent = say.starting;
+            Module.FS.writeFile( '/game.pak', pak );
+            Module.removeRunDependency( 'game' );
+        } ).catch( error => fail( error.message ) );
+    } ],
+    onAbort: why => fail( String( why ) ),
+    onGameShown: () => { if ( !failed ) at( 'cover' ).hidden = true; },
+    onGameFailed: fail,
+    onGameEnded: () => { if ( !failed ) show( say.over, say.again ); },
+};
+// Before the first picture what is thrown is why there is none; after it
+// only what stops the game is worth covering it for. A browser that says no
+// - the mouse not held before a click, the sound - stops nothing.
+const stops = error => error instanceof WebAssembly.RuntimeError ||
+                       ( !at( 'cover' ).hidden && !( error instanceof DOMException ) );
+window.addEventListener( 'error', event => { if ( stops( event.error ) ) fail( event.message ); } );
+window.addEventListener( 'unhandledrejection', event => { if ( stops( event.reason ) ) fail( String( event.reason ) ); } );
+
+// Escape takes the mouse from the game, and the browser keeps the key to
+// itself; the game is given it all the same, to open its menu. The same when
+// the page loses the mouse to another window.
+let letGo = false;
+let escapeAt = -Infinity;
+const exitPointerLock = document.exitPointerLock.bind( document );
+document.exitPointerLock = () => { letGo = true; exitPointerLock(); };
+window.addEventListener( 'keydown', event => {
+    if ( event.isTrusted && event.code === 'Escape' )
+        escapeAt = performance.now();
+}, true );
+document.addEventListener( 'pointerlockchange', () => {
+    if ( document.pointerLockElement )
+    {
+        letGo = false;
+        return;
+    }
+    if ( letGo )
+        return;
+    // Unless this browser does hand the key over, before this or after.
+    setTimeout( () => {
+        if ( performance.now() - escapeAt < 500 )
+            return;
+        for ( const type of [ 'keydown', 'keyup' ] )
+            window.dispatchEvent( new KeyboardEvent( type, { key: 'Escape', code: 'Escape', keyCode: 27 } ) );
+    }, 100 );
+} );
+
+if ( location.protocol === 'file:' )
+    fail( say.file );
+else if ( !window.isSecureContext )
+    fail( say.insecure );
+else if ( !navigator.gpu )
+    fail( say.noGpu );
+else
+{
+    show( say.loading );
+    const script = document.createElement( 'script' );
+    script.src = 'bubble_game.js';
+    script.onerror = () => fail( 'bubble_game.js' );
+    document.body.append( script );
+}
+</script>
+</body>
+</html>

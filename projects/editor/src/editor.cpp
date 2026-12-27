@@ -7,7 +7,6 @@
 #include "bubble/editor/material_preview.hpp"
 #include "bubble/editor/panel.hpp"
 #include "bubble/editor/play_session.hpp"
-#include "bubble/import/game_build.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/stream.hpp"
 #include "bubble/ui/ui.hpp"
@@ -429,18 +428,18 @@ void Editor::MenuItem( const char* label, const char* keys, string_view op )
         ImGui::SetTooltip( "%s", pollMaybe.error().c_str() );
 }
 
-void Editor::BuildItem()
+void Editor::BuildItem( const char* label, GameTarget target, const char* tooltip )
 {
     constexpr string_view cBuild = "project.build";
     const auto pollMaybe = mProject.GetOperators().TryPoll( mProject.GetWorkspace(), cBuild );
     const auto rootMaybe = mProject.TryRoot();
     // Its folder shown when it is there: what ships is all in it.
-    if ( ImGui::MenuItem( "Build Game", nullptr, false, pollMaybe.has_value() ) and mProject.Run( cBuild ) and
+    const Value::Record args{ ValueField{ *Name::TryFrom( "web" ), Value( target == GameTarget::Web ) } };
+    if ( ImGui::MenuItem( label, nullptr, false, pollMaybe.has_value() ) and mProject.Run( cBuild, args ) and
          rootMaybe )
-        mOpen( GameFolderOf( *rootMaybe ) );
+        mOpen( GameFolderOf( *rootMaybe, target ) );
     if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
-        ImGui::SetTooltip( "%s", pollMaybe ? "The project as a game to give away: a folder with its .exe and its data"
-                                           : pollMaybe.error().c_str() );
+        ImGui::SetTooltip( "%s", pollMaybe ? tooltip : pollMaybe.error().c_str() );
 }
 
 void Editor::Menu()
@@ -455,7 +454,10 @@ void Editor::Menu()
         if ( ImGui::MenuItem( "Save As...", nullptr, false, TryActiveTitle().has_value() ) )
             mAskSaveAs = true;
         ImGui::Separator();
-        BuildItem();
+        BuildItem( "Build Game", GameTarget::Desktop,
+                   "The project as a game to give away: a folder with its .exe and its data" );
+        BuildItem( "Build for Web", GameTarget::Web,
+                   "The project as a page for a browser: a folder to put on a web server" );
         ImGui::Separator();
         if ( ImGui::MenuItem( "Close Project" ) )
             mCloseWanted = true;

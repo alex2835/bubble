@@ -26,9 +26,20 @@ expected<GamePakBuild, string> TryBuildGamePak( ProjectAssets& project,
                                                 const ComponentTypes& componentTypes,
                                                 const OsPath& file );
 
+// What plays the game.
+enum class GameTarget : u8
+{
+    // This system: an executable.
+    Desktop,
+    // A browser: a page, index.html, for any web server to hand out. The
+    // engine built with the web preset is in it.
+    Web,
+};
+
 struct GameBuild
 {
     OsPath mFolder;
+    // What starts it: the executable, or the page.
     OsPath mExecutable;
     GamePakBuild mPak;
     // What to know before giving it away.
@@ -40,15 +51,17 @@ struct GameBuild
 
 // The whole game into `folder`, made if it is not there, what a build before
 // left in it replaced. `tools` is the folder of the engine's own programs,
-// bubble_game among them (Platform::ExecutableFolder).
+// bubble_game among them (Platform::ExecutableFolder); the web's is in its
+// folder `web`, or where the web preset builds it beside this build.
 expected<GameBuild, string> TryBuildGame( ProjectAssets& project,
                                           const ComponentTypes& componentTypes,
                                           const OsPath& tools,
-                                          const OsPath& folder );
+                                          const OsPath& folder,
+                                          GameTarget target = GameTarget::Desktop );
 
-// Where a project's game goes when nobody says: .bubble/game, out of git and
-// of the scan's sight.
-OsPath GameFolderOf( const OsPath& projectRoot );
+// Where a project's game goes when nobody says: .bubble/game, the web's
+// .bubble/game_web, out of git and of the scan's sight.
+OsPath GameFolderOf( const OsPath& projectRoot, GameTarget target = GameTarget::Desktop );
 
 // The game's name as a file may be called: "Кто там?" is "Кто там".
 string GameFileName( string_view name );

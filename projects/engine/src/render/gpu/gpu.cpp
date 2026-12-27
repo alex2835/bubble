@@ -145,6 +145,12 @@ private:
     Ref<GpuCheck::State> mState;
 };
 
+// Whatever the status: a device that is lost does no more.
+void OnWorkDone( WGPUQueueWorkDoneStatus, WGPUStringView, void* held, void* )
+{
+    **TakeBack<bool>( held ) = true;
+}
+
 void OnUncapturedError( WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void*, void* )
 {
     LogError( "GPU error {}: {}", static_cast<i32>( type ), ToStringView( message ) );
@@ -500,6 +506,17 @@ void Gpu::Submit( const GpuCommandEncoderHandle& encoder )
     wgpuQueueSubmit( mQueue.Get(), 1, &submitted );
     if ( mTimings )
         mTimings->Read();
+}
+
+GpuFence Gpu::Fence()
+{
+    const auto passed = CreateRef<bool>( false );
+    WGPUQueueWorkDoneCallbackInfo callback = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.callback = &OnWorkDone;
+    callback.userdata1 = Hold( passed );
+    wgpuQueueOnSubmittedWorkDone( mQueue.Get(), callback );
+    return GpuFence( passed );
 }
 
 bool Gpu::StartTimings()

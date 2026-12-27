@@ -37,8 +37,10 @@ out\build\windows-debug\bin\bubble_tests.exe
 ```
 
 - Presets: `windows-debug`, `windows-release`, `windows-profile` (Tracy),
-  `linux` (clang 20 + libc++), `web` (Emscripten). Linux and web are checked
-  by CI only.
+  `linux` (clang 20 + libc++), `web` (Emscripten). Linux is checked by CI
+  only. The web builds here too, with `EMSDK=E:/emsdk` (its `.emscripten` in
+  `EM_CONFIG`, a Python 3.12 in `EMSDK_PYTHON`): `cmake --build --preset web
+  --target bubble_game`, which `bubble_runner --build-web` then takes.
 - Clang everywhere, C++23, warnings are errors. CI's Windows build takes
   Visual Studio's own clang-cl, as here - its STL asks for it -; Linux's
   clang is 20, older than the local 22: a warning flag newer than 20 goes behind
@@ -182,7 +184,9 @@ projects/engine/include/bubble/
     render/gpu/               Gpu (WebGPU's device: wgpu-native on the desktop, emdawnwebgpu on the web; Start ->
                               GpuStartup::TryFinish each frame, since a browser answers between frames; TryStartNow
                               for tests; Check/TryCheckNow - validation errors caught, WGSL's with their lines;
-                              Submit, Clear, TryReadRgba8; StartTimings: GpuTimings, the milliseconds of each pass by its
+                              Submit, Clear, TryReadRgba8; Fence: whether what was submitted is done - a browser compiles
+                              pipelines behind one's back, a level is shown once it has -; StartTimings: GpuTimings, the
+                              milliseconds of each pass by its
                               label - a pass begun with TimePass( label ) -, --timings' second table), gpu_binding (bind group layouts and groups an entry at a
                               time), GpuSurface (the window's swap chain, sRGB views,
                               Resize/TryAcquire/Present), GpuHandle (WGPU objects owned; aliases ...Handle),
@@ -411,7 +415,8 @@ projects/import/include/bubble/import/
                               inside, with no .import -, says what the registry reloads); project_setup (what
                               bubble_runner and the editor set up alike: AddEngineImporters); game_build (TryBuildGame:
                               a folder with bubble_game under the game's name, game.pak, Microsoft's runtime, the
-                              licenses; refused, everything wrong listed, while anything does not import or load)
+                              licenses; refused, everything wrong listed, while anything does not import or load; GameTarget::Web:
+                              index.html with the engine the web preset built, for any web server)
 projects/editing/include/bubble/editing/
                               bubble_editing, on the engine and import, never included by them: Document (a scene, its
                               History with nested groups, dirty by position, its Selection, the editor's view of it -
@@ -523,7 +528,8 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               rename, delete; an entity dropped in from the tree a prefab there;
                               TryPlaceAsset: a prefab or a model - its materials taken out the first time - into the
                               scene, one step), Editor
-                              (the dock space, the menu - New Level, Save As, Build Game: project.build, .bubble/game -, the scene's tree and the viewport
+                              (the dock space, the menu - New Level, Save As, Build Game and Build for Web:
+                              project.build, .bubble/game and .bubble/game_web -, the scene's tree and the viewport
                               with a tab a level or a prefab - the scene active last, Workspace::TryShownScene -, a
                               window of its own for each material - its preview - and graph - its canvas -, docked
                               beside the viewport the first time; the inspector, undo and save follow the document
@@ -565,9 +571,12 @@ projects/demo/                bubble_demo, on the engine alone (never import or 
                               Platform::TrySaveFolder); a touch or click picking what it lands on;
                               `--frames N` quits after N frames, exit code 0
 projects/game/                bubble_game, on the engine alone: a built game's executable, playing the game.pak beside it;
-                              errors in a box, log.txt beside the saves; --frames, --screenshot, --timings
+                              errors in a box, log.txt beside the saves; --frames, --screenshot, --timings; on the web a
+                              script and a .wasm for the page web/index.html: game.pak fetched with a bar, saves in IDBFS,
+                              Escape given to the game though the browser keeps it, ?level=. main returns there before the
+                              first frame (Platform::Run), so what a frame uses is not on the stack
 projects/runner/              bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--import-only]
-                              [--build [folder]], on the
+                              [--build [folder] | --build-web [folder]], on the
                               engine and import, the desktop alone: a project's game run from its folder - project.bubble's
                               start level and actions, its sources imported into .bubble/imported as it starts and
                               again as they change, the scripts checked against .bubble/bubble.d.luau (written there

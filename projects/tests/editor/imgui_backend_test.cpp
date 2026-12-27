@@ -1,7 +1,6 @@
 // ImGui's backends of our own: the platform's events going into ImGui's
 // queue as it takes them, and its draw data - its own texture, ours - drawn
-// by the GPU. Not on the web, where node has no window and no WebGPU.
-#ifndef __EMSCRIPTEN__
+// by the GPU.
 #include "bubble/editor/editor.hpp"
 #include "bubble/editor/editor_style.hpp"
 #include "bubble/editor/imgui_backend.hpp"
@@ -176,4 +175,3 @@ TEST_CASE( "The editor's fonts and style are made again between frames when the 
     CHECK( frame() == doctest::Approx( 20.0f ) );
     CHECK( io.Fonts->Fonts.Size == 1 );
 }
-#endif

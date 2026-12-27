@@ -80,13 +80,8 @@ void Localization::Refresh()
             if ( not codeMaybe )
                 continue;
             const AssetId id = *catalog.TryIdOf( path );
-#ifdef __EMSCRIPTEN__
-            // Fetched: the texts come later, and scripts hear of it.
-            auto asset = mAssets.Load<LanguageAsset>( id );
-#else
             // Here and now: the first script that starts asks for them.
             auto asset = mAssets.LoadNow<LanguageAsset>( id );
-#endif
             mSources.push_back( Source{ .mId = id, .mCode = std::move( *codeMaybe ), .mAsset = std::move( asset ) } );
         }
         const auto same = []( const Source& a, const Source& b ) { return a.mId == b.mId and a.mCode == b.mCode; };

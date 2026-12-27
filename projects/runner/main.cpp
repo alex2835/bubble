@@ -1,6 +1,6 @@
 // bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--level path]
 //               [--host | --server | --join address] [--port N] [--players N] [--name text]
-//               [--import-only] [--build [folder]]
+//               [--import-only] [--build [folder] | --build-web [folder]]
 //
 // Plays a project - its project.bubble, or the folder it is in -: its sources imported into .bubble/imported
 // as it starts and again as they change - the registry reloading them -, its
@@ -10,7 +10,8 @@
 // with --frames, or until the window is closed -, and
 // --import-only imports and quits: .import files are written for the sources
 // that had none. --build makes the game that ships instead - its executable
-// and its data, in .bubble/game when no folder is given. --level starts with
+// and its data, in .bubble/game when no folder is given -, --build-web the
+// same as a page for a browser, in .bubble/game_web. --level starts with
 // another level than the project's; --host lets others join from the start,
 // --join joins one who does, --server runs the game for others alone, with no
 // window, until Ctrl+C (bubble/game/play_options.hpp).
@@ -39,6 +40,7 @@ struct Arguments
     bool mImportOnly = false;
     // To build the game, and where; empty for the project's own place.
     opt<OsPath> mBuildMaybe;
+    GameTarget mTarget = GameTarget::Desktop;
 };
 
 expected<Arguments, string> TryArguments( int argc, char** argv )
@@ -55,8 +57,9 @@ expected<Arguments, string> TryArguments( int argc, char** argv )
             continue;
         if ( argument == "--import-only" )
             arguments.mImportOnly = true;
-        else if ( argument == "--build" )
+        else if ( argument == "--build" or argument == "--build-web" )
         {
+            arguments.mTarget = argument == "--build" ? GameTarget::Desktop : GameTarget::Web;
             arguments.mBuildMaybe = OsPath();
             // Its folder, once the project itself is known.
             if ( rooted and at + 1 < argc and not string_view( argv[at + 1] ).starts_with( "--" ) )
@@ -77,7 +80,7 @@ expected<Arguments, string> TryArguments( int argc, char** argv )
         return unexpected(
             "bubble_runner <project.bubble> [--frames N] [--screenshot file.png] [--timings] [--level path] "
             "[--host | --server | --join address] [--port N] [--players N] [--name text] [--import-only] "
-            "[--build [folder]]"s );
+            "[--build [folder] | --build-web [folder]]"s );
     return arguments;
 }
 
@@ -200,7 +203,9 @@ int main( int argc, char** argv )
     {
         const auto buildMaybe =
             TryBuildGame( project, app.GetComponentTypes(), Platform::ExecutableFolder(),
-                          arguments.mBuildMaybe->empty() ? GameFolderOf( arguments.mRoot ) : *arguments.mBuildMaybe );
+                          arguments.mBuildMaybe->empty() ? GameFolderOf( arguments.mRoot, arguments.mTarget )
+                                                         : *arguments.mBuildMaybe,
+                          arguments.mTarget );
         if ( not buildMaybe )
         {
             LogError( "{}", buildMaybe.error() );

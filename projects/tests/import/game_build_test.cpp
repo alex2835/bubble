@@ -291,6 +291,50 @@ TEST_CASE( "a game's folder has its executable under its own name, its data and 
 #endif
 }
 
+TEST_CASE( "a game for the web is a page with its name in it, what it loads, its data and the licenses" )
+{
+    const Folder folder( "build_web" );
+    // As the engine's own builds lie: each preset's programs in its bin.
+    const OsPath tools = folder.mPath / "build" / "windows-release" / "bin";
+    const OsPath player = folder.mPath / "build" / "web" / "bin";
+    const OsPath game = folder.mPath / "out";
+    fs::create_directories( tools );
+    Project project;
+    project.mFiles["project.bubble"] =
+        R"({ "version": 1, "name": "A </script> \"b\"", "start_level": { "path": "levels/main.scene" }, "actions": {} })";
+    const auto build = [&] {
+        return TryBuildGame( project.mProject, project.mApp.GetComponentTypes(), tools, game, GameTarget::Web );
+    };
+    const auto missingMaybe = build();
+    REQUIRE_FALSE( missingMaybe );
+    CHECK( missingMaybe.error().starts_with(
+        "the web's player is not built: build bubble_game with the preset \"web\"" ) );
+
+    fs::create_directories( player );
+    Write( player / "bubble_game.html", "<title>{{title}}</title><h1>{{title}}</h1><script>x={{title_json}}</script>" );
+    Write( player / "bubble_game.js", "the script" );
+    Write( player / "bubble_game.wasm", "the engine" );
+    Write( player / "licenses.txt", "the licenses" );
+    const auto buildMaybe = build();
+    REQUIRE_MESSAGE( buildMaybe, buildMaybe.error() );
+    CHECK( buildMaybe->mExecutable == game / "index.html" );
+    CHECK( buildMaybe->mWarnings.empty() );
+    const string name = "A &lt;/script&gt; &quot;b&quot;";
+    CHECK( Read( game / "index.html" ) ==
+           "<title>" + name + "</title><h1>" + name + "</h1><script>x=\"A \\u003c/script> \\\"b\\\"\"</script>" );
+    CHECK( Read( game / "bubble_game.js" ) == "the script" );
+    CHECK( Read( game / "bubble_game.wasm" ) == "the engine" );
+    CHECK( Read( game / "licenses.txt" ) == "the licenses" );
+    CHECK( GamePak::TryOpen( game / "game.pak" ) );
+
+    // Beside the engine's programs it is taken first.
+    fs::create_directories( tools / "web" );
+    for ( const string_view file : { "bubble_game.html", "bubble_game.js", "bubble_game.wasm", "licenses.txt" } )
+        Write( tools / "web" / PathFromUtf8( file ), "nearer" );
+    REQUIRE( build() );
+    CHECK( Read( game / "bubble_game.js" ) == "nearer" );
+}
+
 TEST_CASE( "a game's name becomes one a file may have" )
 {
     CHECK( GameFileName( "Bubble: the game?" ) == "Bubble the game" );

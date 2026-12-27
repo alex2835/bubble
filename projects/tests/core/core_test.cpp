@@ -174,6 +174,8 @@ TEST_CASE( "Reading the log from an index it has not reached says nothing new" )
     CHECK( later.size() == 1 );
 }
 
+// The web has one thread.
+#ifndef __EMSCRIPTEN__
 TEST_CASE( "The log takes messages from several threads at once" )
 {
     const Muted muted;
@@ -201,6 +203,7 @@ TEST_CASE( "The log takes messages from several threads at once" )
         seen.insert( entry.mText );
     CHECK( seen.size() == 2000 );
 }
+#endif
 
 TEST_CASE( "An assert that holds lets the code go on" )
 {

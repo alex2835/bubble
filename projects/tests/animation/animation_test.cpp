@@ -1066,7 +1066,6 @@ end
     wrong.replace( wrong.find( "animator:trigger( \"wave\" )" ), 26, "animator:trigger( 1 )" );
     CHECK_FALSE( importer.mImport( wrong, Json(), *AssetPath::TryFrom( "scripts/hero.luau" ) ) );
 }
-#endif
 
 TEST_CASE( "A clips asset's names read without its clips: what the editor offers a state" )
 {
@@ -1162,7 +1161,6 @@ TEST_CASE( "A graph made again goes on from its state by name; one that lost it 
     CHECK( animation.TryState( strip ) == "rest"s );
 }
 
-#ifdef BUBBLE_IMPORT_MODELS
 TEST_CASE(
     "A body small on the screen is posed less often, one out of sight seldom, and one the game goes by each frame" )
 {

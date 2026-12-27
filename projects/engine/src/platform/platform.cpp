@@ -10,6 +10,25 @@
 #include <SDL3/SDL_main.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+
+// What the page a game is in hears of it, when it listens:
+// projects/game/web/index.html.
+// clang-format off
+EM_JS( void, TellPageShown, (), {
+    if ( Module['onGameShown'] )
+        Module['onGameShown']();
+} )
+EM_JS( void, TellPageEnded, (), {
+    if ( Module['onGameEnded'] )
+        Module['onGameEnded']();
+} )
+EM_JS( void, TellPageFailed, ( const char* title, const char* text ), {
+    if ( Module['onGameFailed'] )
+        Module['onGameFailed']( UTF8ToString( text ) );
+    else
+        alert( UTF8ToString( title ) + ': ' + UTF8ToString( text ) );
+} )
+// clang-format on
 #endif
 
 namespace bubble
@@ -75,8 +94,10 @@ struct BrowserLoop
 void RunBrowserFrame( void* loop )
 {
     BrowserLoop& browserLoop = *static_cast<BrowserLoop*>( loop );
-    if ( not browserLoop.mFrame( browserLoop.mTimer.Next() ) )
-        emscripten_cancel_main_loop();
+    if ( browserLoop.mFrame( browserLoop.mTimer.Next() ) )
+        return;
+    emscripten_cancel_main_loop();
+    TellPageEnded();
 }
 #endif
 }
@@ -146,7 +167,18 @@ OsPath Platform::ExecutableFolder()
 
 void Platform::ShowError( const string& title, const string& text )
 {
+#ifdef __EMSCRIPTEN__
+    TellPageFailed( title.c_str(), text.c_str() );
+#else
     SDL_ShowSimpleMessageBox( SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr );
+#endif
+}
+
+void Platform::HideLoading()
+{
+#ifdef __EMSCRIPTEN__
+    TellPageShown();
+#endif
 }
 
 expected<Window, string> Platform::TryOpenWindow( const WindowOptions& options )
@@ -410,11 +442,12 @@ void Platform::SetClipboardText( const string& text )
 void Platform::Run( function<bool( f64 elapsed )> frame )
 {
 #ifdef __EMSCRIPTEN__
-    // The browser calls a frame when it is about to draw; this function
-    // ends by an exception emscripten throws past it, which leaves the
-    // stack as it is - the loop's state included.
-    BrowserLoop loop{ .mFrame = std::move( frame ), .mTimer = {} };
-    emscripten_set_main_loop_arg( &RunBrowserFrame, &loop, 0, true );
+    // The browser calls a frame when it is about to draw. The other way,
+    // emscripten ending this function by an exception so that the stack
+    // stays, runs every destructor on it with wasm's own exceptions. One
+    // loop a page, never freed: its last frame may still be running.
+    emscripten_set_main_loop_arg( &RunBrowserFrame,
+                                  CreateScope<BrowserLoop>( std::move( frame ), FrameTimer() ).release(), 0, false );
 #else
     FrameTimer timer;
     while ( frame( timer.Next() ) )

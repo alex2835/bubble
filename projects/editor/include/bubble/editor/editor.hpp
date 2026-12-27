@@ -11,6 +11,7 @@
 #include "bubble/editor/thumbnail_service.hpp"
 #include "bubble/editor/viewport.hpp"
 #include "bubble/editor/world_picture.hpp"
+#include "bubble/import/game_build.hpp"
 #include "bubble/input/input_event.hpp"
 
 namespace bubble
@@ -90,8 +91,8 @@ private:
     void Layout( u32 dockSpace );
     void Menu();
     void MenuItem( const char* label, const char* keys, string_view op );
-    // "Build Game", the folder it made opened.
-    void BuildItem();
+    // "Build Game" and "Build for Web", the folder it made opened.
+    void BuildItem( const char* label, GameTarget target, const char* tooltip );
     // Play, Pause, Step, Stop: buttons on the menu's bar.
     void PlayButtons();
     // Whether the game has the input from now on: playing, shown, not taken

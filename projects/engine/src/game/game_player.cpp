@@ -6,7 +6,6 @@
 #include "bubble/core/zone_timings.hpp"
 #include "bubble/data/png.hpp"
 #include "bubble/localization/language.hpp"
-#include "bubble/render/gpu/gpu.hpp"
 #include "bubble/render/gpu/renderer.hpp"
 #include "bubble/types/format.hpp"
 #include "bubble/types/stream.hpp"
@@ -172,6 +171,7 @@ void GamePlayer::MakeWorld( Scene scene, const AssetId& levelId )
     mWorld->Frame( 0.0 );
     mLoadingForMaybe = 0.0;
     mSettledFrames = 0;
+    mDrawnMaybe.reset();
 }
 
 void GamePlayer::TakeInput()
@@ -352,10 +352,21 @@ bool GamePlayer::Loading( f64 elapsed )
         mGpu->Poll();
     if ( not mError.empty() )
         return true;
+    // Nothing more is drawn while the GPU is behind, or it would be further.
+    if ( mDrawnMaybe and not mDrawnMaybe->Passed() and *mLoadingForMaybe < cLongest )
+    {
+#ifndef __EMSCRIPTEN__
+        this_thread::sleep_for( chrono::milliseconds( 2 ) );
+#endif
+        return true;
+    }
     const bool drawn = started and not mWorld->Get<RenderScene>().mCameras.empty();
     if ( const bool unseen = drawn and DrawUnseen( *mGpu, *mRenderer, *mView, *mWorld );
          unseen or not started or mAssets.LoadingCount() > 0 )
+    {
         mSettledFrames = 0;
+        mDrawnMaybe.reset();
+    }
     else
         ++mSettledFrames;
     // What has come asks for more: a model for its own materials, a script
@@ -371,6 +382,12 @@ bool GamePlayer::Loading( f64 elapsed )
 #endif
         return true;
     }
+    if ( started and not mDrawnMaybe and *mLoadingForMaybe < cLongest )
+    {
+        mDrawnMaybe = mGpu->Fence();
+        return true;
+    }
+    mDrawnMaybe.reset();
     LogInfo( "the level loaded in {:.2f} s", *mLoadingForMaybe );
     mLoadingForMaybe.reset();
     return false;
@@ -406,34 +423,58 @@ expected<void, string> GamePlayer::TryPlay( const PlayOptions& options, function
     // frame costs.
     constexpr u64 cWarm = 60;
     constexpr f64 cWarmSeconds = 2.0;
-    f64 shown = 0;
-    opt<ZoneTimings> timingsMaybe;
+    // Not on the stack: on the web the frames come after this returns.
+    struct Playing
+    {
+        PlayOptions mOptions;
+        function<void( f64 elapsed )> mBeforeFrame;
+        f64 mShown = 0;
+        opt<ZoneTimings> mTimingsMaybe;
+    };
+    const auto playing = CreateRef<Playing>( options, std::move( beforeFrame ) );
     mUnpaced = options.mTimings;
     if ( options.mPlay == PlayOptions::Play::Join and mNetwork )
         mNetwork->Join( options.mAddress );
     else if ( options.mPlay == PlayOptions::Play::Host and mNetwork )
         if ( const auto hostedMaybe = mNetwork->TryHost( options.mServer ); not hostedMaybe )
             return unexpected( format( "others cannot join: {}", hostedMaybe.error() ) );
-    mPlatform.Run( [&]( f64 elapsed ) {
-        if ( timingsMaybe )
-            timingsMaybe->EndFrame();
+    mPlatform.Run( [this, playing]( f64 elapsed ) {
+        Playing& now = *playing;
+        if ( now.mTimingsMaybe )
+            now.mTimingsMaybe->EndFrame();
         else if ( mFramesDrawn > 0 )
-            shown += elapsed;
-        if ( options.mTimings and not timingsMaybe and mFramesDrawn >= cWarm and shown >= cWarmSeconds )
+            now.mShown += elapsed;
+        if ( now.mOptions.mTimings and not now.mTimingsMaybe and mFramesDrawn >= cWarm and now.mShown >= cWarmSeconds )
         {
-            timingsMaybe.emplace();
+            now.mTimingsMaybe.emplace();
             if ( not mGpu->StartTimings() )
                 LogWarning( "this GPU has no clock: its passes are not timed" );
         }
-        if ( beforeFrame )
-            beforeFrame( elapsed );
-        return Frame( elapsed ) and not( options.mFramesMaybe and mFramesDrawn >= *options.mFramesMaybe );
+        if ( now.mBeforeFrame )
+            now.mBeforeFrame( elapsed );
+        const bool first = mFramesDrawn == 0;
+        const bool goesOn =
+            Frame( elapsed ) and not( now.mOptions.mFramesMaybe and mFramesDrawn >= *now.mOptions.mFramesMaybe );
+        if ( first and mFramesDrawn > 0 )
+            Platform::HideLoading();
+#ifdef __EMSCRIPTEN__
+        // No one waits for what TryPlay answers: said here.
+        if ( not mError.empty() )
+        {
+            LogError( "{}", mError );
+            Platform::ShowError( "bubble", mError );
+        }
+#endif
+        return goesOn;
     } );
+#ifdef __EMSCRIPTEN__
+    return {};
+#else
     if ( not mError.empty() )
         return unexpected( mError );
-    if ( timingsMaybe )
+    if ( playing->mTimingsMaybe )
     {
-        LogInfo( "{}", timingsMaybe->Describe() );
+        LogInfo( "{}", playing->mTimingsMaybe->Describe() );
         if ( const auto gpuMaybe = mGpu->TryTimings() )
             LogInfo( "{}", gpuMaybe->Describe() );
     }
@@ -445,8 +486,10 @@ expected<void, string> GamePlayer::TryPlay( const PlayOptions& options, function
     ofstream( PathFromUtf8( options.mScreenshot ), ios::binary ) << *pictureMaybe;
     LogInfo( "{} written", options.mScreenshot );
     return {};
+#endif
 }
 
+#ifndef __EMSCRIPTEN__
 expected<string, string> GamePlayer::TryScreenshot()
 {
     const RenderScene& scene = mWorld->Get<RenderScene>();
@@ -467,4 +510,5 @@ expected<string, string> GamePlayer::TryScreenshot()
         return unexpected( std::move( pixelsMaybe.error() ) );
     return EncodePng( *pixelsMaybe, shot.Size() );
 }
+#endif
 }

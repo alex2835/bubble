@@ -421,18 +421,21 @@ opt<u64> TryFramesToDraw( int argc, char** argv )
 }
 }
 
+// What the frames use is static: on the web they come after main has
+// returned (Platform::Run), and it is never taken apart there.
 int main( int argc, char** argv )
 {
-    const opt<u64> framesToDraw = TryFramesToDraw( argc, argv );
-    u64 framesDrawn = 0;
-    const auto platformMaybe = Platform::TryStart( PlatformOptions{ .mVideoDriver = {}, .mMouseAsTouch = true } );
+    static const opt<u64> framesToDraw = TryFramesToDraw( argc, argv );
+    static u64 framesDrawn = 0;
+    static const auto platformMaybe =
+        Platform::TryStart( PlatformOptions{ .mVideoDriver = {}, .mMouseAsTouch = true } );
     if ( not platformMaybe )
     {
         LogError( "{}", platformMaybe.error() );
         return 1;
     }
     Platform& platform = **platformMaybe;
-    const auto windowMaybe =
+    static const auto windowMaybe =
         platform.TryOpenWindow( WindowOptions{ .mTitle = "bubble demo", .mSize = { 960, 540 }, .mResizable = true } );
     if ( not windowMaybe )
     {
@@ -442,9 +445,9 @@ int main( int argc, char** argv )
     const Window& window = *windowMaybe;
 
     // What Jobs may still read as it goes outlives App.
-    Project project;
-    App app;
-    AssetRegistry assets( project.mCatalog, project.Read(), app.GetJobs() );
+    static Project project;
+    static App app;
+    static AssetRegistry assets( project.mCatalog, project.Read(), app.GetJobs() );
     RegisterModelLoader( assets );
     RegisterMaterialLoader( assets );
     RegisterShaderLoader( assets );
@@ -458,7 +461,7 @@ int main( int argc, char** argv )
     auto deviceMaybe = AudioDevice::TryStart();
     if ( not deviceMaybe )
         LogWarning( "{}", deviceMaybe.error() );
-    const Scope<AudioDevice> audio = deviceMaybe ? std::move( *deviceMaybe ) : AudioDevice::Offline();
+    static const Scope<AudioDevice> audio = deviceMaybe ? std::move( *deviceMaybe ) : AudioDevice::Offline();
     // Saves in the user's folder; without one the game plays on, unsaved.
     Ref<SaveSlots> saves;
     if ( auto folderMaybe = platform.TrySaveFolder( "demo" ) )
@@ -477,17 +480,17 @@ int main( int argc, char** argv )
     app.AddModule( AnimationModule( assets ) );
     app.AddModule( UiModule( assets ) );
     app.AddModule( RenderModule( assets ) );
-    World world( app, Level( project ) );
+    static World world( app, Level( project ) );
 
     // The GPU after the window, and gone before it.
-    const Scope<GpuStartup> startup = Gpu::Start( window );
-    Scope<Gpu> gpu;
-    Scope<Renderer> renderer;
-    RenderView view;
-    Input input( Controls() );
+    static const Scope<GpuStartup> startup = Gpu::Start( window );
+    static Scope<Gpu> gpu;
+    static Scope<Renderer> renderer;
+    static RenderView view;
+    static Input input( Controls() );
     world.SetInput( WorldInput{ .mLatchStep = [&] { return input.LatchStep(); },
                                 .mLatchFrame = [&] { return input.LatchFrame(); } } );
-    Entity picked;
+    static Entity picked;
     platform.Run( [&]( f64 elapsed ) {
         // The UI's screen is the window, in the units of its pointer.
         UiWorld& ui = world.Get<UiWorld>();

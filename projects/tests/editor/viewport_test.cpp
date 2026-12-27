@@ -183,7 +183,7 @@ TEST_CASE( "A rectangle over the picture takes what it covers there" )
     CHECK( InRectangle( boxes, straight, vec2( 100 ), vec2( 0, 90 ), vec2( 10, 100 ) ).empty() );
 }
 
-#if defined( BUBBLE_IMPORT_MODELS ) and not defined( __EMSCRIPTEN__ )
+#ifdef BUBBLE_IMPORT_MODELS
 namespace
 {
 constexpr string_view cProject =

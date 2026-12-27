@@ -80,8 +80,9 @@ NativeWindow Window::Native() const
                                 SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr ),
                             .mWindow = window };
 #elif defined( SDL_PLATFORM_EMSCRIPTEN )
-    const char* canvas = SDL_GetStringProperty( properties, SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, "canvas" );
-    return CanvasWindow{ .mSelector = "#" + string( canvas ) };
+    // A CSS selector, though SDL calls it an id.
+    return CanvasWindow{ .mSelector = SDL_GetStringProperty( properties, SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING,
+                                                             "#canvas" ) };
 #elif defined( SDL_PLATFORM_LINUX )
     // One process runs on X11 or on Wayland, whichever SDL found.
     const string_view driver = SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "";

@@ -62,8 +62,11 @@ endfunction()
 # levels deep - so it gets the 1 MB a Windows thread has; past it there is
 # no guard page, only "memory access out of bounds".
 if( EMSCRIPTEN )
-    add_compile_options( -fwasm-exceptions )
-    add_link_options( -fwasm-exceptions -sSTACK_SIZE=1MB )
+    # SSE's intrinsics - Jolt's, ozz's - become wasm's own SIMD, which every
+    # browser with WebGPU has.
+    add_compile_options( -fwasm-exceptions -msimd128 -msse4.2 )
+    # And its memory grows: 16 MB, all there is otherwise, holds no level.
+    add_link_options( -fwasm-exceptions -sSTACK_SIZE=1MB -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB )
 endif()
 
 if( BUBBLE_ASAN )

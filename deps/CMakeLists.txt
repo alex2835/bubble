@@ -125,16 +125,12 @@ endif()
 # by its own CMake, which sets flags for the whole build. ozz_runtime - the
 # maths, archives and jobs: sampling, blending, local to model - is the
 # animation module's alone; ozz_offline - the raw types and their builders,
-# the optimizer - the model importer's, in the editor and the cook. The web
-# has no SSE: the reference maths there.
+# the optimizer - the model importer's, in the editor and the cook.
 file( GLOB_RECURSE ozz_runtime_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ozz/src/base/*.cc
       ${CMAKE_CURRENT_SOURCE_DIR}/ozz/src/animation/runtime/*.cc )
 add_library( ozz_runtime STATIC ${ozz_runtime_sources} )
 target_include_directories( ozz_runtime SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ozz/include )
 target_include_directories( ozz_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ozz/src )
-if( EMSCRIPTEN )
-    target_compile_definitions( ozz_runtime PUBLIC OZZ_BUILD_SIMD_REF )
-endif()
 file( GLOB ozz_offline_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ozz/src/animation/offline/*.cc )
 add_library( ozz_offline STATIC ${ozz_offline_sources} )
 target_include_directories( ozz_offline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ozz/src )

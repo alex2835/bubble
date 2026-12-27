@@ -37,10 +37,8 @@ if( WIN32 )
     target_link_libraries( bubble_editor PRIVATE ws2_32 )
 endif()
 
-# bubble_editor <project folder>: the desktop alone for now.
-if( NOT EMSCRIPTEN )
-    add_executable( bubble_editor_app main.cpp )
-    set_target_properties( bubble_editor_app PROPERTIES OUTPUT_NAME bubble_editor )
-    target_link_libraries( bubble_editor_app PRIVATE bubble_editor )
-    bubble_executable( bubble_editor_app )
-endif()
+# bubble_editor <project folder>.
+add_executable( bubble_editor_app main.cpp )
+set_target_properties( bubble_editor_app PROPERTIES OUTPUT_NAME bubble_editor )
+target_link_libraries( bubble_editor_app PRIVATE bubble_editor )
+bubble_executable( bubble_editor_app )

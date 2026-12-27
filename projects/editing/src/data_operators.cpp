@@ -1,6 +1,7 @@
 // The active data document as operators change it: a value set at a path,
 // a member or an element taken out. Each is a step of that document's own
 // history - or part of the group open in it.
+#include "bubble/types/format.hpp"
 #include "operator_helpers.hpp"
 
 namespace bubble
