@@ -1262,18 +1262,22 @@ void Renderer::Order( const vector<DrawCall>& draws, vector<u32>& order, vector<
                                              [&]( u32 draw ) { return not draws[draw].mMaterial.mTransparent; } );
     // The shadow's pipeline is one a kind of mesh, which the mesh says; the
     // materials do not matter there, but for one cut out.
-    const auto key = [&]( const DrawCall& draw ) {
+    const auto keyOf = [&]( const DrawCall& draw ) {
         const bool any = shadow and not draw.mMaterial.mCutout;
         // Impostors last: what is nearer is there by then and hides them.
         return tuple<bool, WGPURenderPipeline, const GpuMaterial*, const GpuModel*, u32, u32>(
             draw.mImpostor != ~0u, any ? nullptr : PipelineOf( draw ), any ? nullptr : &draw.mMaterial, &draw.mModel,
             draw.mMesh, draw.mLod );
     };
+    // Worked out once for each, and compared many times.
+    vector<decltype( keyOf( draws.front() ) )> keys;
+    keys.reserve( draws.size() );
+    for ( const DrawCall& draw : draws )
+        keys.push_back( keyOf( draw ) );
     // Of what is alike the nearest first, for the same.
     sort( order.begin(), opaqueEnd, [&]( u32 a, u32 b ) {
-        const auto one = key( draws[a] );
-        const auto other = key( draws[b] );
-        return one != other ? one < other : draws[a].mDistance < draws[b].mDistance;
+        const auto which = keys[a] <=> keys[b];
+        return which != 0 ? which < 0 : draws[a].mDistance < draws[b].mDistance;
     } );
     sort( opaqueEnd, order.end(), [&]( u32 a, u32 b ) { return draws[a].mDistance > draws[b].mDistance; } );
 
@@ -1282,8 +1286,7 @@ void Renderer::Order( const vector<DrawCall>& draws, vector<u32>& order, vector<
     for ( size_t at = 0; at < order.size(); ++at )
     {
         const DrawCall& draw = draws[order[at]];
-        const bool joins =
-            not batches.empty() and at < opaque and key( draws[order[batches.back().mDraw]] ) == key( draw );
+        const bool joins = not batches.empty() and at < opaque and keys[order[batches.back().mDraw]] == keys[order[at]];
         if ( joins )
             ++batches.back().mInstances;
         else
@@ -1631,7 +1634,9 @@ void Renderer::Draw( RenderView& view,
         WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         descriptor.label = ToGpuString( "shadow" );
         descriptor.depthStencilAttachment = &depth;
-        descriptor.timestampWrites = mGpu.TimePass( "shadow" );
+        descriptor.timestampWrites = mGpu.TimePass( drawn.mKind == ShadowKind::Sun    ? "shadow of the sun"
+                                                    : drawn.mKind == ShadowKind::Spot ? "shadow of a spot light"
+                                                                                      : "shadow of a point light" );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
         const u32 offset = static_cast<u32>( shadow * cUniformStride );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
@@ -1704,7 +1709,7 @@ void Renderer::Draw( RenderView& view,
             // that, and another goes on with the picture.
             wgpuRenderPassEncoderEnd( pass.Get() );
             mWater->Copy( encoder.Get(), view.mWater, view.mSamples ? view.mSamples : view.mHdr, view.mDepth,
-                          Projection( camera, target.mSize ) );
+                          Projection( camera, target.mSize ), water );
             color.loadOp = WGPULoadOp_Load;
             depth.depthLoadOp = WGPULoadOp_Undefined;
             depth.depthStoreOp = WGPUStoreOp_Undefined;

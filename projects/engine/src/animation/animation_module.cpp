@@ -1011,19 +1011,24 @@ private:
         } );
         for ( const Entity entity : mPosing )
         {
+            BUBBLE_PROFILE_ZONE_NAMED( "Animation: body" );
             AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );
             CorrectBody( entity, runtime, runtime.mPosedDt );
         }
         // What hangs on joints may be what a limb reaches for, and may hang
         // on that limb.
-        Attach();
-        if ( ReachForTargets() )
+        {
+            BUBBLE_PROFILE_ZONE_NAMED( "Animation: attached" );
             Attach();
-        if ( Swing( dt ) )
-            Attach();
+            if ( ReachForTargets() )
+                Attach();
+            if ( Swing( dt ) )
+                Attach();
+        }
         // One that fell too: what hangs on it swings.
         mPosing.insert( mPosing.end(), mFallen.begin(), mFallen.end() );
         mPosedCount = static_cast<u32>( mPosing.size() );
+        BUBBLE_PROFILE_ZONE_NAMED( "Animation: skins" );
         for ( const Entity entity : mPosing )
         {
             const AnimatorRuntime& runtime = scene.Get<AnimatorRuntime>( entity );

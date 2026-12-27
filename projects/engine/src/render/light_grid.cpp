@@ -101,24 +101,33 @@ void MakeLightGrid( LightGrid& grid, span<const RenderLight> lights, const Rende
             continue;
         }
         const vec3 from = placed( light );
-        const f32 reach = light.mRange * light.mRange;
         const vec3 turned = toCamera * vec4( light.mDirection, 0.0f );
         const vec3 along( turned.x, turned.y, -turned.z );
         // A wide one's is no cone to be out of.
         const bool cone = light.mOuterCos > 0.0f;
         const f32 outerSin = sqrt( max( 1.0f - light.mOuterCos * light.mOuterCos, 0.0f ) );
+        // The least ball that has all of its light: a cone's is ahead of it,
+        // the narrower the smaller.
+        const f32 ahead = not cone                                   ? 0.0f
+                          : light.mOuterCos * light.mOuterCos > 0.5f ? light.mRange * 0.5f / light.mOuterCos
+                                                                     : light.mRange * light.mOuterCos;
+        const vec3 middle = from + along * ahead;
+        const f32 radius = not cone                                   ? light.mRange
+                           : light.mOuterCos * light.mOuterCos > 0.5f ? ahead
+                                                                      : light.mRange * outerSin;
+        const f32 reach = radius * radius;
         for ( size_t slice = 0; slice < LightGrid::cSlices; ++slice )
         {
             const auto& [deep, across, down] = slices[slice];
-            const f32 deepAway = AwaySquared( deep, from.z );
+            const f32 deepAway = AwaySquared( deep, middle.z );
             if ( deepAway > reach )
                 continue;
             array<f32, columns> acrossAway;
             for ( size_t x = 0; x < columns; ++x )
-                acrossAway[x] = AwaySquared( across[x], from.x );
+                acrossAway[x] = AwaySquared( across[x], middle.x );
             for ( size_t y = 0; y < rows; ++y )
             {
-                const f32 rowAway = deepAway + AwaySquared( down[y], from.y );
+                const f32 rowAway = deepAway + AwaySquared( down[y], middle.y );
                 if ( rowAway > reach )
                     continue;
                 for ( size_t x = 0; x < columns; ++x )

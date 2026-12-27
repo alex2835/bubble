@@ -38,7 +38,7 @@ struct GpuWater::CopyUniforms
 {
     vec2 mDepth{ 0.0f };
     i32 mSamples = 1;
-    i32 mPadding = 0;
+    i32 mColor = 1;
 };
 
 GpuWater::GpuWater( Gpu& gpu,
@@ -200,7 +200,8 @@ void GpuWater::Copy( WGPUCommandEncoder encoder,
                      RenderView::Water& water,
                      const GpuTexture& drawn,
                      const GpuTexture& depth,
-                     const mat4& projection )
+                     const mat4& projection,
+                     bool picture )
 {
     BUBBLE_PROFILE_ZONE_NAMED( "Water: behind" );
     if ( not water.mBehind or water.mBehind.Size() != drawn.Size() )
@@ -212,7 +213,8 @@ void GpuWater::Copy( WGPUCommandEncoder encoder,
                                      .mLabel = "behind water" } );
     mCopyUniforms.Write( mGpu, 0,
                          AsBytes( CopyUniforms{ .mDepth = vec2( projection[2][2], projection[3][2] ),
-                                                .mSamples = static_cast<i32>( mSamples ) } ) );
+                                                .mSamples = static_cast<i32>( mSamples ),
+                                                .mColor = picture ? 1 : 0 } ) );
     const GpuBindGroupHandle group =
         CreateGroup( mGpu, "behind water", mCopyLayout.Get(),
                      vector<WGPUBindGroupEntry>{ BufferBinding( 0, mCopyUniforms ), TextureBinding( 1, drawn.View() ),

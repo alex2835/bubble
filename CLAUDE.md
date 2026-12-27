@@ -67,7 +67,7 @@ projects/engine/include/bubble/
     types/                    aliases (std, glm; matrix.hpp for mat4/quat), Handle/SlotMap, OptRef
     core/                     log, profile, zone_timings (the profiler's zones added up in the program, a tree by the frame:
                               --timings; a script's by its file), utf8, AssetPath, process, Name, Text, Color, Random (PCG32), Jobs (the
-                              process's one pool on enkiTS: ParallelFor, Background, RunOnMain; the web and Jobs( 1 ):
+                              process's one pool on enkiTS: ParallelFor, Alongside, Background, RunOnMain; the web and Jobs( 1 ):
                               the main thread alone)
     assets/                   AssetId (random, 32 hex), AssetCatalog (id <-> path), AssetRegistry (entries by id
                               and type - a source imported as several kinds, a model with its skeleton and clips -,
@@ -148,7 +148,8 @@ projects/engine/include/bubble/
                               pose it had, RagdollPose and SkinPose written in Phase::Animation before the animator, push - at a point: the bones by it -, stiffness: how much it holds the pose it had, motors set while it lies too; position, velocity,
                               facing_up to know when to get up; a character passes through the bones under it; let go, its entity
                               stands where the pelvis lies - on the ground under it, turned about the up: StandingPose -);
-                              stepped in Phase::Physics on one thread, what moved written into transforms, contacts as
+                              stepped in Phase::Physics - from 100 bodies awake on, by Jobs' pool through physics_jobs,
+                              the same to the bit -, what moved written into transforms, contacts as
                               ScriptCalls to on_collision; PhysicsWorld (a service: raycast, sphere_cast, overlap_sphere,
                               velocities, characters, joints, vehicles, ragdolls); snapshots keep Jolt's state, bodies
                               made again under their ids, constraints in Jolt's order (KeyOf: entity + slot)

@@ -38,6 +38,21 @@ struct TextMeasure
     f32 mSize = 0;
     bool mWrap = true;
     AssetRef<FontAsset> mFont;
+    // The font as it was then; 0, not there yet.
+    u32 mFontVersion = 0;
+};
+
+// A text as it was last set, for as long as nothing of it changes.
+struct SetText
+{
+    string mText;
+    AssetId mFontId;
+    u32 mFontVersion = 0;
+    f32 mSize = 0;
+    f32 mWidth = 0;
+    bool mWrap = true;
+    TextAlign mAlign = TextAlign::Start;
+    TextLayout mLayout;
 };
 
 // An element's runtime: its node, what it draws with, and where it was laid
@@ -52,6 +67,10 @@ struct UiElement
     AssetRef<TextureAsset> mImage;
     AssetId mFontId;
     AssetRef<FontAsset> mFont;
+    // The rect its node is styled as, and what was wrong with it.
+    opt<UiRect> mStyledMaybe;
+    string mStyledProblems;
+    opt<SetText> mSetMaybe;
     opt<UiBox> mBoxMaybe;
     string mLogged;
 };
@@ -355,12 +374,9 @@ private:
     }
 
     // The node's style as the element's ui_rect says, or the defaults.
-    void Style( Entity entity, UiElement& element )
+    // What a rect says to its element's node, and what is wrong with it.
+    string StyleAs( const UiRect& rect, YGNodeRef node )
     {
-        const Scene& scene = mWorld.GetScene();
-        const auto rectMaybe = scene.TryGet<UiRect>( entity );
-        const UiRect rect = rectMaybe ? *rectMaybe : UiRect{};
-        const YGNodeRef node = element.mNode->Get();
         string problems;
         const auto note = [&]( const string& problem ) { problems += ( problems.empty() ? "" : "; " ) + problem; };
         const auto length = [&]( const string& text, string_view field ) {
@@ -417,6 +433,23 @@ private:
         YGNodeStyleSetFlexShrink( node, rect.mShrink );
         YGNodeStyleSetGap( node, YGGutterAll, rect.mGap );
         YGNodeStyleSetDisplay( node, rect.mVisible ? YGDisplayFlex : YGDisplayNone );
+        return problems;
+    }
+
+    // Most elements are as they were a frame ago: what is, is not worked out
+    // again, and Yoga lays out anew only what changed.
+    void Style( Entity entity, UiElement& element )
+    {
+        const Scene& scene = mWorld.GetScene();
+        const YGNodeRef node = element.mNode->Get();
+        const auto rectMaybe = scene.TryGet<UiRect>( entity );
+        if ( not element.mStyledMaybe or *element.mStyledMaybe != ( rectMaybe ? *rectMaybe : mPlainRect ) )
+        {
+            element.mStyledMaybe = rectMaybe ? *rectMaybe : mPlainRect;
+            element.mStyledProblems = StyleAs( *element.mStyledMaybe, node );
+        }
+        string problems = element.mStyledProblems;
+        const auto note = [&]( const string& problem ) { problems += ( problems.empty() ? "" : "; " ) + problem; };
 
         // What it draws with, loaded as its ids change.
         const auto imageMaybe = scene.TryGet<UiImage>( entity );
@@ -456,13 +489,25 @@ private:
             if ( not element.mMeasure )
             {
                 element.mMeasure = CreateScope<TextMeasure>();
+                // Those it had may be elsewhere now, its node not yet built
+                // anew: Yoga measures none with children.
+                YGNodeRemoveAllChildren( node );
                 YGNodeSetContext( node, element.mMeasure.get() );
                 YGNodeSetMeasureFunc( node, &MeasureText );
             }
-            *element.mMeasure = TextMeasure{
-                .mText = element.mShown, .mSize = textMaybe->mSize, .mWrap = textMaybe->mWrap, .mFont = element.mFont
-            };
-            YGNodeMarkDirty( node );
+            TextMeasure& measure = *element.mMeasure;
+            const u32 fontVersion = VersionOf( element.mFont );
+            if ( measure.mText != element.mShown or measure.mSize != textMaybe->mSize or
+                 measure.mWrap != textMaybe->mWrap or measure.mFont != element.mFont or
+                 measure.mFontVersion != fontVersion )
+            {
+                measure = TextMeasure{ .mText = element.mShown,
+                                       .mSize = textMaybe->mSize,
+                                       .mWrap = textMaybe->mWrap,
+                                       .mFont = element.mFont,
+                                       .mFontVersion = fontVersion };
+                YGNodeMarkDirty( node );
+            }
         }
         else if ( element.mMeasure )
         {
@@ -476,6 +521,12 @@ private:
             if ( auto alignMaybe = TryChoice( textMaybe->mAlign, "ui_text.align", cTextAligns ); not alignMaybe )
                 note( alignMaybe.error() );
         Report( entity, element, problems );
+    }
+
+    // Another each time the font is read again; 0 before it is.
+    static u32 VersionOf( const AssetRef<FontAsset>& fontRef )
+    {
+        return fontRef.Ready() ? fontRef.Entry().Version() + 1 : 0;
     }
 
     string ShownBy( const UiText& text )
@@ -492,8 +543,7 @@ private:
     {
         Scene& scene = mWorld.GetScene();
         const YGNodeRef node = parentElement.mNode->Get();
-        YGNodeRemoveAllChildren( node );
-        size_t index = 0;
+        vector<YGNodeRef> nodes;
         // A copy: ElementOf may add runtime components while it walks.
         const vector<Entity> children( ChildrenOf( scene, parent ).begin(), ChildrenOf( scene, parent ).end() );
         for ( const Entity child : children )
@@ -503,7 +553,20 @@ private:
             UiElement& element = ElementOf( child );
             Style( child, element );
             Build( child, element );
-            YGNodeInsertChild( node, element.mNode->Get(), index++ );
+            nodes.push_back( element.mNode->Get() );
+        }
+        bool same = YGNodeGetChildCount( node ) == nodes.size();
+        for ( size_t at = 0; same and at < nodes.size(); ++at )
+            same = YGNodeGetChild( node, at ) == nodes[at];
+        if ( same )
+            return;
+        YGNodeRemoveAllChildren( node );
+        for ( size_t at = 0; at < nodes.size(); ++at )
+        {
+            // Moved here from another element, which has it still.
+            if ( const YGNodeRef owner = YGNodeGetOwner( nodes[at] ) )
+                YGNodeRemoveChild( owner, nodes[at] );
+            YGNodeInsertChild( node, nodes[at], at );
         }
     }
 
@@ -639,11 +702,7 @@ private:
 
     // Its text in its box, inside the padding; a wrong align - said by
     // Style - puts it to the start.
-    void AddText( u32 canvas,
-                  const UiBox& box,
-                  const UiElement& element,
-                  const UiText& text,
-                  OptRef<const UiRect> rectMaybe )
+    void AddText( u32 canvas, const UiBox& box, UiElement& element, const UiText& text, OptRef<const UiRect> rectMaybe )
     {
         const auto fontMaybe = element.mFont.TryGet();
         if ( not fontMaybe or element.mShown.empty() )
@@ -652,9 +711,24 @@ private:
         const vec2 min = box.mMin + vec2( padding );
         const f32 width = max( box.mMax.x - box.mMin.x - 2.0f * padding, 0.0f );
         const auto alignMaybe = TryChoice( text.mAlign, "ui_text.align", cTextAligns );
-        const TextLayout layout = LayOutText( element.mShown, *fontMaybe, text.mSize,
-                                              text.mWrap ? width + 0.01f : numeric_limits<f32>::infinity(), width,
-                                              alignMaybe.value_or( TextAlign::Start ) );
+        const TextAlign align = alignMaybe.value_or( TextAlign::Start );
+        const u32 fontVersion = VersionOf( element.mFont );
+        if ( const auto& was = element.mSetMaybe; not was or was->mText != element.mShown or
+                                                  was->mFontId != element.mFontId or was->mFontVersion != fontVersion or
+                                                  was->mSize != text.mSize or was->mWidth != width or
+                                                  was->mWrap != text.mWrap or was->mAlign != align )
+            element.mSetMaybe =
+                SetText{ .mText = element.mShown,
+                         .mFontId = element.mFontId,
+                         .mFontVersion = fontVersion,
+                         .mSize = text.mSize,
+                         .mWidth = width,
+                         .mWrap = text.mWrap,
+                         .mAlign = align,
+                         .mLayout =
+                             LayOutText( element.mShown, *fontMaybe, text.mSize,
+                                         text.mWrap ? width + 0.01f : numeric_limits<f32>::infinity(), width, align ) };
+        const TextLayout& layout = element.mSetMaybe->mLayout;
         const vec4 color = ToLinear( text.mColor );
         for ( const PlacedGlyph& glyph : layout.mGlyphs )
             AddQuad( UiQuad{ .mCanvas = canvas,
@@ -1112,6 +1186,8 @@ private:
     World& mWorld;
     AssetRegistry& mAssets;
     YGConfigRef mConfig;
+    // An element's with no ui_rect of its own.
+    const UiRect mPlainRect;
     UiScene mScene;
     ivec2 mScreen{ 1280, 720 };
     // This frame's elements in the order they are drawn.

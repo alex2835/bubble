@@ -41,6 +41,14 @@ public:
     // get stuck in an import while a phase waits.
     void ParallelFor( u32 count, u32 grain, const function<void( u32 begin, u32 end )>& fn );
 
+    // work() on the calling thread, and help() meanwhile on as many of the
+    // pool's others as are free, `helpers` of them at most: for work that
+    // hands out its own pieces, as physics does. Returns once every help()
+    // that began is over, so work() ends what they wait for; one that found
+    // no thread in time runs here after it. An exception from either is
+    // thrown here.
+    void Alongside( u32 helpers, const function<void()>& work, const function<void()>& help );
+
     // Work that takes a while and touches no scene - an import, an asset
     // parsed - on the pool. What comes of it goes back through RunOnMain.
     // An exception from it is thrown on the main thread by RunMainQueue.

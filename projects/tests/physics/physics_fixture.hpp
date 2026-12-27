@@ -24,7 +24,7 @@ struct PhysicsFixture
     hmap<string, string> mFiles;
     AssetCatalog mCatalog;
     Importer mImporter = ScriptImporter();
-    App mApp{ AppOptions{ .mThreads = 1 } };
+    App mApp;
     AssetRegistry mAssets{ mCatalog, AssetRegistry::AtOnce( [this]( const AssetId& assetId, string_view kind ) {
                                const auto found = mFiles.find( ImportedPath( assetId, kind ).View() );
                                if ( found == mFiles.end() )
@@ -35,7 +35,8 @@ struct PhysicsFixture
     vector<string> mRecorded;
 
     // `before`: adds the modules that go ahead of the physics.
-    explicit PhysicsFixture( const function<void( App&, AssetRegistry& )>& before = {} )
+    explicit PhysicsFixture( const function<void( App&, AssetRegistry& )>& before = {}, u32 threads = 1 )
+        : mApp( AppOptions{ .mThreads = threads } )
     {
         RegisterScriptLoader( mAssets );
         RegisterModelLoader( mAssets );

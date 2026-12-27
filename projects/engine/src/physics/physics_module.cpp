@@ -15,6 +15,7 @@
 #include "bubble/world/transform.hpp"
 #include "bubble/world/world.hpp"
 #include "jolt.hpp"
+#include "physics_jobs.hpp"
 #include "physics_joints.hpp"
 #include "physics_ragdoll.hpp"
 #include "physics_vehicle.hpp"
@@ -348,6 +349,9 @@ struct Contact
     vec3 mPoint{ 0.0f };
     // From the first towards the second.
     vec3 mNormal{ 0.0f };
+    // Which part of each.
+    JPH::uint32 mFirstPart = 0;
+    JPH::uint32 mSecondPart = 0;
 };
 
 class ContactLog final : public JPH::ContactListener
@@ -363,12 +367,17 @@ public:
         const lock_guard lock( mMutex );
         mAdded.push_back( Contact{ first.GetUserData(), second.GetUserData(),
                                    FromJolt( JPH::Vec3( manifold.GetWorldSpaceContactPointOn1( 0 ) ) ),
-                                   FromJolt( manifold.mWorldSpaceNormal ) } );
+                                   FromJolt( manifold.mWorldSpaceNormal ), manifold.mSubShapeID1.GetValue(),
+                                   manifold.mSubShapeID2.GetValue() } );
     }
 
+    // By whose they are: which thread found one first is chance.
     vector<Contact> Take()
     {
         const lock_guard lock( mMutex );
+        ranges::stable_sort( mAdded, {}, []( const Contact& contact ) {
+            return tuple( contact.mFirst, contact.mSecond, contact.mFirstPart, contact.mSecondPart );
+        } );
         return std::exchange( mAdded, {} );
     }
 
@@ -2359,7 +2368,11 @@ private:
         SteerVehicles();
         Float( dt );
         (void)mContacts.Take();
-        const JPH::EPhysicsUpdateError error = mSystem.Update( dt, 1, &mTempAllocator, &mJobs );
+        JPH::EPhysicsUpdateError error = JPH::EPhysicsUpdateError::None;
+        if ( mSystem.GetNumActiveBodies( JPH::EBodyType::RigidBody ) < cBodiesForPool )
+            error = mSystem.Update( dt, 1, &mTempAllocator, &mJobs );
+        else
+            mPoolJobs.Run( [&] { error = mSystem.Update( dt, 1, &mTempAllocator, &mPoolJobs ); } );
         if ( error != JPH::EPhysicsUpdateError::None )
             LogWarning( "physics: the step ran out of room ({}): raise the limits", static_cast<u32>( error ) );
 
@@ -2534,9 +2547,11 @@ private:
     LayerPairs mLayerPairs{ mGroups };
     ContactLog mContacts;
     JPH::TempAllocatorImpl mTempAllocator{ 16 * 1024 * 1024 };
-    // One thread: the same every time, and what a replay repeats. Jobs'
-    // pool comes later.
+    // A step of few bodies is over before other threads wake. Either gives
+    // the same to the bit: what a replay repeats.
+    static constexpr JPH::uint cBodiesForPool = 100;
     JPH::JobSystemSingleThreaded mJobs{ JPH::cMaxPhysicsJobs };
+    PoolJobs mPoolJobs{ mWorld.GetApp().GetJobs() };
     JPH::PhysicsSystem mSystem;
     hmap<Entity, JPH::BodyID> mBodies;
     hmap<Entity, JPH::Ref<JPH::CharacterVirtual>> mCharacters;

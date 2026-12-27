@@ -514,3 +514,56 @@ function on_start( self ) spawn( self.thing ) end
     f.Steps( world, 5 );
     CHECK( log.Saw( LogLevel::Error, { "/hand: scripts/wrong.luau:3: spawn( scripts/wrong.luau ):" } ) );
 }
+
+TEST_CASE( "Many bodies step on several threads as they do on one, to the bit, and tell of collisions in one order" )
+{
+    struct Outcome
+    {
+        vector<vec3> mAt;
+        vector<string> mHeard;
+
+        bool operator==( const Outcome& ) const = default;
+    };
+    const auto play = []( u32 threads ) {
+        PhysicsFixture f( {}, threads );
+        const AssetId ear = f.AddScript( "scripts/ear.luau", R"(
+function on_collision( self, other, point, normal )
+    record( `{self.entity.name}-{other.name} {point}` )
+end
+)" );
+        // There from the first step, whichever thread would have read it.
+        const AssetRef<ScriptAsset> held = f.mAssets.LoadNow<ScriptAsset>( ear );
+        REQUIRE( held.Ready() );
+        Scene scene;
+        PhysicsFixture::Ground( scene );
+        for ( int i = 0; i < 300; ++i )
+        {
+            const Entity crate = PhysicsFixture::Crate( scene, format( "crate_{}", i ),
+                                                        vec3( 1.3f * static_cast<f32>( i % 6 ) - 3.0f,
+                                                              1.0f + 1.2f * static_cast<f32>( i / 36 ),
+                                                              1.3f * static_cast<f32>( i / 6 % 6 ) - 3.0f ) );
+            scene.Get<Transform>( crate ).mRotation = vec3( 0.1f * static_cast<f32>( i ), 0.3f, 0.0f );
+            if ( i % 10 == 0 )
+                scene.Add<Script>( crate, Script{ .mAsset = ear, .mProps = Value( Value::Record{} ) } );
+        }
+        World world( f.mApp, std::move( scene ) );
+        f.Steps( world, 20 );
+        (void)f.TakeRecorded();
+        const WorldSnapshot snapshot = world.Snapshot();
+        const auto after = [&] {
+            f.Steps( world, 60 );
+            Outcome outcome{ .mAt = {}, .mHeard = f.TakeRecorded() };
+            for ( const Entity entity : world.GetScene().EntitiesWith<RigidBody>() )
+                outcome.mAt.push_back( PhysicsFixture::PositionOf( world, entity ) );
+            return outcome;
+        };
+        const Outcome outcome = after();
+        world.Restore( snapshot );
+        CHECK( ( after() == outcome ) );
+        return outcome;
+    };
+    const Outcome one = play( 1 );
+    CHECK( one.mHeard.size() > 20 );
+    CHECK( ( play( 4 ) == one ) );
+    CHECK( ( play( 0 ) == one ) );
+}

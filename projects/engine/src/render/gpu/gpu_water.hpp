@@ -31,7 +31,8 @@ public:
                RenderView::Water& water,
                const GpuTexture& drawn,
                const GpuTexture& depth,
-               const mat4& projection );
+               const mat4& projection,
+               bool picture );
     // In that second pass, where the depth is only read; with lit.wgsl's
     // groups 0, 1 and 3 set. Over it all, what an eye under it sees through.
     void Draw( WGPURenderPassEncoder pass, const RenderView::Water& water );

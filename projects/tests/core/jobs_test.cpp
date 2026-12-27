@@ -66,6 +66,30 @@ TEST_CASE( "An exception in ParallelFor is thrown to the caller once every range
     CHECK( done == 100 );
 }
 
+TEST_CASE( "Work done alongside its helpers ends with all of them over, and an exception from it is thrown" )
+{
+    for ( const u32 threads : { 1u, 4u } )
+    {
+        Jobs jobs( threads );
+        atomic<u32> next = 0;
+        atomic<u32> done = 0;
+        const auto take = [&] {
+            while ( next++ < 1000 )
+                ++done;
+        };
+        jobs.Alongside( 3, take, take );
+        CHECK( done == 1000 );
+
+        // More helpers than threads, and none.
+        atomic<u32> helped = 0;
+        jobs.Alongside( 100, [] {}, [&] { ++helped; } );
+        CHECK( helped == jobs.Threads() - 1 );
+        jobs.Alongside( 0, [] {}, [] { FAIL( "nobody was asked" ); } );
+        CHECK_THROWS_WITH_AS(
+            jobs.Alongside( 2, [] { throw logic_error( "the work" ); }, [] {} ), "the work", logic_error );
+    }
+}
+
 TEST_CASE( "Background work runs off the main thread and hands what came of it to the main queue" )
 {
     Jobs jobs( 2 );

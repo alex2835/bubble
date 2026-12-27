@@ -65,6 +65,8 @@ struct UiRect
     f32 mGap = 0;
     // Hidden, it takes no room, and neither does anything under it.
     bool mVisible = true;
+
+    friend bool operator==( const UiRect&, const UiRect& ) = default;
 };
 
 // Its box filled: with an image, or its color alone when it has none. The

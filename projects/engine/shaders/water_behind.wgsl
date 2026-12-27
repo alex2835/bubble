@@ -8,6 +8,9 @@ struct BehindView
     // What depth keeps is ( z * depth.x + depth.y ) / -z.
     depth: vec2f,
     samples: i32,
+    // 0 when nothing asks for the picture, only for how far it is: soft
+    // particles with no water in sight.
+    color: i32,
 }
 
 @group( 0 ) @binding( 0 ) var<uniform> view: BehindView;
@@ -30,14 +33,18 @@ fn fs_main( @builtin( position ) position: vec4f ) -> @location( 0 ) vec4f
     var stored = 0.0;
     for ( var i = 0; i < view.samples; i++ )
     {
+        // The nearest of them.
+        stored = max( stored, textureLoad( depths, at, i ) );
+        if ( view.color == 0 )
+        {
+            continue;
+        }
         let sample = textureLoad( drawn, at, i ).rgb;
         // A bright one weighs less, as in the picture itself.
         let share = 1.0 / ( 1.0 + max( sample.r, max( sample.g, sample.b ) ) );
         color += sample * share;
         weight += share;
-        // The nearest of them.
-        stored = max( stored, textureLoad( depths, at, i ) );
     }
     // The sky is as far as the numbers go.
-    return vec4f( color / weight, min( view.depth.y / max( stored + view.depth.x, 1e-6 ), 60000.0 ) );
+    return vec4f( color / max( weight, 1e-4 ), min( view.depth.y / max( stored + view.depth.x, 1e-6 ), 60000.0 ) );
 }

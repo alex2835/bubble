@@ -65,8 +65,16 @@ private:
 quat RotationOf( const Transform& transform )
 {
     const vec3 angles = transform.mRotation;
-    return glm::angleAxis( angles.y, vec3( 0.0f, 1.0f, 0.0f ) ) * glm::angleAxis( angles.x, vec3( 1.0f, 0.0f, 0.0f ) ) *
-           glm::angleAxis( angles.z, vec3( 0.0f, 0.0f, 1.0f ) );
+    // Most things are not turned, or about one axis: a sine and a cosine for
+    // each that is.
+    quat rotation( 1.0f, 0.0f, 0.0f, 0.0f );
+    if ( angles.y != 0.0f )
+        rotation = glm::angleAxis( angles.y, vec3( 0.0f, 1.0f, 0.0f ) );
+    if ( angles.x != 0.0f )
+        rotation = rotation * glm::angleAxis( angles.x, vec3( 1.0f, 0.0f, 0.0f ) );
+    if ( angles.z != 0.0f )
+        rotation = rotation * glm::angleAxis( angles.z, vec3( 0.0f, 0.0f, 1.0f ) );
+    return rotation;
 }
 
 vec3 AnglesOf( const quat& rotation )

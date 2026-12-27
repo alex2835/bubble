@@ -635,3 +635,69 @@ TEST_CASE( "A text with a key says the language's, as large as that is, and its 
     ui.Frames( world );
     CHECK( width( keyed ) == doctest::Approx( 40.0f ) );
 }
+
+TEST_CASE( "What is laid out follows every change after it: a rect, a text, its size, its font, whose child it is" )
+{
+    UiFixture f;
+    Scene scene;
+    const Entity canvas = UiFixture::Canvas( scene );
+    UiRect row = UiFixture::Sized( "600", "100" );
+    row.mDirection = "row"_n;
+    row.mAlign = "start"_n;
+    const Entity first = UiFixture::Box( scene, canvas, "first", row );
+    const Entity second = UiFixture::Box( scene, canvas, "second", row );
+    const Entity box = UiFixture::Box( scene, first, "box", UiFixture::Sized( "50", "20" ) );
+    const Entity label = UiFixture::Box( scene, first, "label", UiRect{} );
+    scene.Add<UiText>( label, UiText{ .mText = "AA", .mFont = f.Font(), .mSize = 20, .mColor = {} } );
+    World world( f.mApp, std::move( scene ) );
+    Scene& live = world.GetScene();
+    const auto at = [&]( Entity entity ) {
+        const UiBox found = UiFixture::BoxOf( world, entity );
+        return vec4( found.mMin, found.mMax - found.mMin );
+    };
+    const auto glyphs = [&] { return world.Get<UiScene>().mQuads.size(); };
+    f.Frames( world );
+    CHECK( at( label ) == vec4( 50, 0, 20, 20 ) );
+    CHECK( glyphs() == 2 );
+
+    live.Get<UiRect>( box ).mWidth = "80";
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 80, 0, 20, 20 ) );
+    live.Get<UiText>( label ).mText = "AAAA";
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 80, 0, 40, 20 ) );
+    CHECK( glyphs() == 4 );
+    live.Get<UiText>( label ).mSize = 40;
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 80, 0, 80, 40 ) );
+
+    FontAsset wide = HandFont();
+    wide.mGlyphs[1].mAdvance = 1.0f;
+    f.Add( "fonts/hand.ttf", WriteFontAsset( wide ), cFontKind );
+    REQUIRE( f.mAssets.TryReload( *AssetPath::TryFrom( "fonts/hand.ttf" ) ) );
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 80, 0, 160, 40 ) );
+
+    // Before what it stood after, and then in another row; the last to
+    // leave makes a text of what it stood in.
+    REQUIRE( TrySetParent( live, label, first, 0 ) );
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 0, 0, 160, 40 ) );
+    CHECK( at( box ) == vec4( 160, 0, 80, 20 ) );
+    REQUIRE( TrySetParent( live, box, second ) );
+    REQUIRE( TrySetParent( live, label, second ) );
+    live.Add<UiText>( first, UiText{ .mText = "A", .mFont = f.Font(), .mSize = 20, .mColor = {} } );
+    f.Frames( world, 1 );
+    CHECK( at( box ) == vec4( 0, 100, 80, 20 ) );
+    CHECK( at( label ) == vec4( 80, 100, 160, 40 ) );
+    REQUIRE( TrySetParent( live, label, first ) );
+    live.Remove<UiText>( first );
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 0, 0, 160, 40 ) );
+
+    // One gone leaves its place.
+    live.Destroy( box );
+    REQUIRE( TrySetParent( live, label, second ) );
+    f.Frames( world, 1 );
+    CHECK( at( label ) == vec4( 0, 100, 160, 40 ) );
+}

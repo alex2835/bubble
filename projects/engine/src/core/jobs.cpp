@@ -32,6 +32,7 @@ struct Jobs::Pool
     virtual ~Pool() = default;
     virtual u32 Threads() const = 0;
     virtual void ParallelFor( u32 count, u32 grain, const function<void( u32, u32 )>& fn ) = 0;
+    virtual void Alongside( u32 helpers, const function<void()>& work, const function<void()>& help ) = 0;
     virtual void Background( function<void()> work ) = 0;
     // The main thread's turn, at RunMainQueue.
     virtual void MainTurn() = 0;
@@ -56,6 +57,8 @@ public:
         if ( count > 0 )
             fn( 0, count );
     }
+
+    void Alongside( u32, const function<void()>& work, const function<void()>& ) override { work(); }
 
     // Run when the main queue is: what a thread would have got to by then.
     void Background( function<void()> work ) override { mBackground.push_back( std::move( work ) ); }
@@ -138,6 +141,36 @@ public:
             rethrow_exception( error );
     }
 
+    void Alongside( u32 helpers, const function<void()>& work, const function<void()>& help ) override
+    {
+        mutex errorLock;
+        exception_ptr error;
+        const auto run = [&]( const function<void()>& fn ) {
+            try
+            {
+                fn();
+            }
+            catch ( ... )
+            {
+                const lock_guard lock( errorLock );
+                if ( not error )
+                    error = current_exception();
+            }
+        };
+        enki::TaskSet task( helpers, [&]( enki::TaskSetPartition range, uint32_t ) {
+            for ( u32 at = range.start; at < range.end; ++at )
+                run( help );
+        } );
+        task.m_Priority = enki::TASK_PRIORITY_HIGH;
+        if ( helpers > 0 )
+            mScheduler.AddTaskSetToPipe( &task );
+        run( work );
+        if ( helpers > 0 )
+            mScheduler.WaitforTask( &task, enki::TASK_PRIORITY_HIGH );
+        if ( error )
+            rethrow_exception( error );
+    }
+
     void Background( function<void()> work ) override
     {
         mBackground.push_back( CreateScope<BackgroundTask>( mJobs, std::move( work ) ) );
@@ -194,6 +227,12 @@ void Jobs::ParallelFor( u32 count, u32 grain, const function<void( u32 begin, u3
         throw logic_error( "Jobs::ParallelFor in ranges of 0" );
     if ( count > 0 )
         mPool->ParallelFor( count, grain, fn );
+}
+
+void Jobs::Alongside( u32 helpers, const function<void()>& work, const function<void()>& help )
+{
+    BUBBLE_PROFILE_ZONE();
+    mPool->Alongside( min( helpers, mPool->Threads() - 1 ), work, help );
 }
 
 void Jobs::Background( function<void()> work )
