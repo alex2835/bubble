@@ -318,6 +318,43 @@ TEST_CASE( "A spot light's cone is seen in fog that sends the lamps' light on, d
     CHECK_FALSE( mist.mDrawing.mView.Stats().mLightShafts );
 }
 
+TEST_CASE( "A spot light opened wide lights the fog before it as a point light does, edge to edge" )
+{
+    // Cells its cone does not get to are passed over: none that it does may be.
+    const auto drawn = []( bool spot ) {
+        Fog fog = Dark();
+        fog.mLampGlow = 20.0f;
+        Mist mist( fog );
+        const Entity lamp = CreateChild( mist.mScene, mist.mScene.Root(), Make( "lamp" ) );
+        mist.mScene.Add<Transform>( lamp, Transform{ .mPosition = { -2.0f, 5.0f, -9.0f },
+                                                     .mRotation = { glm::radians( -90.0f ), 0.0f, 0.0f } } );
+        if ( spot )
+            mist.mScene.Add<SpotLight>( lamp, SpotLight{ .mColor = Color(),
+                                                         .mIntensity = 40.0f,
+                                                         .mRange = 9.0f,
+                                                         .mInnerAngle = 1.5f,
+                                                         .mOuterAngle = 1.55f,
+                                                         .mShadows = false } );
+        else
+            mist.mScene.Add<PointLight>(
+                lamp, PointLight{ .mColor = Color(), .mIntensity = 40.0f, .mRange = 9.0f, .mShadows = false } );
+        World world( mist.mDrawing.mApp, std::move( mist.mScene ) );
+        return mist.mDrawing.Draw( world );
+    };
+    const vector<u8> spot = drawn( true ), point = drawn( false );
+    f32 most = 0.0f;
+    for ( i32 y = 20; y < cSize; y += 4 )
+        for ( i32 x = 1; x < cSize; x += 4 )
+        {
+            CAPTURE( x );
+            CAPTURE( y );
+            const f32 there = Brightness( ColorAt( point, cSize, x, y ) );
+            most = max( most, there );
+            CHECK( glm::abs( Brightness( ColorAt( spot, cSize, x, y ) ) - there ) < 0.012f );
+        }
+    CHECK( most > 0.05f );
+}
+
 TEST_CASE( "A room's air does not have the light of the sky behind its walls" )
 {
     // Light all around, and all of it the sky's: a wall as black as can be.

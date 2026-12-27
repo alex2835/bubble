@@ -65,6 +65,29 @@ const across = array<vec2f, points>( vec2f( 0.0625, -0.1875 ), vec2f( -0.0625, 0
                                      vec2f( -0.1875, -0.3125 ), vec2f( -0.3125, 0.3125 ), vec2f( -0.4375, -0.0625 ),
                                      vec2f( 0.1875, 0.4375 ), vec2f( 0.4375, -0.4375 ) );
 
+// Whether a lamp may light anything of the air not farther than `around` from a
+// place: a cell is asked for once, before its points are, since most of them
+// are past the light of most lamps.
+fn lamp_gets_near( lamp: u32, place: vec3f, around: f32 ) -> bool
+{
+    let away = place - lights[lamp].position;
+    let apart = length( away );
+    let reach = lights[lamp].range + around;
+    if ( apart > reach )
+    {
+        return false;
+    }
+    let outer = lights[lamp].outer_cos;
+    if ( outer <= 0.0 )
+    {
+        return true;
+    }
+    // How far from the cone's side, and from its tip behind the lamp.
+    let along = dot( away, lights[lamp].direction );
+    let aside = sqrt( max( apart * apart - along * along, 0.0 ) );
+    return along > -around && aside * outer - along * sqrt( 1.0 - outer * outer ) < around;
+}
+
 fn direction_at( place: vec2f ) -> vec3f
 {
     let point = volume.screen_to_direction * vec4f( place.x * 2.0 - 1.0, 1.0 - place.y * 2.0, 1.0, 1.0 );
@@ -88,6 +111,9 @@ fn cs_main( @builtin( global_invocation_id ) id: vec3u )
     {
         ways[i] = direction_at( centre + across[i] * cell );
     }
+
+    // Half a cell across, a meter from the eye.
+    let half_cell = 0.5 * distance( direction_at( centre - 0.5 * cell ), direction_at( centre + 0.5 * cell ) );
 
     // The sun, and the lamps whose light the column goes through: with too
     // many of them, those it has the most of.
@@ -162,21 +188,40 @@ fn cs_main( @builtin( global_invocation_id ) id: vec3u )
                 }
                 light += sun_light * lit / f32( points );
             }
+            let middle = eye + direction * ( 0.5 * ( near + far ) );
+            let around = 0.5 * ( far - near ) + half_cell * far;
             for ( var at = 0u; at < lamp_count; at++ )
             {
-                let lamp = lights[lamps[at]];
-                var reached = vec3f( 0.0 );
-                for ( var i = 0u; i < points; i++ )
+                if ( !lamp_gets_near( lamps[at], middle, around ) )
                 {
-                    let there = eye + ways[i] * mix( near, far, ( f32( i ) + 0.5 ) / f32( points ) );
-                    let reaching = light_reaching( lamp, there );
-                    if ( any( reaching.radiance > vec3f( 0.0 ) ) )
-                    {
-                        reached += reaching.radiance * light_to_air( lamp, there ) *
-                                   fog_phase( dot( direction, reaching.direction ) );
-                    }
+                    continue;
                 }
-                light += reached * volume.lamp_glow * lamp.fog_share / f32( points );
+                let lamp = lights[lamps[at]];
+                // The light itself changes little over a cell, its shadow at
+                // once: the light is taken twice, on either side of the
+                // middle, the shadow at every point.
+                var reached = vec3f( 0.0 );
+                for ( var part = 0u; part < 2u; part++ )
+                {
+                    let i = 2u + part * 3u;
+                    let reaching = light_reaching( lamp, eye + ways[i] * mix( near, far, ( f32( i ) + 0.5 ) / f32( points ) ) );
+                    if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+                    {
+                        continue;
+                    }
+                    var through = 1.0;
+                    if ( lamp.shadow_count > 0u )
+                    {
+                        through = 0.0;
+                        for ( var k = part * 4u; k < part * 4u + 4u; k++ )
+                        {
+                            let there = eye + ways[k] * mix( near, far, ( f32( k ) + 0.5 ) / f32( points ) );
+                            through += 0.25 * light_to_air( lamp, there );
+                        }
+                    }
+                    reached += reaching.radiance * through * fog_phase( dot( direction, reaching.direction ) );
+                }
+                light += reached * volume.lamp_glow * lamp.fog_share * 0.5;
             }
             sent += light * here;
         }
