@@ -224,6 +224,8 @@ struct AnimatorRuntime
     // The graph's own states first, then each layer's.
     vector<MachineNames> mMachineNames;
     vector<string> mParameterNames;
+    // That graph's version: with the same one there is nothing to start.
+    opt<u32> mStartedMaybe;
     // Set before the graph came.
     vector<PendingSet> mPending;
     // The graph's own states first, then each layer's: by state, the clip of
@@ -401,6 +403,7 @@ public:
             if ( const auto runtimeMaybe = scene.TryGet<AnimatorRuntime>( kept.mEntity ) )
             {
                 runtimeMaybe->mState = kept.mState;
+                runtimeMaybe->mStartedMaybe.reset();
                 runtimeMaybe->mRootMotion = kept.mRootMotion;
                 runtimeMaybe->mPending.clear();
             }
@@ -596,6 +599,10 @@ private:
     // before any graph was made, stays as it is if the graph can hold it.
     void StartState( AnimatorRuntime& runtime, const AnimationGraph& graph )
     {
+        const u32 version = runtime.mGraph.Entry().Version();
+        if ( runtime.mStartedMaybe == version )
+            return;
+        runtime.mStartedMaybe = version;
         const auto remember = [&] {
             runtime.mMachineNames.clear();
             const auto name = [&]( const AnimationMachine& machine, const string& called ) {

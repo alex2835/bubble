@@ -1077,6 +1077,53 @@ TEST_CASE( "A clips asset's names read without its clips: what the editor offers
     CHECK( ClipNames( bytes.substr( 0, bytes.size() - 1 ) ).empty() );
 }
 
+TEST_CASE( "A script that sets a parameter each frame leaves the transition as eased as with none" )
+{
+    const auto angles = []( bool sets ) {
+        AnimationFixture f;
+        const AssetId model = f.Strip();
+        const AssetId graph = f.Graph( "anims/relax.anim", R"({
+          "parameters": { "relax": "trigger", "speed": 0 },
+          "states": { "bend": { "clip": "bend", "loop": false }, "rest": {} },
+          "transitions": [ { "from": "bend", "to": "rest", "when": "relax", "duration": 0.5 } ] })" );
+        const AssetId script = f.Script( "scripts/walker.luau", R"(
+function on_update( self )
+    self.entity.animator:set( "speed", 1 )
+end
+)" );
+        Scene scene;
+        const Entity strip = AnimationFixture::Animated( scene, model, graph );
+        if ( sets )
+            scene.Add<Script>( strip, Script{ .mAsset = script } );
+        World world( f.mApp, std::move( scene ) );
+        f.Settle( world );
+        AnimationWorld& animation = world.Get<AnimationWorld>();
+        const auto angle = [&] {
+            return AngleZ( glm::inverse( *animation.TryJoint( strip, "lower" ) ) *
+                           *animation.TryJoint( strip, "upper" ) );
+        };
+        f.Steps( world, 40 );
+        vector<f32> seen{ angle() };
+        REQUIRE( animation.TryTrigger( strip, "relax" ) );
+        f.Steps( world, 1 );
+        for ( u32 frame = 0; frame < 12; ++frame )
+        {
+            f.Frames( world, 1 );
+            seen.push_back( angle() );
+        }
+        return seen;
+    };
+    const vector<f32> alone = angles( false ), set = angles( true );
+    REQUIRE( alone.front() > 0.5f );
+    CHECK( alone[3] > alone.front() * 0.5f );
+    CHECK( alone.back() < alone.front() * 0.9f );
+    for ( size_t frame = 0; frame < alone.size(); ++frame )
+    {
+        CAPTURE( frame );
+        CHECK( set[frame] == doctest::Approx( alone[frame] ).epsilon( 0.001 ) );
+    }
+}
+
 TEST_CASE( "A graph made again goes on from its state by name; one that lost it starts over from its entry" )
 {
     AnimationFixture f;
