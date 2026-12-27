@@ -105,6 +105,32 @@ TEST_CASE( "A mesh is simplified into coarser levels that share its vertices" )
     }
     CHECK( lods[1].mIndices.size() <= lods[0].mIndices.size() / 2 + 3 );
 
+    // A texture in pieces, each with its own place in the image: its seams are
+    // everywhere, and it is simplified all the same.
+    string pieces = Grid( 32 );
+    pieces = pieces.substr( 0, pieces.find( "f " ) );
+    string faces;
+    u32 uvs = 0;
+    for ( u32 y = 0; y < 32; ++y )
+        for ( u32 x = 0; x < 32; ++x )
+        {
+            faces += "f";
+            for ( const uvec2 corner : { uvec2( 0u ), uvec2( 1u, 0u ), uvec2( 1u ), uvec2( 0u, 1u ) } )
+            {
+                // Two squares across, every other of them from elsewhere.
+                const f32 from = ( x / 2 + y / 2 ) % 2 == 0 ? 0.0f : 0.05f;
+                pieces += format( "vt {} {}\n", from + static_cast<f32>( x + corner.x ) / 64.0f,
+                                  static_cast<f32>( y + corner.y ) / 64.0f );
+                faces += format( " {}/{}", ( y + corner.y ) * 33 + x + corner.x + 1, ++uvs );
+            }
+            faces += "\n";
+        }
+    const auto seamedMaybe = TryImport( pieces + faces );
+    REQUIRE_MESSAGE( seamedMaybe, seamedMaybe.error() );
+    const vector<ModelLod>& seamed = seamedMaybe->mMeshes[0].mLods;
+    CHECK( seamedMaybe->mMeshes[0].mVertices.size() > 33 * 33 + 200 );
+    CHECK( seamed.back().mIndices.size() < seamed.front().mIndices.size() / 5 );
+
     // None asked for: the full mesh alone.
     CHECK( TryImport( Grid( 4 ), R"({ "lods": [] })" )->mMeshes[0].mLods.size() == 1 );
 }

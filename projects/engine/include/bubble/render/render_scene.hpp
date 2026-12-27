@@ -387,6 +387,7 @@ struct RenderScatter
     Ref<const ScatterLayout> mLayout;
     f32 mDistance = 0;
     bool mCastsShadows = true;
+    bool mImpostors = true;
 };
 
 // A water as the renderer takes it.

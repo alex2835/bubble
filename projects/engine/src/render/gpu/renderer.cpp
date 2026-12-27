@@ -10,6 +10,7 @@
 #include "gpu_fog.hpp"
 #include "gpu_fog_volume.hpp"
 #include "gpu_grass.hpp"
+#include "gpu_impostors.hpp"
 #include "gpu_materials.hpp"
 #include "gpu_occlusion.hpp"
 #include "gpu_outline.hpp"
@@ -18,6 +19,7 @@
 #include "gpu_sky.hpp"
 #include "gpu_water.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
+#include <glm/packing.hpp>
 
 namespace bubble
 {
@@ -171,10 +173,14 @@ struct Renderer::Item
     f32 mScale = 1;
     // One of many of an entity's: none has a level of its own remembered.
     bool mScattered = false;
+    // What it is drawn as far off.
+    OptRef<const GpuImpostor> mImpostorMaybe = {};
 };
 
 namespace
 {
+// Meters from the eye.
+constexpr f32 cNearestImpostor = 25.0f;
 // A uniform's offset is a multiple of this on any GPU.
 constexpr u64 cUniformStride = 256;
 constexpr WGPUTextureFormat cPickFormat = WGPUTextureFormat_R32Uint;
@@ -445,6 +451,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     mShadowSampler = GpuSamplerHandle( wgpuDeviceCreateSampler( gpu.Device(), &sampler ) );
     MakeShadowMaps();
     mFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, sizeof( FrameUniforms ), "frame" );
+    mImpostorFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, sizeof( FrameUniforms ), "impostor frame" );
     // Room for one of each: a storage binding is never empty.
     Fit( mLights, sizeof( LightData ), "lights" );
     Fit( mLightBits, sizeof( u32 ), "light grid" );
@@ -465,6 +472,8 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
         CreateScope<GpuWater>( gpu, mFrameLayout.Get(), mObjectsLayout.Get(), mSky->LightLayout(), mOptions.mSamples );
     mOutline = CreateScope<GpuOutline>( gpu, mPick.Get(), mFrameLayout.Get(), mObjectsLayout.Get(), mOptions.mSamples );
     mMaterials = CreateScope<GpuMaterials>( gpu, assets, mAssets, mFrameLayout.Get(), mObjectsLayout.Get(),
+                                            mSky->LightLayout(), mShadowFrameLayout.Get(), mOptions.mSamples );
+    mImpostors = CreateScope<GpuImpostors>( gpu, *mMaterials, mFrameLayout.Get(), mObjectsLayout.Get(),
                                             mSky->LightLayout(), mShadowFrameLayout.Get(), mOptions.mSamples );
 }
 
@@ -633,6 +642,8 @@ void Renderer::MakeBindGroups()
     mFrameGroup = CreateGroup( mGpu, "frame", mFrameLayout.Get(), frame );
     frame.back() = TextureBinding( 9, mFogVolume->None() );
     mFogFrameGroup = CreateGroup( mGpu, "frame of the fog", mFrameLayout.Get(), frame );
+    frame.front() = BufferBinding( 0, mImpostorFrame );
+    mImpostorFrameGroup = CreateGroup( mGpu, "frame of an impostor", mFrameLayout.Get(), frame );
     WGPUBindGroupEntry shadowView = BufferBinding( 0, mShadowFrame );
     shadowView.size = sizeof( FrameUniforms );
     mShadowFrameGroup =
@@ -664,13 +675,14 @@ bool Renderer::FitLayers( ShadowMap& map, u32 layers )
     return true;
 }
 
-void Renderer::AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except )
+void Renderer::AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except, vec4 from )
 {
     ShadowPass& pass = mShadowPasses[mShadowViewData.size()];
     pass.mViewProjection = shadow.mViewProjection;
     pass.mKind = kind;
     pass.mLayer = layer;
     pass.mExcept = except;
+    pass.mFrom = from;
     pass.mDraws.clear();
     mShadowViewData.push_back( ShadowViewData{ .mViewProjection = shadow.mViewProjection,
                                                .mNormalOffset = shadow.mTexel * 1.5f,
@@ -695,7 +707,7 @@ void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& came
     {
         for ( const ShadowView& cascade : CascadesOf( sun->mDirection, camera, aspect, sun->mShadowDistance, mBoundsMin,
                                                       mBoundsMax, mOptions.mShadowCascades, mOptions.mShadowMapSize ) )
-            AddShadow( cascade, ShadowKind::Sun, views(), Entity::Null );
+            AddShadow( cascade, ShadowKind::Sun, views(), Entity::Null, vec4( -sun->mDirection, 0.0f ) );
         mLightShadows[static_cast<size_t>( sun - scene.mLights.begin() )] = pair<u32, u32>( 0, views() );
     }
 
@@ -720,7 +732,8 @@ void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& came
     {
         const RenderLight& light = scene.mLights[at];
         mLightShadows[at] = pair<u32, u32>( views(), 1 );
-        AddShadow( SpotShadowView( light, mOptions.mSpotShadowMapSize ), ShadowKind::Spot, layer++, light.mEntity );
+        AddShadow( SpotShadowView( light, mOptions.mSpotShadowMapSize ), ShadowKind::Spot, layer++, light.mEntity,
+                   vec4( light.mPosition, 1.0f ) );
     }
     layer = 0;
     for ( const auto& [distance, at] : nearest( RenderLightKind::Point, mOptions.mPointShadows ) )
@@ -728,7 +741,7 @@ void Renderer::ChooseShadows( const RenderScene& scene, const RenderCamera& came
         const RenderLight& light = scene.mLights[at];
         mLightShadows[at] = pair<u32, u32>( views(), 6 );
         for ( const ShadowView& face : PointShadowViews( light, mOptions.mPointShadowMapSize ) )
-            AddShadow( face, ShadowKind::Point, layer++, light.mEntity );
+            AddShadow( face, ShadowKind::Point, layer++, light.mEntity, vec4( light.mPosition, 1.0f ) );
     }
 }
 
@@ -927,11 +940,20 @@ void Renderer::CollectScatters( const RenderScene& scene, vec3 eye )
     // The items keep links into it.
     mScattered.reserve( kinds );
     vector<OptRef<const GpuModel>> models;
+    vector<OptRef<const GpuImpostor>> impostors;
+    const auto frameFor = [&]( const mat4& viewProjection, vec3 from ) {
+        FrameUniforms frame;
+        frame.mViewProjection = viewProjection;
+        frame.mCameraPosition = from;
+        mImpostorFrame.Write( mGpu, 0, AsBytes( frame ) );
+        return mImpostorFrameGroup.Get();
+    };
     for ( const RenderScatter& scatter : scene.mScatters )
     {
         const ScatterLayout& layout = *scatter.mLayout;
         const size_t first = mScattered.size();
         models.clear();
+        impostors.clear();
         for ( size_t kind = 0; kind < layout.mModels.size(); ++kind )
         {
             models.push_back( mAssets.TryModel( layout.mModels[kind] ) );
@@ -940,6 +962,10 @@ void Renderer::CollectScatters( const RenderScene& scene, vec3 eye )
                                               .mMaterials = layout.mMaterials[kind],
                                               .mCastsShadows = scatter.mCastsShadows,
                                               .mTakesDecals = false } );
+            const bool pictured = scatter.mImpostors and mOptions.mImpostorPixels > 0.0f and models.back();
+            impostors.push_back(
+                pictured ? mImpostors->TryFor( layout.mModels[kind], *models.back(), layout.mMaterials[kind], frameFor )
+                         : nullopt );
         }
         for ( const ScatterCell& cell : layout.mCells )
         {
@@ -972,7 +998,8 @@ void Renderer::CollectScatters( const RenderScene& scene, vec3 eye )
                            .mCentre = vec3( 0.0f ),
                            .mRadius = 0,
                            .mScale = place.mScale * grown,
-                           .mScattered = true };
+                           .mScattered = true,
+                           .mImpostorMaybe = impostors[place.mModel] };
                 Grow( item.mMin, item.mMax, world, modelMaybe->Min(), modelMaybe->Max() );
                 item.mCentre = ( item.mMin + item.mMax ) * 0.5f;
                 item.mRadius = glm::length( item.mMax - item.mMin ) * 0.5f;
@@ -1168,9 +1195,56 @@ u32 Renderer::LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32
 
 Renderer::ObjectData Renderer::ObjectOf( const DrawCall& draw ) const
 {
+    if ( draw.mImpostor != ~0u )
+        return mImpostorData[draw.mImpostor];
     ObjectData object = mItems[draw.mItem].mObject;
-    object.mBends = draw.mMaterial.mBends;
+    // Its last byte is free (lit.wgsl's Object).
+    object.mBends = draw.mMaterial.mBends | glm::packUnorm4x8( vec4( 0.0f, 0.0f, 0.0f, draw.mGone ) );
     return object;
+}
+
+f32 Renderer::ImpostorShare( const Item& item, vec3 eye, f32 pixelsAtOne ) const
+{
+    if ( not item.mImpostorMaybe )
+        return 0.0f;
+    const vec3 away = eye - item.mCentre;
+    const f32 distance = max( glm::length( away ), 1e-3f );
+    // Those from above are half as large, which counts by and by.
+    const f32 up = glm::smoothstep( glm::radians( 12.0f ), glm::radians( 22.0f ), asin( away.y / distance ) );
+    const f32 texel = item.mImpostorMaybe->mTexel * item.mScale * ( 1.0f + up );
+    // Nearer than a few of its own sizes it would be seen to be flat, and to
+    // who walks past its sides would change too quickly.
+    const f32 from = max( { texel * pixelsAtOne / mOptions.mImpostorPixels, item.mRadius * 4.0f, cNearestImpostor } );
+    return glm::smoothstep( from, from * 1.2f, distance );
+}
+
+Renderer::DrawCall Renderer::ImpostorOf( const Item& item, u32 at, vec4 from, f32 share )
+{
+    const GpuImpostor& impostor = *item.mImpostorMaybe;
+    const mat4& world = item.mObject.mModel;
+    const vec3 centre( world * vec4( impostor.mCentre, 1.0f ) );
+    const vec3 toEye = vec3( from ) - centre * from.w;
+    // Turned and scaled evenly: its transpose turns back.
+    const vec3 toward = glm::normalize( glm::transpose( mat3( world ) ) * toEye );
+    const auto [right, up] = RectangleFrom( toward );
+    const ImpostorPictures pictures = PicturesFrom( toward );
+    ObjectData object = item.mObject;
+    object.mModel = mat4( world * vec4( right * impostor.mHalf.x, 0.0f ), world * vec4( up * impostor.mHalf.y, 0.0f ),
+                          world * vec4( toward * impostor.mDepth, 0.0f ), vec4( centre, 1.0f ) );
+    // As impostor.wgsl takes them.
+    object.mTint = world[3];
+    object.mSkin = pictures.mFirst | pictures.mSecond << 8 | static_cast<u32>( pictures.mShare * 255.0f + 0.5f ) << 16;
+    object.mBends = impostor.mMaterial.mBends | glm::packUnorm4x8( vec4( 0.0f, 0.0f, 0.0f, share ) );
+    mImpostorData.push_back( object );
+    return DrawCall{ .mModel = mImpostors->Rectangle(),
+                     .mMaterial = impostor.mMaterial,
+                     .mMesh = 0,
+                     .mLod = 0,
+                     .mItem = at,
+                     .mDistance = glm::dot( toEye, toEye ),
+                     .mSkinned = false,
+                     .mGone = 0,
+                     .mImpostor = static_cast<u32>( mImpostorData.size() - 1 ) };
 }
 
 WGPURenderPipeline Renderer::PipelineOf( const DrawCall& draw )
@@ -1190,10 +1264,17 @@ void Renderer::Order( const vector<DrawCall>& draws, vector<u32>& order, vector<
     // materials do not matter there, but for one cut out.
     const auto key = [&]( const DrawCall& draw ) {
         const bool any = shadow and not draw.mMaterial.mCutout;
-        return tuple<WGPURenderPipeline, const GpuMaterial*, const GpuModel*, u32, u32>(
-            any ? nullptr : PipelineOf( draw ), any ? nullptr : &draw.mMaterial, &draw.mModel, draw.mMesh, draw.mLod );
+        // Impostors last: what is nearer is there by then and hides them.
+        return tuple<bool, WGPURenderPipeline, const GpuMaterial*, const GpuModel*, u32, u32>(
+            draw.mImpostor != ~0u, any ? nullptr : PipelineOf( draw ), any ? nullptr : &draw.mMaterial, &draw.mModel,
+            draw.mMesh, draw.mLod );
     };
-    sort( order.begin(), opaqueEnd, [&]( u32 a, u32 b ) { return key( draws[a] ) < key( draws[b] ); } );
+    // Of what is alike the nearest first, for the same.
+    sort( order.begin(), opaqueEnd, [&]( u32 a, u32 b ) {
+        const auto one = key( draws[a] );
+        const auto other = key( draws[b] );
+        return one != other ? one < other : draws[a].mDistance < draws[b].mDistance;
+    } );
     sort( opaqueEnd, order.end(), [&]( u32 a, u32 b ) { return draws[a].mDistance > draws[b].mDistance; } );
 
     batches.clear();
@@ -1231,6 +1312,7 @@ void Renderer::Draw( RenderView& view,
     Resize( view, drawn );
     ++view.mFrames;
     mMaterials->BeginFrame();
+    mImpostors->BeginFrame();
     const vec3 eye( camera.mWorld[3] );
     Collect( scene, eye );
     CollectSkyZones( scene );
@@ -1282,6 +1364,7 @@ void Renderer::Draw( RenderView& view,
     }
     const f32 pixelsAtOne = static_cast<f32>( drawn.y ) / ( 2.0f * tan( camera.mFov * 0.5f ) );
     mDraws.clear();
+    mImpostorData.clear();
     view.mStats = RenderStats();
     view.mStats.mItems = static_cast<u32>( mItems.size() );
     view.mStats.mLoading = static_cast<u32>( ranges::count_if(
@@ -1290,6 +1373,8 @@ void Renderer::Draw( RenderView& view,
         for ( const RenderItem& kind : mScattered )
             for ( const AssetRef<MaterialAsset>& materialRef : kind.mMaterials )
                 view.mStats.mLoading += mMaterials->TryFor( materialRef ) ? 0 : 1;
+    if ( view.mPreload )
+        view.mStats.mLoading += mImpostors->Waiting() ? 1 : 0;
     view.mStats.mShadowViews = static_cast<u32>( shadowPasses.size() );
     view.mStats.mLightShafts = shafts;
     for ( u32 at = 0; at < mItems.size(); ++at )
@@ -1317,6 +1402,27 @@ void Renderer::Draw( RenderView& view,
         }
         view.mStats.mVisible += inView ? 1 : 0;
         const vec3 toItem = item.mCentre - eye;
+        // Picked, or with a line around it, it is itself: its rectangle is
+        // more than there is of it.
+        const bool itself = view.mPickWanted or ranges::contains( view.mOutline.mEntities, item.mSource.mEntity );
+        const f32 pictured = itself ? 0.0f : ImpostorShare( item, eye, pixelsAtOne );
+        if ( pictured > 0.0f and inView )
+        {
+            mDraws.push_back( ImpostorOf( item, at, vec4( eye, 1.0f ), pictured ) );
+            ++view.mStats.mImpostors;
+        }
+        // Its shadow does not dissolve: it is one or the other's.
+        if ( pictured >= 0.5f )
+            erase_if( mCastsInto, [&]( u32 shadow ) {
+                const vec4 from = shadowPasses[shadow].mFrom;
+                if ( glm::length( vec3( from ) - item.mCentre * from.w ) <= item.mRadius * 2.0f and from.w > 0.0f )
+                    return false;
+                shadowPasses[shadow].mDraws.push_back( ImpostorOf( item, at, from, 1.0f ) );
+                return true;
+            } );
+        const bool whole = pictured < 1.0f;
+        if ( not( inView and whole ) and mCastsInto.empty() )
+            continue;
         for ( u32 mesh = 0; mesh < meshes.size(); ++mesh )
         {
             const auto materialMaybe = materialOf( mesh );
@@ -1334,8 +1440,11 @@ void Renderer::Draw( RenderView& view,
                                  .mItem = at,
                                  .mDistance = glm::dot( toItem, toItem ),
                                  .mSkinned = meshes[mesh].mSkinned };
-            if ( inView )
+            if ( inView and whole )
+            {
                 mDraws.push_back( draw );
+                mDraws.back().mGone = pictured;
+            }
             // What is transparent casts no shadow.
             if ( not material.mTransparent )
                 for ( const u32 shadow : mCastsInto )

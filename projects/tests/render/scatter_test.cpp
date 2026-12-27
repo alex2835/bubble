@@ -262,6 +262,103 @@ TEST_CASE( "A scatter under a model is drawn over it in its models' own material
     CHECK_FALSE( world.GetScene().Has<ScatterRuntime>( stones ) );
 }
 
+namespace
+{
+// How far one picture is from another, on average, 0 to 1.
+f32 Apart( const vector<u8>& one, const vector<u8>& other )
+{
+    f64 sum = 0;
+    for ( size_t at = 0; at < one.size(); ++at )
+        sum += abs( static_cast<f64>( one[at] ) - static_cast<f64>( other[at] ) );
+    return static_cast<f32>( sum / 255.0 / static_cast<f64>( one.size() ) );
+}
+}
+
+TEST_CASE( "Far off, a scatter's heavy models are pictures of themselves, from any side as they are" )
+{
+    Glade f;
+    // A red ball on a white post, a green block to one side of it: another
+    // from each side.
+    ModelAsset tree = MakeSphere( 1.0f );
+    for ( ModelVertex& vertex : tree.mMeshes[0].mVertices )
+        vertex.mPosition.y += 3.0f;
+    const auto add = [&]( vec3 size, vec3 place, const AssetId& material ) {
+        ModelMesh mesh = MakeBox( size ).mMeshes[0];
+        for ( ModelVertex& vertex : mesh.mVertices )
+            vertex.mPosition += place;
+        mesh.mMaterialId = material;
+        tree.mMeshes.push_back( std::move( mesh ) );
+    };
+    const AssetId red = f.Rough( "red", "[ 0.8, 0.02, 0.02, 1 ]" );
+    tree.mMeshes[0].mMaterialId = red;
+    add( vec3( 0.4f, 2.4f, 0.4f ), vec3( 0.0f, 1.2f, 0.0f ), f.Rough( "white post", "[ 0.8, 0.8, 0.8, 1 ]" ) );
+    add( vec3( 1.0f ), vec3( 1.3f, 2.5f, 0.0f ), f.Rough( "green", "[ 0.02, 0.6, 0.02, 1 ]" ) );
+    tree.mMin = vec3( -1.0f, 0.0f, -1.0f );
+    tree.mMax = vec3( 1.8f, 4.0f, 1.0f );
+    REQUIRE( tree.mMeshes[0].mLods[0].mIndices.size() / 3 >= 600 );
+    const Entity wood = f.Child( "wood", f.mGround );
+    f.mScene.Add<Transform>( wood );
+    f.mScene.Add<Scatter>( wood, Scatter{ .mModels = { f.ImportModel( "models/tree.glb", tree ) },
+                                          .mDensity = 3.0f,
+                                          .mMinScale = 1.0f,
+                                          .mMaxScale = 1.0f } );
+    const Entity sun = f.Child( "sun" );
+    f.mScene.Add<Transform>( sun, Transform{ .mRotation = { -0.8f, 0.7f, 0.0f } } );
+    f.mScene.Add<DirectionalLight>( sun );
+    World world( f.mApp, std::move( f.mScene ) );
+    const ComponentTypes& types = f.mApp.GetComponentTypes();
+    const auto set = [&]( Entity entity, Name type, string_view field, MetaAny value ) {
+        REQUIRE( types.TrySetField( world.GetScene(), entity, *types.TryFind( type ), *FieldPath::TryParse( field ),
+                                    std::move( value ) ) );
+    };
+    const auto look = [&]( f32 around, f32 up ) {
+        const vec3 toward( sin( around ) * cos( up ), sin( up ), cos( around ) * cos( up ) );
+        set( f.mEye, "transform"_n, "position", MetaAny( vec3( 0.0f, 1.5f, 0.0f ) + toward * 60.0f ) );
+        set( f.mEye, "transform"_n, "rotation", MetaAny( vec3( -up, around, 0.0f ) ) );
+    };
+    set( f.mEye, "camera"_n, "fov", MetaAny( glm::radians( 19.0f ) ) );
+
+    for ( const vec2 from : { vec2( 0.0f, 0.1f ), vec2( 1.3f, 0.1f ), vec2( 3.6f, 0.45f ), vec2( 5.0f, 1.2f ) } )
+    {
+        CAPTURE( from.x );
+        CAPTURE( from.y );
+        look( from.x, from.y );
+        set( wood, "scatter"_n, "impostors", MetaAny( false ) );
+        const vector<u8> models = f.Draw( world );
+        CHECK( f.mView.Stats().mImpostors == 0 );
+        const u64 heavy = f.mView.Stats().mTriangles;
+        set( wood, "scatter"_n, "impostors", MetaAny( true ) );
+        const vector<u8> pictures = f.Draw( world );
+        CHECK( f.mView.Stats().mImpostors > 5 );
+        CHECK( f.mView.Stats().mTriangles < heavy / 50 );
+        CHECK( RedOf( models ) > 0.01f );
+        CHECK( RedOf( pictures ) == doctest::Approx( RedOf( models ) ).epsilon( 0.2 ) );
+        CHECK( Apart( models, pictures ) < 0.02f );
+    }
+
+    // Turned to a rectangle, a tree is more than there is of it: a line goes
+    // around the tree itself, and a click finds it alone.
+    f.mView.SetOutlined( { wood }, Color() );
+    f.Draw( world );
+    CHECK( f.mView.Stats().mImpostors == 0 );
+    f.mView.SetOutlined( {}, Color() );
+    f.Draw( world );
+    CHECK( f.mView.Stats().mImpostors > 5 );
+
+    // Another look of its material, and so of its pictures.
+    f.Rough( "red", "[ 0.02, 0.02, 0.8, 1 ]" );
+    REQUIRE( f.mAssets.TryReload( *AssetPath::TryFrom( "materials/red.mat" ) ) );
+    CHECK( RedOf( f.Draw( world, 12 ) ) == 0.0f );
+    CHECK( f.mView.Stats().mImpostors > 5 );
+
+    // Nearer than a texel of the picture is a pixel, they are models.
+    RendererOptions options = f.mRenderer.Options();
+    options.mImpostorPixels = 0.02f;
+    f.mRenderer.SetOptions( options );
+    f.Draw( world );
+    CHECK( f.mView.Stats().mImpostors == 0 );
+}
+
 TEST_CASE( "A cut-out material is not there where its alpha is low, and neither is its shadow" )
 {
     Glade f;

@@ -37,6 +37,9 @@ struct RendererOptions
     // How far, in pixels, a level of detail may stray from the full mesh
     // on screen: the coarsest that keeps within it is drawn.
     f32 mLodPixels = 1.0f;
+    // A scatter's heavy model is a picture of itself from where a texel of
+    // the picture is no larger than this many pixels; 0, never.
+    f32 mImpostorPixels = 1.5f;
     // Samples of a pixel, which smooth the edges of what is drawn: 4, or 1
     // for none of it - what every GPU has.
     u32 mSamples = 4;
@@ -59,6 +62,8 @@ struct RenderStats
     u32 mItems = 0;
     // Those in the camera's view.
     u32 mVisible = 0;
+    // Of these, those that are pictures of themselves, or on their way to it.
+    u32 mImpostors = 0;
     // The camera's draw calls, the instances they drew, and their
     // triangles.
     u32 mDrawCalls = 0;
@@ -84,6 +89,7 @@ struct RenderStats
 
 class GpuFogVolume;
 class GpuGrass;
+class GpuImpostors;
 class GpuMaterials;
 class GpuOcclusion;
 class GpuOutline;
@@ -334,6 +340,10 @@ private:
         f32 mDistance = 0;
         // Its mesh's: drawn through the skinned pipelines.
         bool mSkinned = false;
+        // How much of it has given way to its impostor.
+        f32 mGone = 0;
+        // An impostor's: which of mImpostorData it is.
+        u32 mImpostor = ~0u;
     };
 
     // Draws in a row that are one call: instances from `mFirstInstance` on.
@@ -379,6 +389,8 @@ private:
         u32 mLayer = 0;
         // The light's own entity, whose model it shines out of.
         Entity mExcept;
+        // Where the light is; with 0 in w, the way to it.
+        vec4 mFrom{ 0.0f };
         vector<DrawCall> mDraws;
         vector<u32> mOrder;
         vector<Batch> mBatches;
@@ -388,7 +400,7 @@ private:
     void MakeShadowMaps();
     // What each light has of shadow views this frame, and their passes.
     void ChooseShadows( const RenderScene& scene, const RenderCamera& camera, f32 aspect, const mat4& seen );
-    void AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except );
+    void AddShadow( const ShadowView& shadow, ShadowKind kind, u32 layer, Entity except, vec4 from );
     // Makes a map with as many layers, and says whether it had fewer.
     bool FitLayers( ShadowMap& map, u32 layers );
     void Resize( RenderView& view, ivec2 size );
@@ -401,6 +413,12 @@ private:
     void CollectDecals( RenderView& view, const RenderScene& scene, const mat4& viewProjection, ivec2 size );
     // In the surfaces' pass, between the opaque and the transparent.
     void DrawDecals( WGPURenderPassEncoder pass, ivec2 size ) const;
+    // How much of an item its impostor has taken over, seen from there: 0
+    // where there is none.
+    f32 ImpostorShare( const Item& item, vec3 eye, f32 pixelsAtOne ) const;
+    // Its impostor turned to who looks from there - `from` with 0 in w is the
+    // way to them -, and how much of it is there.
+    DrawCall ImpostorOf( const Item& item, u32 at, vec4 from, f32 share );
     u32 LodOf( RenderView& view, const Item& item, u32 mesh, vec3 eye, f32 pixelsAtOne );
     // The draws in order and as calls: the opaque grouped by pipeline,
     // material, model, mesh and level, one call for each run alike; the
@@ -473,6 +491,9 @@ private:
     GpuBindGroupHandle mFrameGroup;
     // The same without the fog volume, for what works that out.
     GpuBindGroupHandle mFogFrameGroup;
+    // The frame as an impostor's pictures are taken: no wind, no time.
+    GpuBuffer mImpostorFrame;
+    GpuBindGroupHandle mImpostorFrameGroup;
     GpuBindGroupHandle mShadowFrameGroup;
     GpuBindGroupHandle mObjectsGroup;
 
@@ -488,12 +509,15 @@ private:
     Scope<GpuOutline> mOutline;
     // After the layouts it builds its pipelines with.
     Scope<GpuMaterials> mMaterials;
+    Scope<GpuImpostors> mImpostors;
 
     // This frame's, kept for their room.
     vector<Item> mItems;
     // What the scatters' items are of: one for each of their models.
     vector<RenderItem> mScattered;
     vector<ObjectData> mObjectData;
+    // Those of this frame's impostors, each way one is looked at.
+    vector<ObjectData> mImpostorData;
     vector<mat4> mSkinData;
     vector<LightData> mLightData;
     LightGrid mLightGrid;

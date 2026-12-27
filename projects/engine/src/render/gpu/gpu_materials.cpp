@@ -233,6 +233,39 @@ MaterialShader::State MaterialShader::PollCutout()
     return *mCutoutStateMaybe;
 }
 
+MaterialShader::State MaterialShader::PollImpostor()
+{
+    if ( not mImpostorStateMaybe )
+    {
+        mImpostorStateMaybe = mTrusted ? State::Ready : State::Waiting;
+        mImpostorCheck = mGpu.Check( [&] {
+            constexpr array<string_view, 3> entries{ "fs_impostor_color", "fs_impostor_shape", "fs_impostor_through" };
+            for ( size_t kind = 0; kind < entries.size(); ++kind )
+                for ( const bool doubleSided : { false, true } )
+                {
+                    GpuPipelineOptions options;
+                    options.mLabel = mLabel;
+                    options.mShader = mModule.Get();
+                    options.mVertexEntry = "vs_main";
+                    options.mFragmentEntry = string( entries[kind] );
+                    options.mBindGroupLayouts = { mFrameLayout, mObjectsLayout, mGroupLayout.Get() };
+                    options.mVertexBuffers = { ModelVertexLayout() };
+                    options.mColorFormat = cImpostorFormats[kind];
+                    options.mDepth = GpuDepthOptions{ .mFormat = cDepthFormat };
+                    options.mCullMode = doubleSided ? WGPUCullMode_None : WGPUCullMode_Back;
+                    mImpostorPipelines[kind * 2 + ( doubleSided ? 1 : 0 )] = CreateRenderPipeline( mGpu, options );
+                }
+        } );
+    }
+    if ( mImpostorCheck )
+        if ( const auto resultMaybe = mImpostorCheck->TryResult() )
+        {
+            mImpostorStateMaybe = *resultMaybe ? State::Ready : State::Failed;
+            mImpostorCheck.reset();
+        }
+    return *mImpostorStateMaybe;
+}
+
 WGPURenderPipeline MaterialShader::Pipeline( bool transparent, bool doubleSided, bool skinned ) const
 {
     return mPipelines[PipelineIndex( transparent, doubleSided, skinned )].Get();
@@ -332,6 +365,27 @@ OptRef<const GpuMaterial> GpuMaterials::TryFor( const AssetRef<MaterialAsset>& m
         case Use::Waiting: break;
     }
     return nullopt;
+}
+
+MaterialShader::State GpuMaterials::PollImpostor( const AssetRef<MaterialAsset>& materialRef,
+                                                  array<WGPURenderPipeline, 3>& pipelines )
+{
+    const auto materialMaybe = TryFor( materialRef );
+    if ( not materialMaybe )
+        return MaterialShader::State::Waiting;
+    // Its shader: the placeholder and what has no material are the standard's.
+    OptRef<MaterialShader> shader = *mStandardShader;
+    if ( materialRef )
+    {
+        const Entry& entry = mEntries.at( materialRef.Entry().Id() );
+        if ( entry.mUse == Use::Own and entry.mShader )
+            shader = *ShaderFor( entry.mShader ).mShader;
+    }
+    const MaterialShader::State state = shader->PollImpostor();
+    if ( state == MaterialShader::State::Ready )
+        for ( size_t kind = 0; kind < pipelines.size(); ++kind )
+            pipelines[kind] = shader->ImpostorPipeline( kind, materialMaybe->mDoubleSided );
+    return state;
 }
 
 void GpuMaterials::Fail( Entry& entry, const string& reason )
@@ -492,6 +546,7 @@ GpuMaterial GpuMaterials::Build( const MaterialShader& shader,
                           .mDoubleSided = doubleSided,
                           .mCutout = cutout,
                           .mBends = glm::packUnorm4x8( vec4( cut, ways.mSway, ways.mFlutter, 0.0f ) ),
+                          .mGeneration = ++mBuilt,
                           .mUniforms = {},
                           .mGroup = {},
                           .mDecalGroup = {} };

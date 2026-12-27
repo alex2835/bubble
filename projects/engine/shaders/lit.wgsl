@@ -87,7 +87,8 @@ struct Object
     // Drawn once more for a decal: which of decals.
     decal: u32,
     // Its material's, a byte each: the alpha under which there is no surface,
-    // how far the wind leans it, how its leaves tremble (wind.wgsl).
+    // how far the wind leans it, how its leaves tremble (wind.wgsl). The
+    // fourth, how much of it has given way to its picture (impostor.wgsl).
     bends: u32,
 }
 
@@ -652,6 +653,14 @@ fn fog_to( world: vec3f ) -> vec4f
 // much of the light from all around gets to it (sky_light_reaching).
 fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) -> vec3f
 {
+    return light_many( shaded, input, from_sky, 1.0 );
+}
+
+// The same of what is many surfaces in a pixel, a crown far off: `together` is
+// how long the mean of their normals is, 1 when they all look one way.
+fn light_many( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32, together: f32 ) -> vec3f
+{
+    let apart = 0.25 * ( 1.0 - together * together );
     let n = normalize( shaded.normal );
     let v = input.view;
     let roughness = clamp( shaded.roughness, 0.04, 1.0 );
@@ -682,27 +691,31 @@ fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) ->
             let n_dot_l = dot( n, l );
             // Turned away, or out of its range or its cone: no need to look for a
             // shadow.
-            if ( ( n_dot_l <= 0.0 && shaded.translucency <= 0.0 ) || all( radiance <= vec3f( 0.0 ) ) )
+            if ( ( n_dot_l <= 0.0 && shaded.translucency <= 0.0 && apart <= 0.0 ) || all( radiance <= vec3f( 0.0 ) ) )
             {
                 continue;
             }
             radiance *= light_through( light, input.position, input.normal );
+            // How much of it they face, on average: the cosine for one, a
+            // quarter for a ball of them.
+            let mean = n_dot_l * together;
+            let faced = 0.5 * ( mean + sqrt( mean * mean + apart ) );
             if ( shaded.translucency > 0.0 )
             {
                 // From behind, and more of it to who looks at the light.
-                let through = saturate( -n_dot_l ) * 0.7 + pow( saturate( dot( -v, l ) ), 4.0 ) * 0.5;
+                let through = ( faced - mean ) * 0.7 + pow( saturate( dot( -v, l ) ), 4.0 ) * 0.5;
                 color += diffuse_color / pi * radiance * through * shaded.translucency;
             }
-            if ( n_dot_l <= 0.0 )
+            if ( faced <= 0.0 )
             {
                 continue;
             }
             let h = normalize( l + v );
             let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );
             let specular = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
-                           visibility_smith( n_dot_v, n_dot_l, roughness ) * fresnel;
+                           visibility_smith( n_dot_v, max( n_dot_l, 0.0 ), roughness ) * fresnel * max( mean, 0.0 );
             let diffuse = ( 1.0 - fresnel ) * diffuse_color / pi;
-            color += ( diffuse + specular ) * radiance * n_dot_l;
+            color += ( diffuse * faced + specular ) * radiance;
         }
     }
     let fogged = fog_to( input.position );
@@ -722,6 +735,14 @@ fn fs_main( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0
     return vec4f( light_surface( shaded, input, sky_light_reaching( in.clip.xy, near, slopes ) ), shaded.alpha );
 }
 
+// From 0 to 1 by pixel, evenly and with no pattern to see: what is there
+// where this is under a share, and what is where it is not, are one whole.
+// (Jimenez's interleaved gradient noise.)
+fn dissolved( pixel: vec2f ) -> f32
+{
+    return fract( 52.9829189 * fract( dot( floor( pixel ), vec2f( 0.06711056, 0.00583715 ) ) ) );
+}
+
 // A cut-out material's: nothing where its alpha is under the object's, and
 // the edge there smooth - the alpha says how many of a pixel's samples it
 // covers.
@@ -735,8 +756,9 @@ fn fs_cutout( in: Varyings, @builtin( front_facing ) front: bool ) -> @location(
     let object = in.object;
     let tint = objects[object].tint;
     let alpha = shaded.alpha * tint.a;
-    let there = ( alpha - unpack4x8unorm( objects[object].bends ).x ) / max( fwidth( alpha ), 1e-4 ) + 0.5;
-    if ( there <= 0.0 )
+    let bends = unpack4x8unorm( objects[object].bends );
+    let there = ( alpha - bends.x ) / max( fwidth( alpha ), 1e-4 ) + 0.5;
+    if ( there <= 0.0 || dissolved( in.clip.xy ) < bends.w )
     {
         discard;
     }
@@ -749,10 +771,50 @@ fn fs_cutout( in: Varyings, @builtin( front_facing ) front: bool ) -> @location(
 fn fs_cutout_depth( in: Varyings, @builtin( front_facing ) front: bool )
 {
     let alpha = surface( input_at( in, front, in.uv ) ).alpha * objects[in.object].tint.a;
-    if ( alpha < unpack4x8unorm( objects[in.object].bends ).x )
+    let bends = unpack4x8unorm( objects[in.object].bends );
+    if ( alpha < bends.x || dissolved( in.clip.xy ) < bends.w )
     {
         discard;
     }
+}
+
+// The material as an impostor's picture has it (gpu_impostors): the model
+// stands in the space of who takes it, with no light but what the picture is
+// lit with later. Its color, and what of a texel is covered.
+@fragment
+fn fs_impostor_color( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    let shaded = surface( input_at( in, front, in.uv ) );
+    if ( shaded.alpha < unpack4x8unorm( objects[in.object].bends ).x )
+    {
+        discard;
+    }
+    return vec4f( shaded.albedo, 1.0 );
+}
+
+// Its shape: the normal - across the picture, up it and out of it -, and how
+// near it is.
+@fragment
+fn fs_impostor_shape( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    let shaded = surface( input_at( in, front, in.uv ) );
+    if ( shaded.alpha < unpack4x8unorm( objects[in.object].bends ).x )
+    {
+        discard;
+    }
+    return vec4f( normalize( shaded.normal ) * 0.5 + 0.5, in.clip.z );
+}
+
+// How much light comes through it.
+@fragment
+fn fs_impostor_through( in: Varyings, @builtin( front_facing ) front: bool ) -> @location( 0 ) vec4f
+{
+    let shaded = surface( input_at( in, front, in.uv ) );
+    if ( shaded.alpha < unpack4x8unorm( objects[in.object].bends ).x )
+    {
+        discard;
+    }
+    return vec4f( shaded.translucency, 0.0, 0.0, 1.0 );
 }
 
 // The material as a decal's: over a mesh drawn once more, where the decal's

@@ -45,6 +45,8 @@ struct Scatter
     // Meters from the eye they are seen to.
     f32 mDistance = 200.0f;
     bool mCastsShadows = true;
+    // Far off, a heavy model is a picture of itself.
+    bool mImpostors = true;
     // The radius of the trunk nobody walks through, by its scale; 0 lets
     // them.
     f32 mTrunk = 0;

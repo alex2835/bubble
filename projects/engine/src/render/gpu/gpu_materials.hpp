@@ -11,6 +11,9 @@ namespace bubble
 {
 constexpr WGPUTextureFormat cHdrFormat = WGPUTextureFormat_RGBA16Float;
 constexpr WGPUTextureFormat cDepthFormat = WGPUTextureFormat_Depth32Float;
+// An impostor's pictures (gpu_impostors).
+constexpr array<WGPUTextureFormat, 3> cImpostorFormats{ WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureFormat_RGBA8Unorm,
+                                                        WGPUTextureFormat_R8Unorm };
 // Depth is reversed: pushing a caster away from the light is a bias down.
 constexpr GpuDepthOptions cShadowDepth{ .mFormat = cDepthFormat,
                                         .mCompare = WGPUCompareFunction_Greater,
@@ -68,6 +71,13 @@ public:
     {
         return mCutoutDepthPipelines[( skinned ? 2 : 0 ) + ( shadow ? 1 : 0 )].Get();
     }
+    // Its pipelines for an impostor's pictures, made when a model of its is
+    // first taken: of its color, its shape, and the light through it.
+    State PollImpostor();
+    WGPURenderPipeline ImpostorPipeline( size_t kind, bool doubleSided ) const
+    {
+        return mImpostorPipelines[kind * 2 + ( doubleSided ? 1 : 0 )].Get();
+    }
     WGPURenderPipeline DecalPipeline( bool doubleSided, bool skinned ) const
     {
         return mDecalPipelines[( skinned ? 2 : 0 ) + ( doubleSided ? 1 : 0 )].Get();
@@ -95,6 +105,9 @@ private:
     array<GpuRenderPipelineHandle, 4> mCutoutPipelines;
     array<GpuRenderPipelineHandle, 4> mCutoutDepthPipelines;
     opt<GpuCheck> mCutoutCheck;
+    opt<State> mImpostorStateMaybe;
+    array<GpuRenderPipelineHandle, 6> mImpostorPipelines;
+    opt<GpuCheck> mImpostorCheck;
 };
 
 // A material as a draw takes it: a pipeline and its bind group.
@@ -118,6 +131,8 @@ struct GpuMaterial
     bool mCutout = false;
     // lit.wgsl's Object::bends.
     u32 mBends = 0;
+    // Another each time one is built: what is made from it is made again.
+    u32 mGeneration = 0;
     GpuBuffer mUniforms;
     GpuBindGroupHandle mGroup;
     // As a decal: its images end at their edges rather than go round, which
@@ -154,6 +169,11 @@ public:
     // empty ref; the placeholder - glowing magenta - when it cannot be
     // drawn, the reason logged once. Good for the frame.
     OptRef<const GpuMaterial> TryFor( const AssetRef<MaterialAsset>& materialRef );
+    // What draws an impostor's pictures of a mesh with a material TryFor gave
+    // this frame, one for each of cImpostorFormats: not Ready until its shader
+    // has compiled for that.
+    MaterialShader::State PollImpostor( const AssetRef<MaterialAsset>& materialRef,
+                                        array<WGPURenderPipeline, 3>& pipelines );
 
 private:
     // An asset a material was built from, as it was then.
@@ -224,6 +244,7 @@ private:
     u32 mSamples = 1;
     u64 mFrame = 0;
     u32 mGenerations = 0;
+    u32 mBuilt = 0;
 
     GpuSamplerHandle mSampler;
     GpuSamplerHandle mDecalSampler;

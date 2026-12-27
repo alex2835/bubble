@@ -228,7 +228,8 @@ private:
                 mScene.mScatters.push_back( RenderScatter{ .mEntity = entity,
                                                            .mLayout = runtimeMaybe->mLayout,
                                                            .mDistance = scatter.mDistance,
-                                                           .mCastsShadows = scatter.mCastsShadows } );
+                                                           .mCastsShadows = scatter.mCastsShadows,
+                                                           .mImpostors = scatter.mImpostors } );
         } );
         scene.ForEach<ModelRuntime, Grass>( [&]( Entity entity, const ModelRuntime& runtime, const Grass& grass ) {
             mScene.mGrass.push_back( RenderGrass{

@@ -466,6 +466,9 @@ void DescribeScatter( Reflection& reflection, ComponentTypes& componentTypes )
         .Field<&Scatter::mDistance>(
             "distance", { .mMin = 1, .mMax = 5000, .mTooltip = "Meters from the camera they are seen to" } )
         .Field<&Scatter::mCastsShadows>( "casts_shadows", { .mTooltip = "Off for the small and many: grass, flowers" } )
+        .Field<&Scatter::mImpostors>(
+            "impostors", { .mTooltip = "Far off, a heavy model is a picture of itself: much cheaper. Off for one that "
+                                       "glows or shines, which a picture does not" } )
         .Field<&Scatter::mTrunk>( "trunk", { .mMin = 0,
                                              .mMax = 100,
                                              .mTooltip = "The radius in meters of what nobody walks "

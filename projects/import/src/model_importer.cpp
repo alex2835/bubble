@@ -37,7 +37,7 @@ using ozz::animation::offline::RawSkeleton;
 
 struct ModelSettings
 {
-    vector<f32> mLods = { 0.5f, 0.25f };
+    vector<f32> mLods = { 0.5f, 0.25f, 0.1f };
     f32 mScale = 1;
     // The joint whose travel across the ground comes out of the clips.
     string mRootMotion;
@@ -212,6 +212,11 @@ RawMesh ReadMesh( const aiMesh& source, const aiScene& scene, const mat4& transf
     return mesh;
 }
 
+// What a change of a vertex's normal, then of its uv, counts for beside a move
+// of it by the model's size.
+constexpr array<f32, 5> cSeamWeights{ 0.1f, 0.1f, 0.1f, 0.1f, 0.1f };
+static_assert( offsetof( ModelVertex, mUv ) == offsetof( ModelVertex, mNormal ) + sizeof( vec3 ) );
+
 // A mesh ordered for the GPU's caches - its skin beside its vertices - and
 // its levels made.
 ModelMesh Optimize( RawMesh raw, const ModelSettings& settings )
@@ -245,10 +250,14 @@ ModelMesh Optimize( RawMesh raw, const ModelSettings& settings )
         const size_t target = static_cast<size_t>( static_cast<f32>( indices.size() ) * share ) / 3 * 3;
         vector<u32> lod( indices.size() );
         f32 error = 0;
-        // Up to a tenth of the model's size astray: past that a level is no
-        // longer the same thing.
-        lod.resize( meshopt_simplify( lod.data(), indices.data(), indices.size(), Positions( mesh.mVertices ),
-                                      mesh.mVertices.size(), sizeof( ModelVertex ), target, 0.1f, 0, &error ) );
+        // Over the seams of its texture and its normals too, or a trunk of
+        // many hardly gets simpler: what goes wrong at one is part of the
+        // error. Up to a tenth of the model's size astray: past that a level
+        // is no longer the same thing.
+        lod.resize( meshopt_simplifyWithAttributes(
+            lod.data(), indices.data(), indices.size(), Positions( mesh.mVertices ), mesh.mVertices.size(),
+            sizeof( ModelVertex ), &mesh.mVertices.front().mNormal.x, sizeof( ModelVertex ), cSeamWeights.data(),
+            cSeamWeights.size(), nullptr, target, 0.1f, meshopt_SimplifyPermissive | meshopt_SimplifyPrune, &error ) );
         // No coarser than the last: the simplifier got no further.
         if ( lod.empty() or lod.size() >= mesh.mLods.back().mIndices.size() )
             break;
@@ -970,7 +979,7 @@ vector<Importer> ModelImportersIn( OptRef<const AssetCatalog> catalogMaybe )
             .mExtension = string( extension ),
             .mKind = string( cModelKind ),
             .mMoreKinds = { string( cSkeletonKind ), string( cClipsKind ) },
-            .mVersion = 6,
+            .mVersion = 7,
             .mImport = []( string_view source, const Json& settings,
                            const AssetPath& path ) { return TryImportModel( source, settings, path, {}, {} ); },
             .mMoreSources = [catalogMaybe]( const Json& settings ) { return ClipSources( settings, catalogMaybe ); },
@@ -985,7 +994,7 @@ vector<Importer> ModelImportersIn( OptRef<const AssetCatalog> catalogMaybe )
                                           .mTooltip = "How large it is in the game, as a share of the file's size" },
                            ImportSetting{ .mName = "lods",
                                           .mType = ValueType::ListOf( ValueType::Of( ValueKind::Number ) ),
-                                          .mDefault = Value( Value::List{ Value( 0.5 ), Value( 0.25 ) } ),
+                                          .mDefault = Value( Value::List{ Value( 0.5 ), Value( 0.25 ), Value( 0.1 ) } ),
                                           .mTooltip =
                                               "Simpler copies for what is far away, each a share of the triangles, "
                                               "between 0 and 1" },

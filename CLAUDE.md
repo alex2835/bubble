@@ -221,7 +221,12 @@ projects/engine/include/bubble/
                               grass in src/render/gpu/gpu_grass: no model of it - grass.wgsl makes each blade of its
                               number, on the ground's height drawn once from above -, tiles of 4 meters in view, fewer
                               and wider blades with distance, RendererOptions::mGrass; it casts no shadows; a cut-out material has pipelines of its own, made when
-                              the first asks - fs_cutout, alpha to coverage, and fs_cutout_depth for shadows and the depth), RenderView (one
+                              the first asks - fs_cutout, alpha to coverage, and fs_cutout_depth for shadows and the depth; impostors
+                              in src/render/gpu/gpu_impostors: a scatter's model of 600 triangles or more is far off a picture of itself -
+                              24 taken once it has come, a model a frame, through its material's fs_impostor_... entries: color, normal and depth,
+                              translucency, by how much of a texel is covered - on a rectangle turned to who looks, the lights too, drawn by
+                              impostor.wgsl as any cut-out draw; it dissolves in over the leaves from RendererOptions::mImpostorPixels on,
+                              light_many lights it by the mean of its normals; not while picked or outlined), RenderView (one
                               place a world is seen from: its targets, LOD hysteresis, Pick/TryPicked - the entity
                               at a pixel, back when the GPU has drawn that frame -, SetOutlined - a line around
                               entities through what stands before them, gpu_outline -, Stats), EngineShader (the WGSL of
@@ -259,7 +264,7 @@ projects/engine/include/bubble/
                               parent's - density, scales, groves, lean, sink, seed -; PlacesOf works them out from the fields and
                               the ground alone, ScatterModule - before navigation and physics, in the editor too - keeps an
                               entity's ScatterRuntime, a shared ScatterLayout, in step; the Renderer makes items of its cells near
-                              the eye; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (WindAt: how it blows at a place; a
+                              the eye - impostors: heavy ones far off as pictures -; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (WindAt: how it blows at a place; a
                               world's first: along its -Z over the ground, gusts in waves; RenderWind keeps how far
                               they have gone, by the frames' time, in the editor too), decal (a
                               material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take only what hangs on their bones by
@@ -388,7 +393,7 @@ projects/import/include/bubble/import/
                               tga, bmp -> mips averaged as light, BC7 by bc7enc on Jobs' pool - 128x128 or more, sides by
                               four, or as "compress" says -; a font has a texture inside: its version goes up with the
                               texture's), ModelImporters (assimp: glb, gltf, fbx,
-                              obj; meshoptimizer's ordering and LODs; a skin - its bones and every node over them -
+                              obj; meshoptimizer's ordering and LODs - across the seams of uvs and normals too -; a skin - its bones and every node over them -
                               as the model's joints and ozz's skeleton and clips beside it, a mesh with no bones on
                               the joint over it, root motion out of the clips as "root_motion" says - our own, the turn
                               about the model's up by swing-twist, whichever way the file stands up, a clip that comes

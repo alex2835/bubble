@@ -572,6 +572,7 @@ Models strewn over the ground - a wood, stones, flowers -, thousands of them wit
 | `seed` | whole number | 1 | Another number places them otherwise |
 | `distance` | number | 200 | Meters from the camera they are seen to |
 | `casts_shadows` | on or off | on | Off for the small and many: grass, flowers |
+| `impostors` | on or off | on | Far off, a heavy model is a picture of itself: much cheaper. Off for one that glows or shines, which a picture does not |
 | `trunk` | number | 0 | The radius in meters of what nobody walks through, as high as the model; 0 lets them |
 | `layer` | whole number | 0 | On a terrain, only where this layer of it is painted, from 1; 0 all over |
 
