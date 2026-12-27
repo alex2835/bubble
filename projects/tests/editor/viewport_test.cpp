@@ -567,6 +567,101 @@ TEST_CASE( "Alt and the left button go round the selection in the viewport, pick
     CHECK( view.GetDocument().GetSelection().Active() == view.Cube() );
 }
 
+TEST_CASE( "A click with alt goes to what it is on, F to what is selected, and a wheel's turn stops it on its way" )
+{
+    View view( R"({
+  "version": 1,
+  "root": { "children": [
+    { "name": "cube", "components": { "transform": {}, "model": { "asset": {
+        "asset": "c0be0000c0be0000c0be0000c0be0000", "path": "cube.obj" } } } },
+    { "name": "place", "components": { "transform": { "position": [ 30, 0, 5 ] } } },
+    { "name": "hud", "components": { "ui_canvas": {} } } ] }
+})" );
+    REQUIRE( view.Until( [&] {
+        const World& world = WorldOf( view.mProject->GetApp(), view.GetDocument() );
+        const auto& items = const_cast<World&>( world ).Get<RenderScene>().mItems;
+        return not items.empty() and items.front().mModel.TryGet().HasValue();
+    } ) );
+    EditorCamera& camera = ViewOf( view.mProject->GetApp(), view.GetDocument() ).Camera();
+    camera.mFocus = vec3( 0.5f, 0.2f, 0.0f );
+    camera.mDistance = 20.0f;
+    const f32 yaw = camera.mYaw;
+    const f32 pitch = camera.mPitch;
+    const auto run = [&]( int frames ) {
+        for ( int frame = 0; frame < frames; ++frame )
+            view.Frame();
+    };
+
+    // On the cube, a little off the picture's middle: the origin's place.
+    const RenderCamera seen = camera.ToRenderCamera();
+    const vec4 clip = glm::perspective( seen.mFov, cSize.x / cSize.y, seen.mNear, seen.mFar ) *
+                      glm::inverse( seen.mWorld ) * vec4( 0.0f, 0.0f, 0.0f, 1.0f );
+    view.MoveTo( ImVec2( ( clip.x / clip.w * 0.5f + 0.5f ) * cSize.x, ( 0.5f - clip.y / clip.w * 0.5f ) * cSize.y ) );
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Alt, true );
+    view.Button( true );
+    // A hand is never quite still, and that turns nothing.
+    view.mViewport->MouseMoved( vec2( 5.0f, -3.0f ) );
+    view.Frame();
+    view.Button( false );
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Alt, false );
+    // It is on its way, not there at once.
+    REQUIRE( view.Until( [&] { return camera.mDistance < 19.9f; } ) );
+    CHECK( view.GetDocument().GetSelection().Active() == view.Cube() );
+    CHECK( camera.mDistance > 10.0f );
+    run( 30 );
+    CHECK( glm::length( camera.mFocus ) < 0.01f );
+    CHECK( camera.mDistance < 5.0f );
+    CHECK( camera.mYaw == yaw );
+    CHECK( camera.mPitch == pitch );
+
+    // F goes to a place with no model, a few steps off.
+    const auto select = [&]( const char* path ) {
+        REQUIRE(
+            view.mProject->Run( "selection.set", *Json::TryParse( format( R"({{ "entities": ["{}"] }})", path ) ) ) );
+    };
+    const auto press = [&] {
+        ImGui::GetIO().AddKeyEvent( ImGuiKey_F, true );
+        view.Frame();
+        ImGui::GetIO().AddKeyEvent( ImGuiKey_F, false );
+        view.Frame();
+    };
+    select( "/place" );
+    press();
+    run( 30 );
+    CHECK( glm::length( camera.mFocus - vec3( 30.0f, 0.0f, 5.0f ) ) < 0.01f );
+    CHECK( ( camera.mDistance > 2.0f and camera.mDistance < 8.0f ) );
+
+    // The UI is nowhere in the world: it stays.
+    select( "/hud" );
+    press();
+    run( 30 );
+    CHECK( glm::length( camera.mFocus - vec3( 30.0f, 0.0f, 5.0f ) ) < 0.01f );
+
+    // Taken by the wheel half way, it goes no farther.
+    select( "/cube" );
+    press();
+    run( 5 );
+    ImGui::GetIO().AddMouseWheelEvent( 0.0f, 1.0f );
+    run( 2 );
+    const vec3 stopped = camera.mFocus;
+    CHECK( ( stopped.x > 1.0f and stopped.x < 30.0f ) );
+    run( 30 );
+    CHECK( camera.mFocus == stopped );
+
+    // The cube out of the view, alt and a drag go round the focus.
+    camera.mFocus = vec3( 200.0f, 0.0f, 0.0f );
+    view.MoveTo( ImVec2( cSize.x - 20, cSize.y - 20 ) );
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Alt, true );
+    view.Button( true );
+    view.mViewport->MouseMoved( vec2( 60.0f, 0.0f ) );
+    view.Frame();
+    view.Button( false );
+    ImGui::GetIO().AddKeyEvent( ImGuiMod_Alt, false );
+    run( 5 );
+    CHECK( glm::length( camera.mFocus - vec3( 200.0f, 0.0f, 0.0f ) ) < 0.01f );
+    CHECK( camera.mYaw == doctest::Approx( yaw - 0.3f ) );
+}
+
 TEST_CASE( "A rectangle drawn over the viewport's picture selects what is in it" )
 {
     View view;

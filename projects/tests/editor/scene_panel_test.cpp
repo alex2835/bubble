@@ -377,6 +377,33 @@ TEST_CASE( "An entity made active elsewhere opens the rows over it" )
     CHECK( ui.Selected() == vector<string>{ "/b" } );
 }
 
+TEST_CASE( "The panel asks for the camera to go to a row clicked twice or with alt, and by F to what is selected" )
+{
+    Ui ui;
+    const auto press = [&]( u32 row ) {
+        ui.MoveTo( ui.Row( row ) );
+        ImGui::GetIO().AddMouseButtonEvent( 0, true );
+        ui.Frame();
+        ImGui::GetIO().AddMouseButtonEvent( 0, false );
+        ui.Frame();
+    };
+    // Rows: a, b, c.
+    press( 1 );
+    CHECK_FALSE( ui.mPanel->TakeGoTo() );
+    press( 1 );
+    CHECK( ui.mPanel->TakeGoTo() );
+    CHECK_FALSE( ui.mPanel->TakeGoTo() );
+    CHECK( ui.Selected() == vector<string>{ "/b" } );
+
+    ui.Click( 2, ImGuiMod_Alt );
+    CHECK( ui.mPanel->TakeGoTo() );
+    CHECK( ui.Selected() == vector<string>{ "/c" } );
+
+    ui.Press( ImGuiKey_F );
+    CHECK( ui.mPanel->TakeGoTo() );
+    CHECK( ui.Selected() == vector<string>{ "/c" } );
+}
+
 TEST_CASE( "A prefab's root is a row of its own, named by its file, its nodes under it; it is not renamed" )
 {
     Ui ui;

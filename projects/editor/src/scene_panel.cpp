@@ -279,8 +279,14 @@ void ScenePanel::Row( Document& document, Entity entity )
     if ( not renaming and ImGui::IsItemClicked( ImGuiMouseButton_Left ) and not ImGui::IsItemToggledOpen() )
     {
         const ImGuiIO& io = ImGui::GetIO();
+        if ( io.KeyAlt )
+        {
+            if ( not selection.Has( entity ) )
+                Run( "selection.set", EntitiesJson( scene, vector<Entity>{ entity } ) );
+            mGoTo = true;
+        }
         // One of several selected may be the start of dragging them all.
-        if ( selection.Has( entity ) and not io.KeyCtrl and not io.KeyShift )
+        else if ( selection.Has( entity ) and not io.KeyCtrl and not io.KeyShift )
             mPressed = entity;
         else
         {
@@ -288,11 +294,17 @@ void ScenePanel::Row( Document& document, Entity entity )
             Run( call.mId, call.mArgs );
         }
     }
-    if ( ImGui::IsItemHovered() and ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) )
-        if ( const auto instanceMaybe = scene.TryGet<PrefabInstance>( entity ) )
+    // A prefab's instance is opened by a double click, anything else gone to.
+    if ( ImGui::IsItemHovered() and ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) and
+         not ImGui::IsItemToggledOpen() )
+    {
+        const auto instanceMaybe = scene.TryGet<PrefabInstance>( entity );
+        mGoTo = mGoTo or ( not instanceMaybe and not root );
+        if ( instanceMaybe )
             if ( const auto pathMaybe = mProject.GetWorkspace().GetAssets().TryPathOf( instanceMaybe->mPrefab ) )
                 Run( "document.open",
                      Json( Json::Object{ Json::Member{ .mKey = "path", .mValue = Json( pathMaybe->String() ) } } ) );
+    }
 
     if ( not renaming and not root and ImGui::BeginDragDropSource() )
     {
@@ -346,6 +358,8 @@ void ScenePanel::RowMenu( Document& document, Entity entity )
         MenuItem( "Paste", "Ctrl+V", "edit.paste", EntityJson( scene, "parent", entity ) );
         return;
     }
+    if ( ImGui::MenuItem( "Go To", "F" ) )
+        mGoTo = true;
     if ( ImGui::MenuItem( "Rename", "F2" ) )
     {
         mRenaming = entity;
@@ -488,6 +502,8 @@ void ScenePanel::Keys( Document& document )
                 mReveal = mRows[static_cast<size_t>( next )];
             }
         }
+    if ( ImGui::IsKeyChordPressed( ImGuiKey_F ) and active != Entity::Null )
+        mGoTo = true;
     if ( ImGui::IsKeyChordPressed( ImGuiKey_F2 ) and active != Entity::Null and active != scene.Root() )
     {
         mRenaming = active;

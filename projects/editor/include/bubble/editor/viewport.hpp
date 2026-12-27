@@ -159,8 +159,31 @@ public:
     // The camera steered by a held button - flying, going round -: the
     // cursor held for it, as a game's camera holds it.
     bool Steers() const { return mFlying or mOrbitPivotMaybe.has_value(); }
+    // The camera goes to what is selected, once the next Prepare knows its
+    // box: there in a moment, unless something else moves it meanwhile.
+    void GoToSelection() { mGo = GoState::Asked; }
 
 private:
+    enum class GoState : u8
+    {
+        None,
+        Asked,
+        // The boxes are the selection's.
+        Ready,
+    };
+    // On its way: the camera's focus and distance, from and to, and how much
+    // of the way is behind. What it was put at last - otherwise, somebody
+    // else has moved it.
+    struct Going
+    {
+        vec3 mFromFocus{ 0.0f };
+        f32 mFromDistance = 0;
+        vec3 mToFocus{ 0.0f };
+        f32 mToDistance = 0;
+        f32 mShare = 0;
+        vec3 mFocus{ 0.0f };
+        f32 mDistance = 0;
+    };
     struct UiBoxShown
     {
         Entity mEntity;
@@ -188,8 +211,11 @@ private:
     {
         mFlying = false;
         mOrbitPivotMaybe.reset();
+        mAltPressMaybe.reset();
+        mGo = GoState::None;
+        mGoingMaybe.reset();
     }
-    void Keys( Document& document, EditorCamera& camera );
+    void Keys( Document& document );
     void Gizmo( Document& document, const EditorCamera& camera, vec2 corner, vec2 size );
     // The terrain the brush is for: the active entity's, while sculpting.
     opt<pair<Entity, AssetId>> TrySculpted( const Document& document ) const;
@@ -215,11 +241,17 @@ private:
     // Each light and camera of the scene marked where it stands; not a
     // camera at `eye`, looked through.
     static void Icons( const Scene& scene, DebugDraw& draw, vec3 eye );
-    // The box along the world's axes around what is selected, as the last
-    // frame gathered it; the active entity's place when it has no box.
+    // What is under `at`, in the picture's units: a marker first, the UI over
+    // the picture next, what is drawn behind them else - the GPU answers that
+    // later. Picked takes it.
+    void PickAt( Document& document, vec2 at );
+    // The box along the world's axes around the models selected, as the last
+    // frame gathered them; with none, around the places of what is selected
+    // and under it. Nothing for what has no place: the UI.
     opt<pair<vec3, vec3>> TrySelectionBox( const Document& document ) const;
-    // The camera turned to the selection's box, near enough to fill the view.
-    void Frame( Document& document, EditorCamera& camera );
+    // The camera on its way to the selection's box, near enough for it to
+    // fill the view, turned as it is.
+    void Go( const Document& document, EditorCamera& camera );
     // Where the ground - the plane y = 0 - is under `mouse`, in the window's
     // units; the camera's focus when the ground is not under it.
     static vec3 GroundAt( const EditorCamera& camera, vec2 mouse, vec2 corner, vec2 size );
@@ -253,6 +285,15 @@ private:
     // Flying on the right button; going round a point on alt and the left.
     bool mFlying = false;
     opt<vec3> mOrbitPivotMaybe;
+    // Where alt and the left button were pressed, while the mouse has hardly
+    // moved since - by how much -: let go so, it was a click, which goes to
+    // what it is on. Nothing once it goes round.
+    opt<vec2> mAltPressMaybe;
+    vec2 mAltMoved{ 0.0f };
+    GoState mGo = GoState::None;
+    opt<Going> mGoingMaybe;
+    // The pick on its way is such a click's.
+    bool mPickGoes = false;
     // A drag of the gizmo under way: one step of the document's history.
     bool mGizmoHeld = false;
     bool mSculpt = false;

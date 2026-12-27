@@ -60,6 +60,13 @@ constexpr Color cIcon{ .mR = 0.75f, .mG = 0.7f, .mB = 0.45f, .mA = 1.0f };
 constexpr f32 cIconSize = 0.2f;
 // A press that came up nearer than this, in the window's units, is a click.
 constexpr f32 cClickSlop = 4.0f;
+// The same with the cursor held for the camera, where the moves are the
+// mouse's own: a hand that clicks makes several.
+constexpr f32 cHeldSlop = 16.0f;
+// How long the camera is on its way to what it goes to.
+constexpr f32 cGoSeconds = 0.25f;
+// Around a place with no model, in meters each way: what is shown of it.
+constexpr f32 cPlaceSize = 1.0f;
 constexpr int cCircleSegments = 24;
 
 Value::Record EntitiesArgs( const Scene& scene, Entity entity )
@@ -422,14 +429,33 @@ void Viewport::Picked( Document& document, Entity entity )
     mProject.GetWorkspace().Activate( document );
     const Scene& scene = document.GetScene();
     const Selection& selection = document.GetSelection();
+    const bool goes = std::exchange( mPickGoes, false );
     if ( entity == Entity::Null or not scene.Alive( entity ) or not InTree( scene, entity ) )
     {
-        if ( not mPickToggles )
+        // Gone to nothing, what is selected stays so.
+        if ( not mPickToggles and not goes )
             mProject.Run( "selection.clear" );
         return;
     }
-    mProject.Run( mPickToggles ? "selection.toggle" : "selection.set",
-                  EntitiesArgs( scene, PickTarget( scene, selection, entity ) ) );
+    // Going to an instance selected already is to all of it, not to its part.
+    const bool selected = ranges::any_of( selection.All(), [&]( Entity one ) {
+        return one != scene.Root() and ( one == entity or IsAncestor( scene, one, entity ) );
+    } );
+    if ( not goes or not selected )
+        mProject.Run( mPickToggles ? "selection.toggle" : "selection.set",
+                      EntitiesArgs( scene, PickTarget( scene, selection, entity ) ) );
+    if ( goes )
+        GoToSelection();
+}
+
+void Viewport::PickAt( Document& document, vec2 at )
+{
+    if ( const auto markerMaybe = TryMarkerAt( mMarkers, at, MarkerRadius() ) )
+        Picked( document, *markerMaybe );
+    else if ( const auto boxMaybe = mUiShown ? TryUiAt( at ) : nullopt )
+        Picked( document, boxMaybe->mEntity );
+    else
+        mView.Pick( ivec2( at / mSize * vec2( mPicture.Size() ) ) );
 }
 
 void Viewport::Icons( const Scene& scene, DebugDraw& draw, vec3 eye )
@@ -502,6 +528,9 @@ void Viewport::Helpers( Document& document, World& world )
         outlined.push_back( item.mEntity );
         mBoxes.emplace_back( item.mEntity, BoundsOf( item.mWorld, modelMaybe->mMin, modelMaybe->mMax ) );
     }
+
+    if ( mGo == GoState::Asked )
+        mGo = GoState::Ready;
 
     mView.SetOutlined( std::move( outlined ), SelectedColor(), 3.0f );
 
@@ -758,6 +787,8 @@ void Viewport::Show( OptRef<Document> documentMaybe, EditorCamera& camera )
         ImGui::EndDragDropTarget();
     }
 
+    if ( documentMaybe )
+        Go( *documentMaybe, camera );
     Steer( documentMaybe, camera, moved );
     if ( ImGui::IsItemActive() and ImGui::IsMouseDown( ImGuiMouseButton_Middle ) and not Steers() )
         camera.Pan( vec2( io.MouseDelta.x * scale.x, io.MouseDelta.y * scale.y ), static_cast<f32>( pixels.y ) );
@@ -827,16 +858,9 @@ void Viewport::Show( OptRef<Document> documentMaybe, EditorCamera& camera )
         const vec2 at( io.MousePos.x, io.MousePos.y );
         if ( glm::length( at - *mPressedAt ) < cClickSlop )
         {
-            // A marker first, the UI over the picture next; what is drawn
-            // behind them else.
-            if ( const auto markerMaybe =
-                     documentMaybe ? TryMarkerAt( mMarkers, at - mCorner, MarkerRadius() ) : nullopt )
-                Picked( *documentMaybe, *markerMaybe );
-            else if ( const auto boxMaybe = mUiShown ? TryUiAt( at - mCorner ) : nullopt; boxMaybe and documentMaybe )
-                Picked( *documentMaybe, boxMaybe->mEntity );
-            else
-                mView.Pick( ivec2( static_cast<i32>( ( at.x - corner.x ) * scale.x ),
-                                   static_cast<i32>( ( at.y - corner.y ) * scale.y ) ) );
+            mPickGoes = false;
+            if ( documentMaybe )
+                PickAt( *documentMaybe, at - mCorner );
         }
         else if ( documentMaybe )
             Rectangle( *documentMaybe, camera, *mPressedAt - mCorner, at - mCorner );
@@ -864,7 +888,7 @@ void Viewport::Show( OptRef<Document> documentMaybe, EditorCamera& camera )
         Tools( active != Entity::Null and documentMaybe->GetScene().Alive( active ) and
                documentMaybe->GetScene().Has<Terrain>( active ) );
         if ( ImGui::IsWindowHovered() )
-            Keys( *documentMaybe, camera );
+            Keys( *documentMaybe );
         if ( sculptedMaybe )
         {
             ImGui::SetCursorScreenPos( ImVec2( corner.x + 6, corner.y + 10 + ImGui::GetTextLineHeightWithSpacing() ) );
@@ -1190,19 +1214,46 @@ void Viewport::Steer( OptRef<Document> documentMaybe, EditorCamera& camera, vec2
             io.DeltaTime, io.KeyShift ? mCamera.mFastFactor : 1.0f );
     }
     // Alt and the left button go round the selection - round the focus when
-    // nothing is selected -, it staying where it is seen.
+    // nothing is selected, or that is out of the view -, it staying where it
+    // is seen. Pressed and let go where it was, they go to what is there.
     if ( mOrbitPivotMaybe and not( active and ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) )
+    {
         mOrbitPivotMaybe.reset();
+        const auto pressMaybe = std::exchange( mAltPressMaybe, nullopt );
+        if ( pressMaybe and documentMaybe )
+        {
+            mPickToggles = false;
+            mPickGoes = true;
+            PickAt( *documentMaybe, *pressMaybe );
+        }
+    }
     if ( mOrbitPivotMaybe )
-        camera.OrbitAbout( Turned( moved ), *mOrbitPivotMaybe );
+    {
+        // Until it is a drag the camera stands; then it makes up for that.
+        if ( mAltPressMaybe )
+            moved = mAltMoved += moved;
+        if ( not mAltPressMaybe or glm::length( mAltMoved ) >= cHeldSlop )
+        {
+            mAltPressMaybe.reset();
+            camera.OrbitAbout( Turned( moved ), *mOrbitPivotMaybe );
+        }
+    }
     else if ( io.KeyAlt and ImGui::IsItemActivated() and ImGui::IsMouseClicked( ImGuiMouseButton_Left ) )
     {
-        const auto boxMaybe = documentMaybe ? TrySelectionBox( *documentMaybe ) : nullopt;
-        mOrbitPivotMaybe = boxMaybe ? ( boxMaybe->first + boxMaybe->second ) * 0.5f : camera.mFocus;
+        mOrbitPivotMaybe = camera.mFocus;
+        if ( const auto boxMaybe = documentMaybe ? TrySelectionBox( *documentMaybe ) : nullopt )
+        {
+            const vec3 middle = ( boxMaybe->first + boxMaybe->second ) * 0.5f;
+            const vec4 clip = ViewProjectionOf( camera, mSize ) * vec4( middle, 1.0f );
+            if ( clip.w > 0.0f and abs( clip.x ) <= clip.w and abs( clip.y ) <= clip.w )
+                mOrbitPivotMaybe = middle;
+        }
+        mAltPressMaybe = vec2( io.MousePos.x, io.MousePos.y ) - mCorner;
+        mAltMoved = vec2( 0.0f );
     }
 }
 
-void Viewport::Keys( Document& document, EditorCamera& camera )
+void Viewport::Keys( Document& document )
 {
     // Flying, the letters move the camera.
     if ( ImGui::GetIO().WantTextInput or ImGui::GetIO().KeyCtrl or Steers() )
@@ -1222,7 +1273,7 @@ void Viewport::Keys( Document& document, EditorCamera& camera )
     if ( ImGui::IsKeyPressed( ImGuiKey_X, false ) )
         mLocal = not mLocal;
     if ( ImGui::IsKeyPressed( ImGuiKey_F, false ) )
-        Frame( document, camera );
+        GoToSelection();
     if ( ImGui::IsKeyPressed( ImGuiKey_Delete, false ) )
     {
         mProject.GetWorkspace().Activate( document );
@@ -1237,13 +1288,26 @@ opt<pair<vec3, vec3>> Viewport::TrySelectionBox( const Document& document ) cons
     const Entity active = document.GetSelection().Active();
     if ( active == Entity::Null or not scene.Alive( active ) )
         return nullopt;
-    if ( mBoxes.empty() )
-    {
-        const vec3 at( WorldOf( scene, active )[3] );
-        return pair<vec3, vec3>( at, at );
-    }
     vec3 low( numeric_limits<f32>::max() );
     vec3 high( -numeric_limits<f32>::max() );
+    if ( mBoxes.empty() )
+    {
+        // A place alone is seen from a few steps off.
+        const auto add = [&]( const auto& self, Entity entity ) -> void {
+            if ( scene.Has<Transform>( entity ) )
+            {
+                const vec3 at( WorldOf( scene, entity )[3] );
+                low = glm::min( low, at - cPlaceSize );
+                high = glm::max( high, at + cPlaceSize );
+            }
+            for ( const Entity child : ChildrenOf( scene, entity ) )
+                self( self, child );
+        };
+        for ( const Entity entity : document.GetSelection().All() )
+            if ( scene.Alive( entity ) )
+                add( add, entity );
+        return low.x <= high.x ? opt<pair<vec3, vec3>>( pair<vec3, vec3>( low, high ) ) : nullopt;
+    }
     for ( const auto& [entity, box] : mBoxes )
     {
         low = glm::min( low, box.first );
@@ -1252,10 +1316,39 @@ opt<pair<vec3, vec3>> Viewport::TrySelectionBox( const Document& document ) cons
     return pair<vec3, vec3>( low, high );
 }
 
-void Viewport::Frame( Document& document, EditorCamera& camera )
+void Viewport::Go( const Document& document, EditorCamera& camera )
 {
-    if ( const auto boxMaybe = TrySelectionBox( document ) )
-        camera.Frame( boxMaybe->first, boxMaybe->second );
+    if ( mGo == GoState::Ready )
+    {
+        mGo = GoState::None;
+        if ( const auto boxMaybe = TrySelectionBox( document ) )
+        {
+            EditorCamera there = camera;
+            there.Frame( boxMaybe->first, boxMaybe->second );
+            mGoingMaybe = Going{ .mFromFocus = camera.mFocus,
+                                 .mFromDistance = camera.mDistance,
+                                 .mToFocus = there.mFocus,
+                                 .mToDistance = there.mDistance,
+                                 .mShare = 0,
+                                 .mFocus = camera.mFocus,
+                                 .mDistance = camera.mDistance };
+        }
+    }
+    if ( not mGoingMaybe )
+        return;
+    Going& going = *mGoingMaybe;
+    // Zoomed, moved aside, flown, another document's: it is theirs.
+    if ( Steers() or camera.mFocus != going.mFocus or camera.mDistance != going.mDistance )
+    {
+        mGoingMaybe.reset();
+        return;
+    }
+    going.mShare = min( going.mShare + ImGui::GetIO().DeltaTime / cGoSeconds, 1.0f );
+    const f32 share = glm::smoothstep( 0.0f, 1.0f, going.mShare );
+    camera.mFocus = going.mFocus = glm::mix( going.mFromFocus, going.mToFocus, share );
+    camera.mDistance = going.mDistance = glm::mix( going.mFromDistance, going.mToDistance, share );
+    if ( going.mShare >= 1.0f )
+        mGoingMaybe.reset();
 }
 
 void Viewport::Gizmo( Document& document, const EditorCamera& editorCamera, vec2 corner, vec2 size )

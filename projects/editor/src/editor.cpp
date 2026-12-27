@@ -300,6 +300,8 @@ void Editor::Frame( f64 elapsed )
 
     if ( ImGui::Begin( "Scene" ) )
         mScene.Show();
+    if ( mScene.TakeGoTo() )
+        mViewport.GoToSelection();
     ImGui::End();
     if ( ImGui::Begin( "Inspector" ) )
         mInspector.Show();

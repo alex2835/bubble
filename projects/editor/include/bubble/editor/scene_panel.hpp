@@ -63,6 +63,9 @@ public:
 
     // Its widgets, inside an ImGui window.
     void Show();
+    // Whether the camera was asked to go to what is selected - a double
+    // click, a click with alt, F, the menu -, once.
+    bool TakeGoTo() { return std::exchange( mGoTo, false ); }
 
 private:
     void Row( Document& document, Entity entity );
@@ -94,5 +97,6 @@ private:
     Entity mReveal = Entity::Null;
     string mNewName;
     bool mRenameStarted = false;
+    bool mGoTo = false;
 };
 }

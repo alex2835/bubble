@@ -496,7 +496,7 @@ projects/editor/              bubble_editor, on editing and Dear ImGui, never in
                               picture the panel's size, the camera on the mouse - the right button flies it, W, A, S,
                               D, Q, E, Shift, the wheel its speed, the cursor held: Steers, MouseMoved -; alt and the
                               left button go round the selection; the wheel toward what is under the mouse, through
-                              the focus; F frames the selection -, a click
+                              the focus; alt and a click, F, or the tree's double click - ScenePanel::TakeGoTo - fly it to what is there: GoToSelection -, a click
                               picks through RenderView::Pick - PickTarget: a prefab's instance whole first; the
                               screen UI's element there before it - its box in the canvas's pixels made the
                               picture's -, outlined when selected, dragged by its left and top -, a
