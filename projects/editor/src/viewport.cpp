@@ -1,4 +1,5 @@
 #include "bubble/editor/viewport.hpp"
+#include "bubble/audio/audio.hpp"
 #include "bubble/core/log.hpp"
 #include "bubble/editor/assets_panel.hpp"
 #include "bubble/editor/editor_icons.hpp"
@@ -45,6 +46,7 @@ Color SelectedColor()
 constexpr Color cCollider{ .mR = 0.35f, .mG = 1.0f, .mB = 0.45f, .mA = 1.0f };
 constexpr Color cLight{ .mR = 1.0f, .mG = 0.9f, .mB = 0.4f, .mA = 1.0f };
 constexpr Color cWind{ .mR = 0.75f, .mG = 0.95f, .mB = 0.85f, .mA = 1.0f };
+constexpr Color cEcho{ .mR = 0.75f, .mG = 0.55f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cWater{ .mR = 0.3f, .mG = 0.65f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cDecal{ .mR = 0.45f, .mG = 0.8f, .mB = 1.0f, .mA = 1.0f };
 constexpr Color cJoint{ .mR = 1.0f, .mG = 0.45f, .mB = 0.9f, .mA = 1.0f };
@@ -535,6 +537,8 @@ void Viewport::Helpers( Document& document, World& world )
             draw.Box( matrix, -boxMaybe->mSize * 0.5f, boxMaybe->mSize * 0.5f, cCollider );
         if ( const auto zoneMaybe = scene.TryGet<SkyZone>( entity ) )
             draw.Box( matrix, -zoneMaybe->mSize * 0.5f, zoneMaybe->mSize * 0.5f, cLight );
+        if ( const auto echoMaybe = scene.TryGet<EchoZone>( entity ) )
+            draw.Box( matrix, -echoMaybe->mSize * 0.5f, echoMaybe->mSize * 0.5f, cEcho );
         if ( const auto waterMaybe = scene.TryGet<Water>( entity ) )
         {
             const vec3 half( waterMaybe->mWidth * 0.5f, 0.0f, waterMaybe->mLength * 0.5f );

@@ -1,5 +1,6 @@
 #pragma once
 #include "bubble/assets/asset_id.hpp"
+#include "bubble/audio/acoustics.hpp"
 #include "bubble/core/name.hpp"
 #include "bubble/scene/entity.hpp"
 #include "bubble/types/containers.hpp"
@@ -121,6 +122,9 @@ struct AudioSource
     f32 mMinDistance = 1;
     f32 mMaxDistance = 50;
     Name mRolloff = "natural"_n;
+    // Its share of the room's echo. One that is not spatial has none: it is
+    // not in the room.
+    f32 mEcho = 1;
 };
 
 // How a spatial sound grows quieter between its distances. Natural: fast
@@ -180,12 +184,17 @@ public:
     virtual bool TryStop( Entity source ) = 0;
     virtual bool Playing( Entity source ) const = 0;
     virtual u32 Voices() const = 0;
+    // The ears deafened, by a blast: all but the ui dull and far, and a
+    // ringing, for `seconds` until they hear again. Of two, the worse.
+    virtual void Deafen( f32 strength, f32 seconds ) = 0;
+    // How the place answers where the world is heard from.
+    virtual RoomSound Room() const = 0;
     // Not audible: no voice plays - a prefab's preview. Audible by default.
     virtual void SetAudible( bool audible ) = 0;
     virtual AudioDevice& Device() = 0;
 };
 
-// audio_source and audio_listener, played through `device`, which outlives
+// audio_source, audio_listener, acoustics and echo_zone, played through `device`, which outlives
 // every world; voices go with a world's snapshot and start again from the
 // scene after it is restored.
 ModuleType AudioModule( AssetRegistry& assets, AudioDevice& device );

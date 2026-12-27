@@ -209,6 +209,59 @@ fn perturb_normal( in: SurfaceInput, tangent_normal: vec3f ) -> vec3f
     return normalize( mat3x3f( tangent * scale, bitangent * scale, n ) * tangent_normal );
 }
 
+// Where on its image a surface that has depth is looked at: its heights are
+// the map's red, 1 the surface itself, 0 as far under it as `depth` says, a
+// share of the image's width: a larger one is deeper too.
+// From the side a hole shows its far wall, and its near edge hides the
+// bottom. Called where every pixel of a quad does, as perturb_normal is.
+fn sunk_uv( in: SurfaceInput, heights: texture_2d<f32>, image_sampler: sampler, depth: f32 ) -> vec2f
+{
+    let dp1 = dpdx( in.position );
+    let dp2 = dpdy( in.position );
+    let duv1 = dpdx( in.uv );
+    let duv2 = dpdy( in.uv );
+    let n = in.normal;
+    let dp2_across = cross( dp2, n );
+    let dp1_across = cross( n, dp1 );
+    let turned = dot( dp1, dp2_across );
+    if ( abs( turned ) < 1e-20 )
+    {
+        return in.uv;
+    }
+    // How the image goes along the surface, a meter of it.
+    let along_u = ( dp2_across * duv1.x + dp1_across * duv2.x ) / turned;
+    let along_v = ( dp2_across * duv1.y + dp1_across * duv2.y ) / turned;
+    // How far it goes by while the eye's ray goes down to the bottom.
+    let into = in.view * ( -depth / max( length( along_u ) * max( dot( in.view, n ), 0.12 ), 1e-9 ) );
+    let way = vec2f( dot( along_u, into ), dot( along_v, into ) );
+    let size = vec2f( textureDimensions( heights ) );
+    let texels = max( length( duv1 * size ), length( duv2 * size ) );
+    let level = log2( max( texels, 1.0 ) );
+    // No more looks than there are pixels the image goes by.
+    let pixels = length( way * size ) / max( texels, 1.0 );
+    if ( pixels < 0.5 )
+    {
+        return in.uv;
+    }
+    let looks = clamp( ceil( pixels * 1.5 ), 4.0, 32.0 );
+    var before = 0.0;
+    var under_before = 0.0;
+    for ( var look = 1.0; look <= looks; look += 1.0 )
+    {
+        let down = look / looks;
+        let under = down - ( 1.0 - textureSampleLevel( heights, image_sampler, in.uv + way * down, level ).r );
+        if ( under >= 0.0 )
+        {
+            // Between the last over it and the first under it.
+            let share = under_before / min( under_before - under, -1e-5 );
+            return in.uv + way * mix( before, down, saturate( share ) );
+        }
+        before = down;
+        under_before = under;
+    }
+    return in.uv + way;
+}
+
 struct Vertex
 {
     // The draw's first instance is its object.

@@ -118,6 +118,54 @@ TEST_CASE( "A decal lays its material over the ground in its box, its image upri
     CHECK( f.mView.Stats().mDecalDrawCalls == 1 );
 }
 
+TEST_CASE( "A material with depth is seen into from the side: past a hole's near edge, not through it" )
+{
+    // Red as high as the ground, then a hole: a green strip, and blue.
+    TextureMip colors{ .mWidth = 32, .mHeight = 4, .mPixels = {} };
+    TextureMip heights{ .mWidth = 32, .mHeight = 4, .mPixels = {} };
+    for ( u32 texel = 0; texel < 32 * 4; ++texel )
+    {
+        const u32 across = texel % 32;
+        const array<u8, 4> color = across < 16   ? array<u8, 4>{ 255, 0, 0, 255 }
+                                   : across < 20 ? array<u8, 4>{ 0, 255, 0, 255 }
+                                                 : array<u8, 4>{ 0, 0, 255, 255 };
+        const u8 height = across < 16 ? 255 : 0;
+        colors.mPixels.insert( colors.mPixels.end(), color.begin(), color.end() );
+        for ( const u8 channel : { height, height, height, u8( 255 ) } )
+            heights.mPixels.push_back( channel );
+    }
+    const auto drawn = [&]( f32 depth, f32 x ) {
+        Ground f;
+        const AssetId color = f.Import(
+            "images/hole.png", WriteTextureAsset( TextureAsset{ .mSrgb = true, .mMips = { colors } } ), cTextureKind );
+        const AssetId height =
+            f.Import( "images/hole_height.png",
+                      WriteTextureAsset( TextureAsset{ .mSrgb = false, .mMips = { heights } } ), cTextureKind );
+        const AssetId hole = f.ImportMaterial(
+            "materials/hole.mat",
+            format( R"({{ "params": {{ "base_color_map": {{ "asset": "{}" }}, "height_map": {{ "asset": "{}" }},
+                         "depth": {}, "roughness": 1 }} }})",
+                    color.ToString(), height.ToString(), depth ) );
+        f.AddDecal( "hole", Decal{ .mMaterial = hole, .mSize = { 2.0f, 2.0f, 0.5f }, .mTint = {} },
+                    vec3( x, 0.0f, 0.0f ) );
+        World world( f.mApp, std::move( f.mScene ) );
+        return f.Draw( world );
+    };
+    // The eye is six meters over the ground, two aside: looking down a hole of
+    // 0.9 - 0.45 of the image's width - its ray goes 0.3 on. On the right, away from the near edge.
+    const vector<u8> flat = drawn( 0.0f, 2.0f );
+    CHECK( Red( Ground::At( flat, 1.8f, 0.0f ) ) );
+    CHECK( Green( Ground::At( flat, 2.12f, 0.0f ) ) );
+    const vector<u8> right = drawn( 0.45f, 2.0f );
+    CHECK( Red( Ground::At( right, 1.8f, 0.0f ) ) );
+    CHECK( Blue( Ground::At( right, 2.12f, 0.0f ) ) );
+    // On the left the bottom comes nearer, the far wall in sight.
+    const vector<u8> left = drawn( 0.45f, -2.0f );
+    CHECK( Red( Ground::At( left, -2.2f, 0.0f ) ) );
+    CHECK( Green( Ground::At( left, -1.62f, 0.0f ) ) );
+    CHECK( Blue( Ground::At( drawn( 0.0f, -2.0f ), -1.62f, 0.0f ) ) );
+}
+
 TEST_CASE( "A decal lies on opaque models that take it, within its depth and turned to it" )
 {
     Ground f;

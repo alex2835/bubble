@@ -75,6 +75,11 @@ AudioDevice::Impl::~Impl()
 {
     for ( const Scope<ma_sound_group>& group : mGroups )
         ma_sound_group_uninit( group.get() );
+    if ( mHasNodes )
+    {
+        ma_node_uninit( &mEcho.mBase, nullptr );
+        ma_node_uninit( &mEars.mBase, nullptr );
+    }
     ma_engine_uninit( &mEngine );
 }
 
@@ -86,12 +91,25 @@ ma_sound_group* AudioDevice::Impl::TryGroup( Name bus )
 
 AudioDevice::AudioDevice( Scope<Impl> impl ) : mImpl( std::move( impl ) )
 {
+    ma_engine& engine = mImpl->mEngine;
+    ma_node_graph& graph = *ma_engine_get_node_graph( &engine );
+    const u32 channels = ma_engine_get_channels( &engine );
+    const u32 rate = ma_engine_get_sample_rate( &engine );
+    if ( not mImpl->mEcho.TryInit( graph, channels, rate ) or
+         not mImpl->mEars.TryInit( graph, channels, static_cast<f32>( rate ) ) )
+        throw logic_error( "the audio's echo cannot be made" );
+    mImpl->mHasNodes = true;
+    ma_node_attach_output_bus( &mImpl->mEars.mBase, 0, ma_engine_get_endpoint( &engine ), 0 );
+    ma_node_attach_output_bus( &mImpl->mEcho.mBase, 0, &mImpl->mEars.mBase, 0 );
     for ( const string_view bus : { "music", "sfx", "ui", "voice" } )
     {
         mImpl->mBuses.push_back( Name::Declare( bus ) );
         auto group = CreateScope<ma_sound_group>();
         if ( ma_sound_group_init( &mImpl->mEngine, 0, nullptr, group.get() ) != MA_SUCCESS )
             throw logic_error( format( "the audio bus {} cannot be made", bus ) );
+        // A menu is not in the room, nor deafened with who is in it.
+        if ( bus != "ui" )
+            ma_node_attach_output_bus( group.get(), 0, &mImpl->mEars.mBase, 0 );
         mImpl->mGroups.push_back( std::move( group ) );
     }
     (void)Name::Declare( "master" );

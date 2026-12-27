@@ -306,6 +306,7 @@ A sound the entity makes, from where it is or the same everywhere.
 | `min_distance` | number | 1 | Meters: nearer than this it is at full volume |
 | `max_distance` | number | 50 | Meters: from this on it is not heard |
 | `rolloff` | `natural`, `squared`, `linear` | `natural` | How it fades between the two: natural fast near it, squared slower, linear evenly |
+| `echo` | number | 1 | Its share of the room's echo: 0 none. One that is not spatial has none anyway |
 
 In scripts besides:
 
@@ -322,6 +323,30 @@ Where the world is heard from; with none, from the first camera.
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
 | `active` | on or off | on | The first active one is listened from |
+
+### acoustics
+
+What the air and the walls of a level do to its sounds; the first one counts. The echo is that of the place the listener is in, and walls muffle: both found by the colliders.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `echo` | number | 1 | How loud the place answers: 0 not at all |
+| `walls` | `concrete`, `metal`, `wood`, `plaster`, `furnished`, `soft`, `cave` | `concrete` | What the walls are of, where no zone says |
+| `muffle` | number | 1 | How much a wall in the way takes of a sound: 0 nothing |
+| `air` | number | 1 | How much of its high a far sound loses: 0 nothing, 1 as in air, 5 kHz left from 100 meters |
+| `speed_of_sound` | number | 343 | Meters a second: a far shot is seen before it is heard. 0 and it is heard at once |
+
+### echo_zone
+
+A box with an echo of its own, whatever is found by the colliders: a room, a cave. A smaller zone inside a larger one has its own.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `size` | vector | 8, 3, 8 | The room between its walls, in meters: the larger, the longer it answers |
+| `walls` | `concrete`, `metal`, `wood`, `plaster`, `furnished`, `soft`, `cave` | `concrete` | What the walls are of: the softer, the shorter and duller the echo |
+| `seconds` | number | 0 | How long the echo dies away. 0: as long as such a room's does |
+| `level` | number | 1 | How loud it is: 0 no echo at all |
+| `fade` | number | 1 | How far outside the box, in meters, nothing is left of it |
 
 ## Animation
 

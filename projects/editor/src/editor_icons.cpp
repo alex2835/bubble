@@ -26,6 +26,8 @@ string_view IconOf( const Scene& scene, Entity entity )
         return Icon::cCloudFog;
     if ( scene.Has<PostProcess>( entity ) )
         return Icon::cSparkles;
+    if ( scene.Has<Acoustics>( entity ) )
+        return Icon::cSound;
     if ( scene.Has<Navmesh>( entity ) )
         return Icon::cNavmesh;
     if ( scene.Has<Camera>( entity ) )
@@ -100,6 +102,8 @@ opt<string_view> TryMarkerOf( const Scene& scene, Entity entity )
         return Icon::cVolume;
     if ( scene.Has<AudioListener>( entity ) )
         return Icon::cEar;
+    if ( scene.Has<EchoZone>( entity ) )
+        return Icon::cSound;
     if ( scene.Has<Particles>( entity ) )
         return Icon::cFlame;
     if ( scene.Has<Navmesh>( entity ) )
@@ -125,6 +129,7 @@ vector<Entity> MarkedEntities( const Scene& scene )
     add( scene.EntitiesWith<Camera>() );
     add( scene.EntitiesWith<AudioSource>() );
     add( scene.EntitiesWith<AudioListener>() );
+    add( scene.EntitiesWith<EchoZone>() );
     add( scene.EntitiesWith<Particles>() );
     add( scene.EntitiesWith<Navmesh>() );
     return marked;

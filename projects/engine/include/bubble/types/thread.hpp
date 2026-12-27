@@ -12,6 +12,7 @@ namespace chrono = std::chrono;
 using std::atomic;
 using std::condition_variable;
 using std::lock_guard;
+using std::memory_order_relaxed;
 using std::mutex;
 using std::shared_lock;
 using std::shared_mutex;

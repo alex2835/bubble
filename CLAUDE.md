@@ -22,7 +22,7 @@ scripts are its own, the rest `tools/make_survival.py` writes, the level only wh
 with `anew` -, `arena` - a small arcade shooter of waves over an abyss, all of it about the
 kick; `tools/make_arena.py`, on make_survival.py's helpers, in the same way -, and `range` - a
 hall to tune how a shot feels: surfaces, things and people to shoot, a panel with the strength
-of each layer - lib/feel.luau -; `tools/make_range.py`, pictures and sounds by `range_art.py`, its recorded
+of each layer - lib/feel.luau -; `tools/make_range.py`, its second level of rooms that sound each their own way by `make_echo.py`, pictures and sounds by `range_art.py`, holes and stains worked out by `range_marks.py`, its recorded
 sounds by `range_recorded.py` -, and `deathmatch` - the range's guns over the network: a menu, bots, a yard;
 `tools/make_deathmatch.py`, on make_range.py's functions, in the same way -. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
@@ -126,8 +126,13 @@ projects/engine/include/bubble/
                               min_distance, nothing from max_distance on, between as its rolloff says - natural,
                               squared, linear: DistanceGain, set as the voice's volume each frame -), audio_listener
                               (or the first camera), 64 voices a world - the one with the least left to hear gives way -, a paused world silent but
-                              for ui; AudioWorld (a service: PlaySound, a source's play/stop, SetAudible); scripts'
-                              audio.play_sound/play_sound_at - a volume, a pitch, how far it carries -, set_bus_volume and audio_source:play()/stop()
+                              for ui; AudioWorld (a service: PlaySound, a source's play/stop, SetAudible, Deafen, Room); scripts'
+                              audio.play_sound/play_sound_at - a volume, a pitch, how far it carries -, set_bus_volume, deafen, room and audio_source:play()/stop();
+                              acoustics (acoustics.hpp: a level's - the echo of the place found by rays, walls that muffle, the air, the speed of
+                              sound; with none a sound is as recorded) and echo_zone (a box with an echo of its own, by its size and walls - Sabine);
+                              src/audio: echo (the reverb itself, ours: first answers, eight delays through a matrix; two tanks, another room has its
+                              own), audio_nodes (miniaudio's nodes: a voice's gain, low-pass and send, the echo, deafened ears), surroundings (rays
+                              round the listener a few a frame; WayTo - through a wall by its thickness, or round it by an edge: from the doorway)
     physics/                  PhysicsModule on Jolt (src/physics alone; jolt.hpp its glm <-> Jolt): box, sphere,
                               capsule, convex (a model's hull, moves) and mesh (still) colliders, rigid_body (dynamic,
                               or kinematic: moved by its transform) - the colliders under it down to the next
@@ -367,7 +372,8 @@ projects/engine/include/bubble/
                               choices/reset, bindings/rebind/rebinding/reset_bindings)
 projects/engine/src/...       same tree; ScriptRuntime's .cpp is spread over src/scripts/runtime/
 projects/engine/shaders/      the engine's WGSL: lit (what surface() gets and gives, the vertex stage - vs_skinned for
-                              a skin -, PBR lighting, the shadow; built after a material's own), standard_material,
+                              a skin -, PBR lighting, the shadow; built after a material's own), standard_material
+                              (depth and height_map: seen into from the side - lit's sunk_uv, the ray stepped down the heights -),
                               sky (behind everything, and the cube maps it lights with), atmosphere (the air the sun shines
                               through), shadow, pick (each with a
                               skinned vertex stage too), post (samples into pixels, bloom, exposure,
