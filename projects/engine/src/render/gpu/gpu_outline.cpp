@@ -81,6 +81,7 @@ GpuRenderPassHandle GpuOutline::BeginMask( WGPUCommandEncoder encoder, RenderVie
     descriptor.label = ToGpuString( "outline mask" );
     descriptor.colorAttachmentCount = 1;
     descriptor.colorAttachments = &color;
+    descriptor.timestampWrites = mGpu.TimePass( "outline mask" );
     return GpuRenderPassHandle( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
 }
 

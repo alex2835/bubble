@@ -117,6 +117,30 @@ TEST_CASE( "A slanted edge is smoothed: some of its pixels are between the two s
     CHECK( between( 4 ) > 20 );
 }
 
+TEST_CASE( "The GPU's passes are timed by their labels, once someone asks" )
+{
+    RenderFixture f( cSize );
+    Scene scene;
+    AddEye( scene );
+    AddLamp( f, scene, vec3( 0.0f, 0.0f, -4.0f ), 1.0f, 4.0f );
+    World world( f.mApp, std::move( scene ) );
+    f.Draw( world );
+    CHECK_FALSE( f.mGpu->TryTimings() );
+    if ( not f.mGpu->StartTimings() )
+        return; // No clock on this one.
+    CHECK( f.mGpu->TryTimings()->Describe() == "the GPU timed no frame" );
+    f.Draw( world );
+    // Read back after the frames: every time has come by then.
+    const string text = f.mGpu->TryTimings()->Describe();
+    CAPTURE( text );
+    CHECK( text.starts_with( "the GPU: " ) );
+    const size_t surfaces = text.find( "\n  surfaces  " );
+    REQUIRE( surfaces != string::npos );
+    CHECK( text.find( "\n  tonemap  " ) != string::npos );
+    // Once a frame.
+    CHECK( text.find( " 1.00 ", surfaces ) < text.find( '\n', surfaces + 1 ) );
+}
+
 TEST_CASE( "What is brighter than the threshold glows onto the dark around it, what is not does not" )
 {
     // How bright it is a few pixels off the lamp's edge.

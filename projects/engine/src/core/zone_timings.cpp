@@ -38,7 +38,7 @@ ZoneTimings::~ZoneTimings()
 void ZoneTimings::Enter( string_view name )
 {
     const auto& inside = mZones[mCurrent].mInside;
-    const auto found = ranges::find( inside, name, [&]( u32 zone ) { return mZones[zone].mName; } );
+    const auto found = ranges::find( inside, name, [&]( u32 zone ) { return string_view( mZones[zone].mName ); } );
     if ( found != inside.end() )
     {
         mCurrent = *found;
@@ -46,7 +46,7 @@ void ZoneTimings::Enter( string_view name )
     }
     const u32 made = static_cast<u32>( mZones.size() );
     mZones[mCurrent].mInside.push_back( made );
-    mZones.push_back( Zone{ .mName = name, .mParent = mCurrent, .mInside = {} } );
+    mZones.push_back( Zone{ .mName = string( name ), .mParent = mCurrent, .mInside = {} } );
     mCurrent = made;
 }
 
@@ -91,7 +91,7 @@ void ZoneTimings::Describe( string& text, u32 zone, u32 depth ) const
     for ( const u32 at : inside )
     {
         const Zone& one = mZones[at];
-        const string name = string( depth * 2, ' ' ) + string( one.mName );
+        const string name = string( depth * 2, ' ' ) + one.mName;
         const f64 time = Milliseconds( one.mTime );
         text +=
             format( "\n  {:<40}{:>9.3f}{:>9.2f}{:>11.3f}", name, time / frames, static_cast<f64>( one.mTimes ) / frames,

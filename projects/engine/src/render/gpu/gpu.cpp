@@ -22,6 +22,9 @@ struct GpuStartup::State
     bool mAskedForDevice = false;
     bool mCompressedTextures = true;
     bool mTakesBc7 = false;
+    bool mHasClock = false;
+    // Of the device, till it is made.
+    vector<WGPUFeatureName> mFeatures;
     opt<string> mError;
     bool mSpent = false;
 };
@@ -344,13 +347,16 @@ opt<expected<Scope<Gpu>, string>> GpuStartup::TryFinish()
         state.mAskedForDevice = true;
         WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
         descriptor.label = ToGpuString( "bubble" );
-        const WGPUFeatureName bc7 = WGPUFeatureName_TextureCompressionBC;
-        state.mTakesBc7 = state.mCompressedTextures and wgpuAdapterHasFeature( state.mAdapter.Get(), bc7 );
-        if ( state.mTakesBc7 )
-        {
-            descriptor.requiredFeatureCount = 1;
-            descriptor.requiredFeatures = &bc7;
-        }
+        const auto take = [&]( WGPUFeatureName feature ) {
+            const bool there = wgpuAdapterHasFeature( state.mAdapter.Get(), feature );
+            if ( there )
+                state.mFeatures.push_back( feature );
+            return there;
+        };
+        state.mTakesBc7 = state.mCompressedTextures and take( WGPUFeatureName_TextureCompressionBC );
+        state.mHasClock = take( WGPUFeatureName_TimestampQuery );
+        descriptor.requiredFeatureCount = state.mFeatures.size();
+        descriptor.requiredFeatures = state.mFeatures.data();
         descriptor.uncapturedErrorCallbackInfo.callback = &OnUncapturedError;
         descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
         descriptor.deviceLostCallbackInfo.callback = &OnDeviceLost;
@@ -367,6 +373,7 @@ opt<expected<Scope<Gpu>, string>> GpuStartup::TryFinish()
     Scope<Gpu> gpu( new Gpu() );
     gpu->mDescription = DescribeAdapter( state.mAdapter.Get() );
     gpu->mTakesBc7 = state.mTakesBc7;
+    gpu->mHasClock = state.mHasClock;
     gpu->mQueue = GpuQueueHandle( wgpuDeviceGetQueue( state.mDevice.Get() ) );
     if ( state.mSurface )
     {
@@ -486,9 +493,31 @@ expected<void, string> Gpu::TryCheckNow( const function<void()>& make )
 void Gpu::Submit( const GpuCommandEncoderHandle& encoder )
 {
     BUBBLE_PROFILE_ZONE_NAMED( "Gpu: submit" );
+    if ( mTimings )
+        mTimings->Resolve( encoder.Get() );
     const GpuCommandBufferHandle commands( wgpuCommandEncoderFinish( encoder.Get(), nullptr ) );
     const WGPUCommandBuffer submitted = commands.Get();
     wgpuQueueSubmit( mQueue.Get(), 1, &submitted );
+    if ( mTimings )
+        mTimings->Read();
+}
+
+bool Gpu::StartTimings()
+{
+    if ( not mHasClock )
+        return false;
+    mTimings = CreateScope<GpuTimings>( mDevice.Get(), mQueue.Get() );
+    return true;
+}
+
+OptRef<const GpuTimings> Gpu::TryTimings() const
+{
+    return mTimings ? OptRef<const GpuTimings>( *mTimings ) : nullopt;
+}
+
+const WGPUPassTimestampWrites* Gpu::TimePass( string_view label )
+{
+    return mTimings ? mTimings->Pass( label ) : nullptr;
 }
 
 void Gpu::Clear( WGPUTextureView target, Color color )

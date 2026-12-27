@@ -34,7 +34,7 @@ private:
 
     struct Zone
     {
-        string_view mName;
+        string mName;
         u32 mParent = 0;
         vector<u32> mInside;
         Clock::duration mTime{};
@@ -53,7 +53,7 @@ private:
 };
 
 // A zone: what the macros of profile.hpp put in a scope. Next to nothing while
-// no one adds up. `name` outlives everything, as a literal does.
+// no one adds up.
 class ZoneTimer
 {
 public:

@@ -420,7 +420,11 @@ expected<void, string> GamePlayer::TryPlay( const PlayOptions& options, function
         else if ( mFramesDrawn > 0 )
             shown += elapsed;
         if ( options.mTimings and not timingsMaybe and mFramesDrawn >= cWarm and shown >= cWarmSeconds )
+        {
             timingsMaybe.emplace();
+            if ( not mGpu->StartTimings() )
+                LogWarning( "this GPU has no clock: its passes are not timed" );
+        }
         if ( beforeFrame )
             beforeFrame( elapsed );
         return Frame( elapsed ) and not( options.mFramesMaybe and mFramesDrawn >= *options.mFramesMaybe );
@@ -428,7 +432,11 @@ expected<void, string> GamePlayer::TryPlay( const PlayOptions& options, function
     if ( not mError.empty() )
         return unexpected( mError );
     if ( timingsMaybe )
+    {
         LogInfo( "{}", timingsMaybe->Describe() );
+        if ( const auto gpuMaybe = mGpu->TryTimings() )
+            LogInfo( "{}", gpuMaybe->Describe() );
+    }
     if ( options.mScreenshot.empty() )
         return {};
     const auto pictureMaybe = TryScreenshot();

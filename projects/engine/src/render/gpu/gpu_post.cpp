@@ -133,6 +133,7 @@ void GpuPost::Prepare( WGPUCommandEncoder encoder,
         descriptor.label = ToGpuString( label );
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
+        descriptor.timestampWrites = mGpu.TimePass( label );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
         wgpuRenderPassEncoderSetPipeline( pass.Get(), pipeline );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, from.Get(), 0, nullptr );

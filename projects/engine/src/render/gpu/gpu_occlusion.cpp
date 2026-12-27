@@ -107,6 +107,7 @@ GpuRenderPassHandle GpuOcclusion::BeginDepth( WGPUCommandEncoder encoder, const 
     WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
     descriptor.label = ToGpuString( "depth first" );
     descriptor.depthStencilAttachment = &depth;
+    descriptor.timestampWrites = mGpu.TimePass( "depth first" );
     return GpuRenderPassHandle( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
 }
 
@@ -135,6 +136,7 @@ void GpuOcclusion::Draw( WGPUCommandEncoder encoder,
         descriptor.label = ToGpuString( "occlusion" );
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
+        descriptor.timestampWrites = mGpu.TimePass( "occlusion" );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
         wgpuRenderPassEncoderSetPipeline( pass.Get(), pipeline.Get() );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, group.Get(), 0, nullptr );

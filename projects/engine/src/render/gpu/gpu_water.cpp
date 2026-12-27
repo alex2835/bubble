@@ -225,6 +225,7 @@ void GpuWater::Copy( WGPUCommandEncoder encoder,
     descriptor.label = ToGpuString( "behind water" );
     descriptor.colorAttachmentCount = 1;
     descriptor.colorAttachments = &color;
+    descriptor.timestampWrites = mGpu.TimePass( "behind water" );
     const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
     wgpuRenderPassEncoderSetPipeline( pass.Get(), mCopyPipeline.Get() );
     wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, group.Get(), 0, nullptr );

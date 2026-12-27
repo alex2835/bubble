@@ -575,6 +575,7 @@ void Renderer::EncodePick( RenderView& view, WGPUCommandEncoder encoder, ivec2 s
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
         descriptor.depthStencilAttachment = &depth;
+        descriptor.timestampWrites = mGpu.TimePass( "pick" );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
         // The one pixel asked for is all that is shaded.
         wgpuRenderPassEncoderSetScissorRect( pass.Get(), static_cast<u32>( pixel.x ), static_cast<u32>( pixel.y ), 1,
@@ -1506,6 +1507,7 @@ void Renderer::Draw( RenderView& view,
         WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         descriptor.label = ToGpuString( "shadow" );
         descriptor.depthStencilAttachment = &depth;
+        descriptor.timestampWrites = mGpu.TimePass( "shadow" );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
         const u32 offset = static_cast<u32>( shadow * cUniformStride );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, mShadowFrameGroup.Get(), 1, &offset );
@@ -1555,6 +1557,7 @@ void Renderer::Draw( RenderView& view,
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
         descriptor.depthStencilAttachment = &depth;
+        descriptor.timestampWrites = mGpu.TimePass( "surfaces" );
         GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
         if ( not view.mBackgroundMaybe )
             mSky->Draw( pass.Get(), view.mSkyLight );
@@ -1583,6 +1586,7 @@ void Renderer::Draw( RenderView& view,
             depth.depthStoreOp = WGPUStoreOp_Undefined;
             depth.depthReadOnly = true;
             descriptor.label = ToGpuString( "surfaces over what is behind" );
+            descriptor.timestampWrites = mGpu.TimePass( "surfaces over what is behind" );
             pass = GpuRenderPassHandle( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
             setGroups();
             if ( water )
@@ -1618,6 +1622,7 @@ void Renderer::Draw( RenderView& view,
         descriptor.label = ToGpuString( "tonemap" );
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
+        descriptor.timestampWrites = mGpu.TimePass( "tonemap" );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder.Get(), &descriptor ) );
         mPost->Draw( pass.Get(), view.mPost, target.mFormat );
         if ( not mOutlined.empty() )

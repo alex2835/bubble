@@ -66,7 +66,7 @@ deps/wgsl_reflect/            our own reflection of WGSL source: structs laid ou
 projects/engine/include/bubble/
     types/                    aliases (std, glm; matrix.hpp for mat4/quat), Handle/SlotMap, OptRef
     core/                     log, profile, zone_timings (the profiler's zones added up in the program, a tree by the frame:
-                              --timings), utf8, AssetPath, process, Name, Text, Color, Random (PCG32), Jobs (the
+                              --timings; a script's by its file), utf8, AssetPath, process, Name, Text, Color, Random (PCG32), Jobs (the
                               process's one pool on enkiTS: ParallelFor, Background, RunOnMain; the web and Jobs( 1 ):
                               the main thread alone)
     assets/                   AssetId (random, 32 hex), AssetCatalog (id <-> path), AssetRegistry (entries by id
@@ -181,7 +181,8 @@ projects/engine/include/bubble/
     render/gpu/               Gpu (WebGPU's device: wgpu-native on the desktop, emdawnwebgpu on the web; Start ->
                               GpuStartup::TryFinish each frame, since a browser answers between frames; TryStartNow
                               for tests; Check/TryCheckNow - validation errors caught, WGSL's with their lines;
-                              Submit, Clear, TryReadRgba8), gpu_binding (bind group layouts and groups an entry at a
+                              Submit, Clear, TryReadRgba8; StartTimings: GpuTimings, the milliseconds of each pass by its
+                              label - a pass begun with TimePass( label ) -, --timings' second table), gpu_binding (bind group layouts and groups an entry at a
                               time), GpuSurface (the window's swap chain, sRGB views,
                               Resize/TryAcquire/Present), GpuHandle (WGPU objects owned; aliases ...Handle),
                               GpuBuffer, GpuTexture (a texture and its view; from a TextureAsset with its mips - BC7 as it is, or unpacked

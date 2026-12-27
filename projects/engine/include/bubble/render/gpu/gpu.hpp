@@ -2,6 +2,7 @@
 #include "bubble/core/color.hpp"
 #include "bubble/platform/window.hpp"
 #include "bubble/render/gpu/gpu_handle.hpp"
+#include "bubble/render/gpu/gpu_timings.hpp"
 #include "bubble/types/containers.hpp"
 #include "bubble/types/function.hpp"
 #include "bubble/types/opt_ref.hpp"
@@ -146,6 +147,13 @@ public:
     expected<void, string> TryCheckNow( const function<void()>& make );
 #endif
 
+    // Times the passes from here on, each by its label; false when the GPU
+    // has no clock to ask.
+    bool StartTimings();
+    OptRef<const GpuTimings> TryTimings() const;
+    // For a pass's descriptor: null, as the descriptor has it, while nothing
+    // is timed.
+    const WGPUPassTimestampWrites* TimePass( string_view label );
     // Finishes the encoder's commands and hands them to the queue.
     void Submit( const GpuCommandEncoderHandle& encoder );
     // Fills `target` with one color, as picked: in sRGB, which an sRGB target
@@ -171,6 +179,8 @@ private:
     GpuQueueHandle mQueue;
     string mDescription;
     bool mTakesBc7 = false;
+    bool mHasClock = false;
+    Scope<GpuTimings> mTimings;
     // Last, so it goes first: before the device and the instance it is of.
     opt<GpuSurface> mSurface;
 };

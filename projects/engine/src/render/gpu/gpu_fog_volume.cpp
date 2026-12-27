@@ -85,6 +85,7 @@ void GpuFogVolume::Draw( WGPUCommandEncoder encoder,
         AsBytes( Uniforms{ .mScreenToDirection = screenToDirection, .mLampGlow = lampGlow, .mPadding = {} } ) );
     WGPUComputePassDescriptor descriptor = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     descriptor.label = ToGpuString( "fog volume" );
+    descriptor.timestampWrites = mGpu.TimePass( "fog volume" );
     const GpuComputePassHandle pass( wgpuCommandEncoderBeginComputePass( encoder, &descriptor ) );
     wgpuComputePassEncoderSetPipeline( pass.Get(), mPipeline.Get() );
     wgpuComputePassEncoderSetBindGroup( pass.Get(), 0, frame, 0, nullptr );

@@ -184,6 +184,7 @@ void GpuGrass::DrawGround( WGPUCommandEncoder encoder,
     WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
     descriptor.label = ToGpuString( "grass ground" );
     descriptor.depthStencilAttachment = &depth;
+    descriptor.timestampWrites = mGpu.TimePass( "grass ground" );
     const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
     wgpuRenderPassEncoderSetPipeline( pass.Get(), mGroundPipeline.Get() );
     wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, group.Get(), 0, nullptr );

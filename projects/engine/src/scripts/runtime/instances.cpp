@@ -1,4 +1,5 @@
 #include "bubble/core/log.hpp"
+#include "bubble/core/profile.hpp"
 #include "bubble/scripts/script_runtime.hpp"
 #include "bubble/types/algorithm.hpp"
 #include "bubble/types/format.hpp"
@@ -191,6 +192,7 @@ bool ScriptRuntime::CallWith( ScriptInstanceHandle instanceHandle, u32 callback,
 
     expected<LuaValue, ScriptError> calledMaybe;
     {
+        BUBBLE_PROFILE_ZONE_TEXT( mScripts.TryGet( instanceMaybe->mScriptHandle )->mPath );
         const CurrentScope scope( *this, instanceHandle );
         calledMaybe = fn( self, args );
     }

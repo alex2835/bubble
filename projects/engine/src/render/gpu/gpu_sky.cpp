@@ -271,6 +271,7 @@ void GpuSky::BakeAir( WGPUCommandEncoder encoder, RenderView::SkyLight& light, f
         descriptor.label = ToGpuString( "air" );
         descriptor.colorAttachmentCount = 1;
         descriptor.colorAttachments = &color;
+        descriptor.timestampWrites = mGpu.TimePass( "air" );
         const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
         wgpuRenderPassEncoderSetPipeline( pass.Get(), pipeline.Get() );
         wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, group.Get(), 0, nullptr );
@@ -303,6 +304,7 @@ void GpuSky::Bake( WGPUCommandEncoder encoder, RenderView::SkyLight& light )
             descriptor.label = ToGpuString( "sky light" );
             descriptor.colorAttachmentCount = 1;
             descriptor.colorAttachments = &color;
+            descriptor.timestampWrites = mGpu.TimePass( "sky light" );
             const GpuRenderPassHandle pass( wgpuCommandEncoderBeginRenderPass( encoder, &descriptor ) );
             wgpuRenderPassEncoderSetPipeline( pass.Get(), pipeline );
             wgpuRenderPassEncoderSetBindGroup( pass.Get(), 0, light.mSkyGroup.Get(), 0, nullptr );

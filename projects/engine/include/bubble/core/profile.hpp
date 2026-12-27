@@ -8,6 +8,7 @@
 //   {
 //       BUBBLE_PROFILE_ZONE();                    // named after the function
 //       { BUBBLE_PROFILE_ZONE_NAMED( "physics" ); ... }
+//       { BUBBLE_PROFILE_ZONE_TEXT( path ); ... }  // named as it runs
 //       BUBBLE_PROFILE_PLOT( "draw calls", n );
 //       BUBBLE_PROFILE_FRAME();                   // once per frame
 //   }
@@ -28,6 +29,10 @@
 #define BUBBLE_PROFILE_ZONE_NAMED( name )                                                                              \
     ZoneScopedN( name );                                                                                               \
     BUBBLE_ZONE_TIMER( name )
+#define BUBBLE_PROFILE_ZONE_TEXT( text )                                                                               \
+    ZoneScoped;                                                                                                        \
+    ZoneName( ( text ).data(), ( text ).size() );                                                                      \
+    BUBBLE_ZONE_TIMER( text )
 #define BUBBLE_PROFILE_FRAME() FrameMark
 #define BUBBLE_PROFILE_PLOT( name, value ) TracyPlot( name, value )
 // A line on the timeline; `text` is copied.
@@ -38,6 +43,7 @@
 
 #define BUBBLE_PROFILE_ZONE() BUBBLE_ZONE_TIMER( __func__ )
 #define BUBBLE_PROFILE_ZONE_NAMED( name ) BUBBLE_ZONE_TIMER( name )
+#define BUBBLE_PROFILE_ZONE_TEXT( text ) BUBBLE_ZONE_TIMER( text )
 #define BUBBLE_PROFILE_FRAME() static_cast<void>( 0 )
 #define BUBBLE_PROFILE_PLOT( name, value ) static_cast<void>( 0 )
 #define BUBBLE_PROFILE_MESSAGE( text, size ) static_cast<void>( 0 )

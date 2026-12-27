@@ -39,6 +39,10 @@ inline void GpuRelease( WGPUBuffer handle )
 {
     wgpuBufferRelease( handle );
 }
+inline void GpuRelease( WGPUQuerySet handle )
+{
+    wgpuQuerySetRelease( handle );
+}
 inline void GpuRelease( WGPUCommandEncoder handle )
 {
     wgpuCommandEncoderRelease( handle );
@@ -129,6 +133,7 @@ using GpuSurfaceHandle = GpuHandle<WGPUSurface>;
 using GpuTextureHandle = GpuHandle<WGPUTexture>;
 using GpuTextureViewHandle = GpuHandle<WGPUTextureView>;
 using GpuBufferHandle = GpuHandle<WGPUBuffer>;
+using GpuQuerySetHandle = GpuHandle<WGPUQuerySet>;
 using GpuCommandEncoderHandle = GpuHandle<WGPUCommandEncoder>;
 using GpuCommandBufferHandle = GpuHandle<WGPUCommandBuffer>;
 using GpuRenderPassHandle = GpuHandle<WGPURenderPassEncoder>;

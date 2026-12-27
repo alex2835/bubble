@@ -1,3 +1,4 @@
+#include "bubble/core/profile.hpp"
 #include "bubble/scripts/script_runtime.hpp"
 
 // Events between instances: on( event, fn ) and emit( event, ... ).
@@ -17,6 +18,8 @@ void ScriptRuntime::EmitWith( string_view event, const LuaRest& args )
             continue;
         expected<LuaValue, ScriptError> calledMaybe;
         {
+            BUBBLE_PROFILE_ZONE_TEXT(
+                mScripts.TryGet( mInstances.TryGet( subscriber.mInstanceHandle )->mScriptHandle )->mPath );
             const CurrentScope scope( *this, subscriber.mInstanceHandle );
             calledMaybe = subscriber.mFunction( Self( subscriber.mInstanceHandle ), args );
         }
