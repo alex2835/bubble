@@ -116,14 +116,19 @@ fn light_in_air( world: vec3f ) -> vec3f
     let above = textureSampleLevel( sky_diffuse, sky_sampler, vec3f( 0.0, 1.0, 0.0 ), 0.0 ).rgb;
     let below = textureSampleLevel( sky_diffuse, sky_sampler, vec3f( 0.0, -1.0, 0.0 ), 0.0 ).rgb;
     var light = ( above + below ) * 0.5 * frame.sky_light * zones.w + zones.rgb;
-    for ( var i = 0u; i < frame.light_count; i++ )
+    let first_light = lights_from( world );
+    for ( var word = 0u; word < frame.light_words; word++ )
     {
-        let reaching = light_reaching( lights[i], world );
-        if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+        for ( var left = light_bits[first_light + word]; left != 0u; left &= left - 1u )
         {
-            continue;
+            let i = word * 32u + firstTrailingBit( left );
+            let reaching = light_reaching( lights[i], world );
+            if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+            {
+                continue;
+            }
+            light += reaching.radiance * light_through( lights[i], world, vec3f( 0.0 ) ) * 0.5 / pi;
         }
-        light += reaching.radiance * light_through( lights[i], world, vec3f( 0.0 ) ) * 0.5 / pi;
     }
     return light;
 }

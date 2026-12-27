@@ -3,6 +3,7 @@
 #include "bubble/render/gpu/gpu_assets.hpp"
 #include "bubble/render/gpu/gpu_buffer.hpp"
 #include "bubble/render/gpu/gpu_texture.hpp"
+#include "bubble/render/light_grid.hpp"
 #include "bubble/render/render_scene.hpp"
 #include "bubble/ui/ui.hpp"
 
@@ -464,6 +465,7 @@ private:
     GpuBuffer mShadowFrame;
     GpuBuffer mShadowViews;
     GpuBuffer mLights;
+    GpuBuffer mLightBits;
     GpuBuffer mObjects;
     GpuBuffer mSkins;
     GpuBuffer mSkyZones;
@@ -494,6 +496,7 @@ private:
     vector<ObjectData> mObjectData;
     vector<mat4> mSkinData;
     vector<LightData> mLightData;
+    LightGrid mLightGrid;
     vector<SkyZoneData> mSkyZoneData;
     vector<DecalData> mDecalData;
     vector<DecalDraw> mDecalDraws;

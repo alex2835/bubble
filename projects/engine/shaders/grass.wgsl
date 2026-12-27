@@ -231,27 +231,32 @@ fn fs_blade( in: Blade ) -> @location( 0 ) vec4f
     let around = textureSampleLevel( sky_diffuse, sky_sampler, n, 0.0 ).rgb * frame.sky_light * zones.w + zones.rgb;
     var color = around * albedo * open;
     let n_dot_v = max( dot( n, v ), 1e-3 );
-    for ( var i = 0u; i < frame.light_count; i++ )
+    let first_light = lights_from( in.world );
+    for ( var word = 0u; word < frame.light_words; word++ )
     {
-        let light = lights[i];
-        let reaching = light_reaching( light, in.world );
-        if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+        for ( var left = light_bits[first_light + word]; left != 0u; left &= left - 1u )
         {
-            continue;
+            let i = word * 32u + firstTrailingBit( left );
+            let light = lights[i];
+            let reaching = light_reaching( light, in.world );
+            if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+            {
+                continue;
+            }
+            let l = reaching.direction;
+            let n_dot_l = dot( n, l );
+            let facing = saturate( ( n_dot_l + 0.25 ) / 1.25 );
+            // What comes through a blade to who looks at the light, yellower.
+            let through = pow( saturate( dot( -v, l ) ), 4.0 ) * 0.9 * t;
+            let h = normalize( l + v );
+            const roughness = 0.5;
+            let shine = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
+                        visibility_smith( n_dot_v, max( n_dot_l, 0.0 ), roughness ) *
+                        fresnel_schlick( saturate( dot( v, h ) ), vec3f( 0.04 ) ).x * max( n_dot_l, 0.0 ) * t *
+                        ( 0.25 + 0.5 * in.shade.y ) * ( 1.0 - far_off );
+            color += ( albedo * ( facing + through * vec3f( 1.25, 1.15, 0.45 ) ) / pi * open + vec3f( shine ) ) *
+                     reaching.radiance * light_through( light, in.world, up );
         }
-        let l = reaching.direction;
-        let n_dot_l = dot( n, l );
-        let facing = saturate( ( n_dot_l + 0.25 ) / 1.25 );
-        // What comes through a blade to who looks at the light, yellower.
-        let through = pow( saturate( dot( -v, l ) ), 4.0 ) * 0.9 * t;
-        let h = normalize( l + v );
-        const roughness = 0.5;
-        let shine = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
-                    visibility_smith( n_dot_v, max( n_dot_l, 0.0 ), roughness ) *
-                    fresnel_schlick( saturate( dot( v, h ) ), vec3f( 0.04 ) ).x * max( n_dot_l, 0.0 ) * t *
-                    ( 0.25 + 0.5 * in.shade.y ) * ( 1.0 - far_off );
-        color += ( albedo * ( facing + through * vec3f( 1.25, 1.15, 0.45 ) ) / pi * open + vec3f( shine ) ) *
-                 reaching.radiance * light_through( light, in.world, up );
     }
     let fogged = fog_to( in.world );
     return vec4f( color * ( 1.0 - fogged.w ) + fogged.rgb, 1.0 );

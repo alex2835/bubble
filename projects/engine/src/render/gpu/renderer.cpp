@@ -58,10 +58,13 @@ struct Renderer::FrameUniforms
     f32 mSkyLight = 1;
     u32 mSkyZoneCount = 0;
     u32 mOccluded = 0;
+    u32 mLightWords = 0;
+    f32 mLightSlices = 1;
+    array<u32, 2> mPadding{};
     FogData mFog;
 };
-static_assert( sizeof( Renderer::FrameUniforms ) == 192 );
-static_assert( offsetof( Renderer::FrameUniforms, mFog ) == 128 );
+static_assert( sizeof( Renderer::FrameUniforms ) == 208 );
+static_assert( offsetof( Renderer::FrameUniforms, mFog ) == 144 );
 static_assert( offsetof( Renderer::FrameUniforms, mCameraPosition ) == 96 );
 static_assert( offsetof( Renderer::FrameUniforms, mTime ) == 112 );
 
@@ -303,6 +306,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
         BufferEntry( 8, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
         VolumeEntry( 9 ),
         SamplerEntry( 10, WGPUSamplerBindingType_Filtering ),
+        BufferEntry( 11, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage ),
     };
     // The fog's light is worked out of the same (gpu_fog_volume).
     for ( WGPUBindGroupLayoutEntry& entry : frame )
@@ -443,6 +447,7 @@ Renderer::Renderer( Gpu& gpu, AssetRegistry& assets, RendererOptions options )
     mFrame = GpuBuffer( gpu, WGPUBufferUsage_Uniform, sizeof( FrameUniforms ), "frame" );
     // Room for one of each: a storage binding is never empty.
     Fit( mLights, sizeof( LightData ), "lights" );
+    Fit( mLightBits, sizeof( u32 ), "light grid" );
     Fit( mObjects, sizeof( ObjectData ), "objects" );
     Fit( mSkins, sizeof( mat4 ), "skins" );
     Fit( mSkyZones, sizeof( SkyZoneData ), "sky zones" );
@@ -622,6 +627,7 @@ void Renderer::MakeBindGroups()
                                       TextureBinding( 6, mShadowMaps[1].mTexture.View() ),
                                       TextureBinding( 7, mShadowMaps[2].mTexture.View() ),
                                       BufferBinding( 8, mDecals ),
+                                      BufferBinding( 11, mLightBits ),
                                       SamplerBinding( 10, mFogVolume->Sampler() ),
                                       TextureBinding( 9, mFogVolume->View() ) };
     mFrameGroup = CreateGroup( mGpu, "frame", mFrameLayout.Get(), frame );
@@ -1239,6 +1245,8 @@ void Renderer::Draw( RenderView& view,
     const auto shown = ranges::find( scene.mLights, RenderLightKind::Directional, &RenderLight::mKind );
     const OptRef<const RenderLight> sunMaybe =
         shown == scene.mLights.end() ? OptRef<const RenderLight>() : OptRef<const RenderLight>( *shown );
+    MakeLightGrid( mLightGrid, scene.mLights, camera,
+                   static_cast<f32>( target.mSize.x ) / static_cast<f32>( target.mSize.y ) );
     FrameUniforms frame{ .mViewProjection = ViewProjection( camera, target.mSize ),
                          .mWind = ToWindData( scene.mWindMaybe ),
                          .mCameraPosition = eye,
@@ -1247,6 +1255,9 @@ void Renderer::Draw( RenderView& view,
                          .mSkyLight = sky.mLight,
                          .mSkyZoneCount = static_cast<u32>( mSkyZoneData.size() ),
                          .mOccluded = occluded ? 1u : 0u,
+                         .mLightWords = mLightGrid.mWords,
+                         .mLightSlices = mLightGrid.mSlicesPerDoubling,
+                         .mPadding = {},
                          .mFog = ToFogData( scene.mFogMaybe, sunMaybe ) };
     // Where nothing stands in its light's way, the sun's glow is right as it
     // is.
@@ -1397,6 +1408,7 @@ void Renderer::Draw( RenderView& view,
     }
 
     bool grown = Fit( mLights, max<u64>( mLightData.size(), 1 ) * sizeof( LightData ), "lights" );
+    grown = Fit( mLightBits, max<u64>( mLightGrid.mBits.size(), 1 ) * sizeof( u32 ), "light grid" ) or grown;
     grown = Fit( mObjects, max<u64>( mObjectData.size(), 1 ) * sizeof( ObjectData ), "objects" ) or grown;
     grown = Fit( mSkins, max<u64>( mSkinData.size(), 1 ) * sizeof( mat4 ), "skins" ) or grown;
     grown = Fit( mSkyZones, max<u64>( mSkyZoneData.size(), 1 ) * sizeof( SkyZoneData ), "sky zones" ) or grown;
@@ -1430,7 +1442,10 @@ void Renderer::Draw( RenderView& view,
     if ( not mShadowViewData.empty() )
         mShadowViews.Write( mGpu, 0, AsBytes( mShadowViewData ) );
     if ( not mLightData.empty() )
+    {
         mLights.Write( mGpu, 0, AsBytes( mLightData ) );
+        mLightBits.Write( mGpu, 0, AsBytes( mLightGrid.mBits ) );
+    }
     if ( not mObjectData.empty() )
         mObjects.Write( mGpu, 0, AsBytes( mObjectData ) );
     if ( not mSkinData.empty() )

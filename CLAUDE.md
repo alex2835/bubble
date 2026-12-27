@@ -209,7 +209,8 @@ projects/engine/include/bubble/
                               views - a matrix, a layer of its kind's map: the sun's, the spot lights', the point
                               lights' - a light has a run of: the first shadowed directional light its cascades, the
                               nearest lamps with shadows on one or six - ChooseShadows -, the maps grown as needed;
-                              PCF 3x3; surfaces drawn with 4 samples a pixel - RendererOptions::mSamples -, made one
+                              PCF 3x3; a pixel goes over the lights of its cell of the view alone - light_grid, lit.wgsl's
+                              lights_from: grass, water and particles too -; surfaces drawn with 4 samples a pixel - RendererOptions::mSamples -, made one
                               in src/render/gpu/gpu_post, a bright sample weighing less, then its bloom and
                               tonemapping; ambient occlusion
                               in src/render/gpu/gpu_occlusion: the opaque depth drawn first, a map at half the
@@ -266,7 +267,8 @@ projects/engine/include/bubble/
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut
                               into slices out to the light's shadow_distance, each view moved by whole texels -,
-                              SpotShadowView, PointShadowViews;
+                              SpotShadowView, PointShadowViews; light_grid: MakeLightGrid - what the camera sees cut into
+                              16x9x24 cells, a bit a light in each: which get to it, on the CPU each Draw, none left out;
                               material_layout: TryReflectMaterial - what a
                               material's WGSL declares, against the contract (group 2, one uniform struct, textures,
                               samplers, fn surface; @default and @color in a line's comment)

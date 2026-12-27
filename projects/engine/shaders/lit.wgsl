@@ -19,6 +19,10 @@ struct Frame
     sky_zone_count: u32,
     // 1 when sky_occlusion is this picture's.
     occluded: u32,
+    // Words of light_bits in a cell of the view: 32 lights in each.
+    light_words: u32,
+    // Slices of cells for each time the distance doubles.
+    light_slices: f32,
     // fog.wgsl's.
     fog: Fog,
 }
@@ -113,6 +117,8 @@ struct Decal
 // The light in the fog (fog_volume.wgsl).
 @group( 0 ) @binding( 9 ) var fog_volume: texture_3d<f32>;
 @group( 0 ) @binding( 10 ) var fog_sampler: sampler;
+// By cell of what the camera sees, a bit for each light that gets there.
+@group( 0 ) @binding( 11 ) var<storage, read> light_bits: array<u32>;
 @group( 1 ) @binding( 0 ) var<storage, read> objects: array<Object>;
 // Each skinned object's joints, a matrix each: the joint's pose times its
 // inverse bind, in the model's space.
@@ -476,6 +482,23 @@ fn light_reaching( light: Light, world: vec3f ) -> Reaching
     return Reaching( direction, radiance );
 }
 
+// The cells of light_bits: across the picture, and away from the eye
+// (light_grid.hpp).
+const light_tiles = vec2f( 16.0, 9.0 );
+const light_depths = 24.0;
+
+// Where a point's lights begin in light_bits: go over frame.light_words of
+// them, and over the bits of each.
+fn lights_from( world: vec3f ) -> u32
+{
+    let clip = frame.view_projection * vec4f( world, 1.0 );
+    let place = clip.xy / max( clip.w, 1e-4 ) * vec2f( 0.5, -0.5 ) + 0.5;
+    let tile = vec2u( clamp( place * light_tiles, vec2f( 0.0 ), light_tiles - 1.0 ) );
+    let depth = max( clip.w, 1.0 );
+    let slice = select( u32( min( 1.0 + log2( depth ) * frame.light_slices, light_depths - 1.0 ) ), 0u, clip.w < 1.0 );
+    return ( ( slice * u32( light_tiles.y ) + tile.y ) * u32( light_tiles.x ) + tile.x ) * frame.light_words;
+}
+
 // How much of it its shadow maps let through.
 fn light_through( light: Light, world: vec3f, normal: vec3f ) -> f32
 {
@@ -646,36 +669,41 @@ fn light_surface( shaded: SurfaceOutput, input: SurfaceInput, from_sky: f32 ) ->
                   ( reflected * sky_share + zones.rgb ) * reflected_share( f0, roughness, n_dot_v ) ) *
                     shaded.occlusion * from_sky +
                 shaded.emissive;
-    for ( var i = 0u; i < frame.light_count; i++ )
+    let first_light = lights_from( input.position );
+    for ( var word = 0u; word < frame.light_words; word++ )
     {
-        let light = lights[i];
-        let reaching = light_reaching( light, input.position );
-        let l = reaching.direction;
-        var radiance = reaching.radiance;
-        let n_dot_l = dot( n, l );
-        // Turned away, or out of its range or its cone: no need to look for a
-        // shadow.
-        if ( ( n_dot_l <= 0.0 && shaded.translucency <= 0.0 ) || all( radiance <= vec3f( 0.0 ) ) )
+        for ( var left = light_bits[first_light + word]; left != 0u; left &= left - 1u )
         {
-            continue;
+            let i = word * 32u + firstTrailingBit( left );
+            let light = lights[i];
+            let reaching = light_reaching( light, input.position );
+            let l = reaching.direction;
+            var radiance = reaching.radiance;
+            let n_dot_l = dot( n, l );
+            // Turned away, or out of its range or its cone: no need to look for a
+            // shadow.
+            if ( ( n_dot_l <= 0.0 && shaded.translucency <= 0.0 ) || all( radiance <= vec3f( 0.0 ) ) )
+            {
+                continue;
+            }
+            radiance *= light_through( light, input.position, input.normal );
+            if ( shaded.translucency > 0.0 )
+            {
+                // From behind, and more of it to who looks at the light.
+                let through = saturate( -n_dot_l ) * 0.7 + pow( saturate( dot( -v, l ) ), 4.0 ) * 0.5;
+                color += diffuse_color / pi * radiance * through * shaded.translucency;
+            }
+            if ( n_dot_l <= 0.0 )
+            {
+                continue;
+            }
+            let h = normalize( l + v );
+            let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );
+            let specular = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
+                           visibility_smith( n_dot_v, n_dot_l, roughness ) * fresnel;
+            let diffuse = ( 1.0 - fresnel ) * diffuse_color / pi;
+            color += ( diffuse + specular ) * radiance * n_dot_l;
         }
-        radiance *= light_through( light, input.position, input.normal );
-        if ( shaded.translucency > 0.0 )
-        {
-            // From behind, and more of it to who looks at the light.
-            let through = saturate( -n_dot_l ) * 0.7 + pow( saturate( dot( -v, l ) ), 4.0 ) * 0.5;
-            color += diffuse_color / pi * radiance * through * shaded.translucency;
-        }
-        if ( n_dot_l <= 0.0 )
-        {
-            continue;
-        }
-        let h = normalize( l + v );
-        let fresnel = fresnel_schlick( saturate( dot( v, h ) ), f0 );
-        let specular = distribution_ggx( saturate( dot( n, h ) ), roughness ) *
-                       visibility_smith( n_dot_v, n_dot_l, roughness ) * fresnel;
-        let diffuse = ( 1.0 - fresnel ) * diffuse_color / pi;
-        color += ( diffuse + specular ) * radiance * n_dot_l;
     }
     let fogged = fog_to( input.position );
     return color * ( 1.0 - fogged.w ) + fogged.rgb;

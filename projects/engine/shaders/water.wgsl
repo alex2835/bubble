@@ -455,39 +455,44 @@ fn fs_water( in: WaterPoint ) -> @location( 0 ) vec4f
     var in_water = around;
     // What ripples too fine to see do to the sun's reflection.
     let roughness = clamp( sqrt( 0.0016 + sqrt( ripples.lost ) * 0.35 ), 0.05, 0.6 );
-    for ( var i = 0u; i < frame.light_count; i++ )
+    let first_light = lights_from( in.world );
+    for ( var word = 0u; word < frame.light_words; word++ )
     {
-        let light = lights[i];
-        let reaching = light_reaching( light, in.world );
-        if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+        for ( var left = light_bits[first_light + word]; left != 0u; left &= left - 1u )
         {
-            continue;
+            let i = word * 32u + firstTrailingBit( left );
+            let light = lights[i];
+            let reaching = light_reaching( light, in.world );
+            if ( all( reaching.radiance <= vec3f( 0.0 ) ) )
+            {
+                continue;
+            }
+            let l = reaching.direction;
+            let n_dot_l = dot( n, l );
+            let up_dot_l = dot( up, l );
+            if ( up_dot_l <= 0.0 )
+            {
+                continue;
+            }
+            let radiance = reaching.radiance * light_through( light, in.world, up );
+            on_foam += radiance * up_dot_l / pi;
+            in_water += radiance * up_dot_l / pi;
+            if ( light.directional == 1u && above && down > 0.02 && down < 8.0 )
+            {
+                let sun_on = light_through( light, bottom, up );
+                let bright = water_caustics( bottom.xz + l.xz * down, water.wave_size ) * saturate( down * 3.0 );
+                behind *= 1.0 + bright * sun_on * up_dot_l * saturate( 1.0 - down / 8.0 ) *
+                              saturate( 1.0 - away / 60.0 );
+            }
+            if ( n_dot_l <= 0.0 )
+            {
+                continue;
+            }
+            let h = normalize( l + v );
+            glints += radiance * n_dot_l * distribution_ggx( saturate( dot( n, h ) ), roughness ) *
+                      visibility_smith( n_dot_v, n_dot_l, roughness ) *
+                      fresnel_schlick( saturate( dot( v, h ) ), vec3f( 0.02 ) );
         }
-        let l = reaching.direction;
-        let n_dot_l = dot( n, l );
-        let up_dot_l = dot( up, l );
-        if ( up_dot_l <= 0.0 )
-        {
-            continue;
-        }
-        let radiance = reaching.radiance * light_through( light, in.world, up );
-        on_foam += radiance * up_dot_l / pi;
-        in_water += radiance * up_dot_l / pi;
-        if ( light.directional == 1u && above && down > 0.02 && down < 8.0 )
-        {
-            let sun_on = light_through( light, bottom, up );
-            let bright = water_caustics( bottom.xz + l.xz * down, water.wave_size ) * saturate( down * 3.0 );
-            behind *= 1.0 + bright * sun_on * up_dot_l * saturate( 1.0 - down / 8.0 ) *
-                          saturate( 1.0 - away / 60.0 );
-        }
-        if ( n_dot_l <= 0.0 )
-        {
-            continue;
-        }
-        let h = normalize( l + v );
-        glints += radiance * n_dot_l * distribution_ggx( saturate( dot( n, h ) ), roughness ) *
-                  visibility_smith( n_dot_v, n_dot_l, roughness ) *
-                  fresnel_schlick( saturate( dot( v, h ) ), vec3f( 0.02 ) );
     }
     var color = behind * kept + water.color * in_water * own_share;
 
