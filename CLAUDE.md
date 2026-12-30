@@ -22,7 +22,7 @@ scripts are its own, the rest `tools/make_survival.py` writes, the level only wh
 with `anew` -, `arena` - a small arcade shooter of waves over an abyss, all of it about the
 kick; `tools/make_arena.py`, on make_survival.py's helpers, in the same way -, and `range` - a
 hall to tune how a shot feels: surfaces, things and people to shoot, a panel with the strength
-of each layer - lib/feel.luau -; `tools/make_range.py`, its second level of rooms that sound each their own way by `make_echo.py`, pictures and sounds by `range_art.py`, holes and stains worked out by `range_marks.py`, its recorded
+of each layer - lib/feel.luau -; `tools/make_range.py`, its second level of rooms that sound each their own way by `make_echo.py`, its third - a yard where they shoot back without an end - by `make_battle.py`, eight guns more than the first four, and those who shoot back with them, by `make_arsenal.py`, pictures and sounds by `range_art.py`, holes and stains worked out by `range_marks.py`, its recorded
 sounds by `range_recorded.py` -, and `deathmatch` - the range's guns over the network: a menu, bots, a yard;
 `tools/make_deathmatch.py`, on make_range.py's functions, in the same way -. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
