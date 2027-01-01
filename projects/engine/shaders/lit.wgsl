@@ -106,6 +106,8 @@ struct Decal
     from_way: vec3f,
     // The cosine of the most a surface may be turned from that.
     turned_cos: f32,
+    // Three numbers of its own for its material's surface().
+    custom: vec3f,
 }
 
 @group( 0 ) @binding( 0 ) var<uniform> frame: Frame;
@@ -150,6 +152,9 @@ struct SurfaceInput
     view: vec3f,
     // The world's time in seconds.
     time: f32,
+    // Of a decal, its decal.custom: three numbers that mean what the material
+    // says they do - how far a stain has spread, how dry it is. 0 on a model.
+    custom: vec3f,
 }
 
 // What a material's surface() says the point is.
@@ -208,7 +213,8 @@ fn perturb_normal( in: SurfaceInput, tangent_normal: vec3f ) -> vec3f
     {
         return n;
     }
-    let scale = inverseSqrt( longest );
+    // The screen's derivatives go down it, which turns both about.
+    let scale = inverseSqrt( longest ) * select( -1.0, 1.0, dot( dp1, dp2_across ) > 0.0 );
     return normalize( mat3x3f( tangent * scale, bitangent * scale, n ) * tangent_normal );
 }
 
@@ -884,7 +890,8 @@ fn decal_over( in: Varyings, front: bool, place: vec3f, normal: vec3f ) -> vec4f
     let there = ( decal.to_box * vec4f( place, 1.0 ) ).xyz;
     // The image's edge smoothed over a pixel, as a mesh's own is.
     let inside = ( 0.5 - abs( there.xy ) ) / max( fwidth( there.xy ), vec2f( 1e-6 ) ) + 0.5;
-    let input = input_at( in, front, saturate( vec2f( there.x + 0.5, 0.5 - there.y ) ) );
+    var input = input_at( in, front, saturate( vec2f( there.x + 0.5, 0.5 - there.y ) ) );
+    input.custom = decal.custom;
     var shaded = surface( input );
     shaded.albedo *= decal.tint.rgb;
 

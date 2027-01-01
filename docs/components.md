@@ -709,6 +709,7 @@ A material laid over the models in a box, looking down the entity's -Z: a stain,
 | `tint` | color | 1, 1, 1, 1 | Its colors are multiplied by it; its opacity fades it |
 | `angle` | angle | 70° | A surface turned from it by more has none of it: keeps it off the sides of what it lies on |
 | `order` | whole number | 0 | Of two in one place, the greater lies over the other |
+| `custom` | vector | 0, 0, 0 | Three numbers its material's own WGSL reads as in.custom: how far a stain has spread, how dry it is. The standard material has no use for them |
 
 ### grass
 

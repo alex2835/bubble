@@ -277,7 +277,7 @@ projects/engine/include/bubble/
                               the eye - impostors: heavy ones far off as pictures -; trunk: cylinders for the physics, boxes for the navmesh - ScatterWatch tells them), wind (WindAt: how it blows at a place; a
                               world's first: along its -Z over the ground, gusts in waves; RenderWind keeps how far
                               they have gone, by the frames' time, in the editor too), decal (a
-                              material laid over the opaque models in a box along its -Z - size, tint, angle, order -; skinned ones take only what hangs on their bones by
+                              material laid over the opaque models in a box along its -Z - size, tint, angle, order, custom: three numbers of its own for its material's WGSL, in.custom, how far a stain has spread -; skinned ones take only what hangs on their bones by
                               bone_attachment, laid on the skin as it was bound - RenderDecal::OnSkin -); model_ray: TryHitModel - what a ray meets of a model as last drawn, skinned: the point, the bone it is on; scripts' model:raycast -; RenderModule gathers them each frame into RenderScene (items,
                               lights, cameras, time, debug lines), a world's service; DebugDraw (a world's service:
                               lines, boxes, spheres, axes for one frame); shadow_views: CascadesOf - the camera's view cut

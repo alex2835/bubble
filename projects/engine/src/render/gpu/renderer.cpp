@@ -114,8 +114,11 @@ struct Renderer::DecalData
     vec4 mTint{ 1.0f };
     vec3 mFrom{ 0.0f };
     f32 mTurnedCos = 0;
+    vec3 mCustom{ 0.0f };
+    f32 mPadding = 0;
 };
-static_assert( sizeof( Renderer::DecalData ) == 96 );
+static_assert( offsetof( Renderer::DecalData, mCustom ) == 96 );
+static_assert( sizeof( Renderer::DecalData ) == 112 );
 
 struct Renderer::SkyZoneData
 {
@@ -1173,6 +1176,26 @@ void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const 
         for ( u32 at = 0; at < mItems.size(); ++at )
             if ( not mItems[at].mModel.RestSkin().empty() )
                 skins.emplace( static_cast<u32>( mItems[at].mSource.mEntity ), at );
+    // What a decal may lie on, each one's box beside it: hundreds of marks over hundreds of things
+    // are asked of it every frame, and the draws themselves are far apart in memory.
+    struct Under
+    {
+        vec3 mMin{ 0.0f };
+        u32 mDraw = 0;
+        vec3 mMax{ 0.0f };
+        u32 mItem = 0;
+    };
+    vector<Under> still;
+    vector<Under> skinned;
+    if ( not decals.empty() )
+        for ( u32 at = 0; at < mDraws.size(); ++at )
+        {
+            const DrawCall& draw = mDraws[at];
+            const Item& item = mItems[draw.mItem];
+            if ( not draw.mMaterial.mTransparent and not draw.mMaterial.mCutout and item.mSource.mTakesDecals )
+                ( draw.mSkinned ? skinned : still )
+                    .push_back( Under{ .mMin = item.mMin, .mDraw = at, .mMax = item.mMax, .mItem = draw.mItem } );
+        }
     const Frustum seen = FrustumOf( viewProjection );
     for ( const OptRef<const RenderDecal>& decal : decals )
     {
@@ -1232,30 +1255,27 @@ void Renderer::CollectDecals( RenderView& view, const RenderScene& scene, const 
             continue;
 
         const size_t before = mDecalDraws.size();
-        for ( size_t at = 0; at < mDraws.size(); ++at )
+        for ( const Under& under : wearerMaybe ? skinned : still )
         {
-            const DrawCall& draw = mDraws[at];
-            const Item& item = mItems[draw.mItem];
-            if ( draw.mMaterial.mTransparent or draw.mMaterial.mCutout or draw.mSkinned != wearerMaybe.has_value() or
-                 ( wearerMaybe and draw.mItem != *wearerMaybe ) or not item.mSource.mTakesDecals )
-                continue;
-            // A pose may take a skin out of its model's box.
-            if ( not wearerMaybe and
-                 ( glm::any( glm::greaterThan( item.mMin, high ) ) or glm::any( glm::lessThan( item.mMax, low ) ) ) )
+            // A pose may take a skin out of its model's box: of skins it is the one that wears it.
+            if ( wearerMaybe ? under.mItem != *wearerMaybe
+                             : under.mMin.x > high.x or under.mMin.y > high.y or under.mMin.z > high.z or
+                                   under.mMax.x < low.x or under.mMax.y < low.y or under.mMax.z < low.z )
                 continue;
             mDecalDraws.push_back( DecalDraw{ .mMaterial = *materialMaybe,
-                                              .mDraw = at,
+                                              .mDraw = under.mDraw,
                                               .mObject = static_cast<u32>( mObjectData.size() ),
                                               .mMin = ivec2( glm::floor( from ) ),
                                               .mMax = ivec2( glm::ceil( to ) ) } );
-            mObjectData.push_back( ObjectOf( draw ) );
+            mObjectData.push_back( ObjectOf( mDraws[under.mDraw] ) );
             mObjectData.back().mDecal = static_cast<u32>( mDecalData.size() );
         }
         if ( mDecalDraws.size() > before )
             mDecalData.push_back( DecalData{ .mToBox = glm::inverse( laid ),
                                              .mTint = decal->mTint,
                                              .mFrom = glm::normalize( vec3( decal->mWorld[2] ) ),
-                                             .mTurnedCos = cos( decal->mAngle ) } );
+                                             .mTurnedCos = cos( decal->mAngle ),
+                                             .mCustom = decal->mCustom } );
     }
     view.mStats.mDecalDrawCalls = static_cast<u32>( mDecalDraws.size() );
 }

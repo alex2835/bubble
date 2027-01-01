@@ -191,6 +191,9 @@ struct Decal
     f32 mAngle = 1.2217305f; // 70°
     // Of two in one place, the greater lies over.
     i32 mOrder = 0;
+    // For its material's own WGSL, in.custom there: what differs from decal to
+    // decal of one material and changes as it lies.
+    vec3 mCustom{ 0.0f };
 };
 
 // Grass over its entity's model, whatever that is: a field, a hill. Its
@@ -369,6 +372,7 @@ struct RenderDecal
     vec4 mTint{ 1.0f };
     f32 mAngle = 0;
     i32 mOrder = 0;
+    vec3 mCustom{ 0.0f };
 };
 
 // A model's grass as the renderer takes it. The model may be loading still.

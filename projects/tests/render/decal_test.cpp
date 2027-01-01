@@ -220,6 +220,73 @@ TEST_CASE( "Of two decals the greater order lies over, and a tint's opacity fade
     CHECK( Blue( Ground::At( f.Draw( world ), 0.0f, 0.0f ) ) );
 }
 
+TEST_CASE( "A decal's three numbers of its own are its material's in.custom, and 0 unless it has any" )
+{
+    Ground f;
+    // Light of its own, whatever falls on it: of each number a color.
+    const AssetId shader = f.Import( "shaders/numbers.wgsl", R"(
+fn surface( in: SurfaceInput ) -> SurfaceOutput
+{
+    var out = surface_defaults( in );
+    out.albedo = vec3f( 0.0 );
+    out.emissive = in.custom * 0.6;
+    return out;
+}
+)",
+                                     cShaderKind );
+    const AssetId numbers = f.ImportMaterial( "materials/numbers.mat",
+                                              format( R"({{ "shader": {{ "asset": "{}" }} }})", shader.ToString() ) );
+    const auto lay = [&]( string_view name, f32 x, vec3 custom ) {
+        return f.AddDecal( name, Decal{ .mMaterial = numbers, .mTint = {}, .mCustom = custom }, { x, 0.0f, 0.0f } );
+    };
+    const Entity changing = lay( "red", -1.5f, { 1.0f, 0.0f, 0.0f } );
+    lay( "blue", 0.0f, { 0.0f, 0.0f, 1.0f } );
+    lay( "none", 1.5f, vec3( 0.0f ) );
+    World world( f.mApp, std::move( f.mScene ) );
+    const vector<u8> pixels = f.Draw( world );
+    CHECK( Red( Ground::At( pixels, -1.5f, 0.0f ) ) );
+    CHECK( Blue( Ground::At( pixels, 0.0f, 0.0f ) ) );
+    // Black, but for the sky in it.
+    CHECK( glm::length( Ground::At( pixels, 1.5f, 0.0f ) ) < 0.3f );
+    // As it lies they change, and no more than that one's.
+    world.GetScene().Get<Decal>( changing ).mCustom = { 0.0f, 1.0f, 0.0f };
+    const vector<u8> later = f.Draw( world, 1 );
+    CHECK( Green( Ground::At( later, -1.5f, 0.0f ) ) );
+    CHECK( Blue( Ground::At( later, 0.0f, 0.0f ) ) );
+}
+
+TEST_CASE( "A normal map leans a surface as its image says: red along it, green up it" )
+{
+    Ground f;
+    // Green where it leans as asked. On the ground the image goes along X, and up it is away along -Z.
+    const AssetId shader = f.Import( "shaders/leans.wgsl", R"(
+fn surface( in: SurfaceInput ) -> SurfaceOutput
+{
+    var out = surface_defaults( in );
+    let leans = perturb_normal( in, normalize( vec3f( in.custom.xy, 1.0 ) ) );
+    let asked = normalize( vec3f( in.custom.x, 1.0, -in.custom.y ) );
+    out.albedo = vec3f( 0.0 );
+    out.emissive = select( vec3f( 0.6, 0.0, 0.0 ), vec3f( 0.0, 0.6, 0.0 ), dot( leans, asked ) > 0.99 );
+    return out;
+}
+)",
+                                     cShaderKind );
+    const AssetId leans = f.ImportMaterial( "materials/leans.mat",
+                                            format( R"({{ "shader": {{ "asset": "{}" }} }})", shader.ToString() ) );
+    const array<vec3, 4> ways{ vec3( 1.0f, 0.0f, 0.0f ), vec3( -1.0f, 0.0f, 0.0f ), vec3( 0.0f, 1.0f, 0.0f ),
+                               vec3( 0.0f, -1.0f, 0.0f ) };
+    for ( size_t way = 0; way < ways.size(); ++way )
+        f.AddDecal( format( "way_{}", way ), Decal{ .mMaterial = leans, .mTint = {}, .mCustom = ways[way] },
+                    { -2.25f + 1.5f * static_cast<f32>( way ), 0.0f, 0.0f } );
+    World world( f.mApp, std::move( f.mScene ) );
+    const vector<u8> pixels = f.Draw( world );
+    for ( size_t way = 0; way < ways.size(); ++way )
+    {
+        CAPTURE( way );
+        CHECK( Green( Ground::At( pixels, -2.25f + 1.5f * static_cast<f32>( way ), 0.0f ) ) );
+    }
+}
+
 TEST_CASE( "A decal is waited for as a mesh is, takes another material, and out of view costs nothing" )
 {
     Ground f;

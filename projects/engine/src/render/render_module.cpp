@@ -209,7 +209,8 @@ private:
                                                                           .mSize = decal.mSize,
                                                                           .mTint = ToLinear( decal.mTint ),
                                                                           .mAngle = decal.mAngle,
-                                                                          .mOrder = decal.mOrder } );
+                                                                          .mOrder = decal.mOrder,
+                                                                          .mCustom = decal.mCustom } );
             LayOnSkin( entity, laid );
         } );
         scene.ForEach<Water>( [&]( Entity entity, const Water& water ) {
@@ -801,7 +802,11 @@ ModuleType RenderModule( AssetRegistry& assets )
                                               .mTooltip = "A surface turned from it by more has none of it: keeps it "
                                                           "off the sides of what it lies on" } )
                     .Field<&Decal::mOrder>( "order",
-                                            { .mTooltip = "Of two in one place, the greater lies over the other" } );
+                                            { .mTooltip = "Of two in one place, the greater lies over the other" } )
+                    .Field<&Decal::mCustom>(
+                        "custom", { .mTooltip = "Three numbers its material's own WGSL reads as in.custom: how far a "
+                                                "stain has spread, how dry it is. The standard material has no use "
+                                                "for them" } );
                 reflection.Type<Grass>( "grass" )
                     .Note( "Grass over the entity's own model, whatever its shape: a field, hills. Drawn by the GPU "
                            "alone, with no model of its own; the level's wind moves it" )
