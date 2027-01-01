@@ -91,6 +91,11 @@ struct ModelAsset
 struct SkinPose
 {
     vector<mat4> mMatrices;
+    // The pose before this one, and the seconds from it to this: how the
+    // joints go, for a ragdoll that falls on from there. No seconds where
+    // there is but one pose.
+    vector<mat4> mBefore = {};
+    f32 mSpan = 0;
 };
 
 // Where a ragdoll's bones have an entity's model this frame: each joint in

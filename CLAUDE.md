@@ -22,7 +22,7 @@ scripts are its own, the rest `tools/make_survival.py` writes, the level only wh
 with `anew` -, `arena` - a small arcade shooter of waves over an abyss, all of it about the
 kick; `tools/make_arena.py`, on make_survival.py's helpers, in the same way -, and `range` - a
 hall to tune how a shot feels: surfaces, things and people to shoot, a panel with the strength
-of each layer - lib/feel.luau -; `tools/make_range.py`, its second level of rooms that sound each their own way by `make_echo.py`, its third - a yard where they shoot back without an end - by `make_battle.py`, eight guns more than the first four, and those who shoot back with them, by `make_arsenal.py`, pictures and sounds by `range_art.py`, holes and stains worked out by `range_marks.py`, its recorded
+of each layer - lib/feel.luau -; `tools/make_range.py`, its second level of rooms that sound each their own way by `make_echo.py`, its third - a yard where they shoot back without an end - by `make_battle.py`, eight guns more than the first four, and those who shoot back with them, by `make_arsenal.py`, its job - guns on their shelves, two to take along, and a motel to clear with two mates, gang against gang - by `make_motel.py`, its course - eleven obstacles over water, posts that turn and sweep off whoever is in the way, those who run beside the player, a cannon to be shot out of - by `make_course.py`, its bench for blood - samples on a ruler, tools and sliders whose numbers, lib/blood.luau, hold for every level - by `make_blood.py`, the blood itself by `blood_art.py`, pictures and sounds by `range_art.py`, holes and paint worked out by `range_marks.py`, its recorded
 sounds by `range_recorded.py` -, and `deathmatch` - the range's guns over the network: a menu, bots, a yard;
 `tools/make_deathmatch.py`, on make_range.py's functions, in the same way -. The old one, `E:\projects\bubble_sand_box`, is read only: its
 assets and scripts are copied and rewritten, never converted by code.
@@ -81,7 +81,7 @@ projects/engine/include/bubble/
                               TextureAsset (mip levels in RGBA8 or BC7, its bytes "BTEX", ToRgba8, RegisterTextureLoader), ModelAsset
                               (meshes: vertices, a skin's joints and weights beside them, LOD levels sharing them,
                               the material each has of its own - mMaterialId, from the .import -, the box; the joints - name, rest, inverse bind -; "BMDL", RegisterModelLoader;
-                              SkinPose: a skinned model's matrices this frame, runtime; RagdollPose: its joints as its
+                              SkinPose: a skinned model's matrices this frame, and the frame's before - how its joints go -, runtime; RagdollPose: its joints as its
                               ragdoll lies, for the animator); FontAsset (an MSDF atlas -
                               a TextureAsset of data -, metrics, glyphs, kerning; "BFNT", RegisterFontLoader);
                               MakeBox/MakePlane/MakeSphere (models made in code); ShaderAsset (a material's WGSL),
@@ -152,7 +152,7 @@ projects/engine/include/bubble/
                               raycast, sphere_cast and overlap_sphere take layers to miss); ragdoll (physics_ragdoll: a skinned
                               model's bones as capsules - ModelJoint::mParent - held by a human's limits by Mixamo's bone names -
                               knees and elbows one-way hinges, facing from the toe - or swing/twist; on from the
-                              pose it had, RagdollPose and SkinPose written in Phase::Animation before the animator, push - at a point: the bones by it -, stiffness: how much it holds the pose it had, motors set while it lies too; position, velocity,
+                              pose it had, each bone as fast as it went in it, RagdollPose and SkinPose written in Phase::Animation before the animator, push - at a point: the bones by it -, stiffness: how much it holds the pose it had, motors set while it lies too; position, velocity,
                               facing_up to know when to get up; a character passes through the bones under it; let go, its entity
                               stands where the pelvis lies - on the ground under it, turned about the up: StandingPose -);
                               stepped in Phase::Physics - from 100 bodies awake on, by Jobs' pool through physics_jobs,

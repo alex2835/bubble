@@ -186,12 +186,13 @@ struct VehicleWheel
 };
 
 // A skinned model's bones as bodies. Off, its animator poses it; on, they
-// fall and tumble from the pose they had - a fall, a death -, and the model
-// is drawn as they lie, the entity itself staying where it is. Under a
-// character_controller they begin as fast as it goes, and it does not meet
-// them. A bone is a
-// capsule from its joint to the child joint that goes on its way; a bone
-// shorter than `min_bone` - a finger, a toe - rides on the one above. A bone
+// fall and tumble from the pose they had - a fall, a death -, each on the way
+// it was going in it: a leg goes on with its step, an arm with its swing. The
+// model is drawn as they lie, the entity itself staying where it is. Under a
+// character_controller they go as fast as it does besides, and it does not
+// meet them. A bone is a capsule from its joint to the child joint that goes
+// on its way; a bone shorter than `min_bone` - a finger, a toe - rides on the
+// one above, bent as it was. A bone
 // named as Mixamo names them - spine, neck, head, shoulder, arm, forearm,
 // hand, up leg, leg, foot - keeps a human's limits: the spine stiff, the head
 // turning only so far, a knee bending back and an elbow forward from

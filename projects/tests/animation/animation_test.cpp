@@ -227,6 +227,19 @@ TEST_CASE( "An animator plays its clip on its model's skeleton, the skin posed a
     f.Steps( world, 10 );
     CHECK( AngleZ( *animation.TryJoint( strip, "upper" ) ) ==
            doctest::Approx( glm::radians( 46.5f ) ).epsilon( 0.005 ) );
+
+    // The pose before stays beside it, with the time between them: how it
+    // goes. A frame that takes no time has no pose after another.
+    world.GetScene().Get<Animator>( strip ).mSpeed = 1;
+    world.Frame( 1.0 / 60 );
+    world.Frame( 1.0 / 60 );
+    const vector<mat4> shown = world.GetScene().Get<SkinPose>( strip ).mMatrices;
+    world.Frame( 1.0 / 60 );
+    world.Frame( 0.0 );
+    const SkinPose& next = world.GetScene().Get<SkinPose>( strip );
+    CHECK( ( next.mBefore == shown ) );
+    CHECK( ( next.mMatrices != shown ) );
+    CHECK( next.mSpan == doctest::Approx( 1.0f / 60 ).epsilon( 0.01 ) );
 }
 
 TEST_CASE( "A blend weighs its clips by a parameter a script sets, and a script hears the events passed" )

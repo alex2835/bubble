@@ -221,6 +221,57 @@ TEST_CASE( "A character falls on the way it went, through its own bones" )
     CHECK( glm::length( physics.TryRagdollLies( figure )->mVelocity ) < 0.5f );
 }
 
+TEST_CASE( "A limb goes on with the swing it had as the ragdoll came on, and a hand stays bent as it was" )
+{
+    PhysicsFixture f;
+    const ModelAsset model = Figure();
+    constexpr size_t cSpine = 1, cArm = 5, cHand = 7;
+    const vec3 up( 0.0f, 0.0f, 1.0f );
+    // The skin with the arm raised by `angle` at the shoulder, the hand bent
+    // at the wrist.
+    const auto posed = [&]( f32 angle ) {
+        vector<mat4> poses;
+        vector<mat4> skin;
+        for ( size_t j = 0; j < model.mJoints.size(); ++j )
+        {
+            const ModelJoint& joint = model.mJoints[j];
+            const auto parent = static_cast<size_t>( std::max( joint.mParent, 0 ) );
+            mat4 pose = joint.mParent < 0 ? joint.mRest
+                                          : poses[parent] * glm::inverse( model.mJoints[parent].mRest ) * joint.mRest;
+            if ( j == cArm )
+                pose *= glm::mat4_cast( glm::angleAxis( angle, up ) );
+            if ( j == cHand )
+                pose *= glm::mat4_cast( glm::angleAxis( 0.7f, vec3( 0.0f, 1.0f, 0.0f ) ) );
+            poses.push_back( pose );
+            skin.push_back( pose * joint.mInverseBind );
+        }
+        return skin;
+    };
+    // How far a joint is turned from another, a tenth of a second after.
+    const auto turned = [&]( f32 speed, size_t from, size_t to, vec3 axis ) {
+        Scene scene;
+        const Entity figure = Figure( f, scene, false );
+        scene.Add<SkinPose>(
+            figure,
+            SkinPose{ .mMatrices = posed( 0.2f ), .mBefore = posed( 0.2f - speed / 60.0f ), .mSpan = 1.0f / 60.0f } );
+        World world( f.mApp, std::move( scene ) );
+        SetActive( f, world, figure, true );
+        f.Steps( world, 6 );
+        world.Frame( 0.0 );
+        const SkinPose& skin = world.GetScene().Get<SkinPose>( figure );
+        const auto turn = [&]( size_t j ) {
+            return glm::quat_cast( mat3( skin.mMatrices[j] * glm::inverse( model.mJoints[j].mInverseBind ) ) );
+        };
+        const quat between = glm::inverse( turn( from ) ) * turn( to );
+        return 2.0f * std::atan2( glm::dot( vec3( between.x, between.y, between.z ), axis ), between.w );
+    };
+    CHECK( turned( 0.0f, cSpine, cArm, up ) == doctest::Approx( 0.2f ).epsilon( 0.1 ) );
+    // Four radians a second, some of it gone into the body it hangs on.
+    CHECK( turned( 4.0f, cSpine, cArm, up ) > 0.45f );
+    CHECK( turned( -4.0f, cSpine, cArm, up ) < -0.05f );
+    CHECK( turned( 4.0f, cHand - 1, cHand, vec3( 0.0f, 1.0f, 0.0f ) ) == doctest::Approx( 0.7f ).epsilon( 0.01 ) );
+}
+
 TEST_CASE( "A script pushes a ragdoll in the step it switches it on" )
 {
     PhysicsFixture f;

@@ -503,8 +503,10 @@ struct RagdollState
     vector<JPH::Ref<JPH::TwoBodyConstraint>> mJoints;
     // From the model's units to metres.
     f32 mScale = 1;
-    // The joints' poses, worked in each frame.
+    // The joints' poses, worked in each frame, and how each hung from its
+    // parent as it fell.
     vector<mat4> mPoses;
+    vector<mat4> mRiding;
     bool mSaid = false;
 };
 
@@ -1391,8 +1393,12 @@ private:
 
         // Each bone where its joint is posed now.
         const Pose placed = PoseOf( ComputeWorldMatrix( scene, entity ) );
-        const vector<mat4> poses = JointPoses( model, scene.TryGet<SkinPose>( entity ) );
-        // One who falls as he runs falls on the way he ran.
+        const auto skinMaybe = scene.TryGet<SkinPose>( entity );
+        const vector<mat4> poses = JointPoses( model, skinMaybe );
+        ragdoll.mRiding = FromParents( model, poses );
+        // One who falls as he runs falls on the way he ran, his legs in the
+        // middle of their step.
+        const vector<JointGoing> limbs = JointsGoing( model, skinMaybe, ragdoll.mScale );
         vec3 going( 0.0f );
         for ( Entity at = entity; scene.Alive( at ); at = ParentOf( scene, at ) )
             if ( const auto character = mCharacters.find( at ); character != mCharacters.end() )
@@ -1431,7 +1437,12 @@ private:
             body.mCollisionGroup =
                 JPH::CollisionGroup( mPairs, static_cast<JPH::uint32>( UserDataOf( entity ) ), bone + 1 );
             body.mFriction = 0.6f;
-            body.mLinearVelocity = ToJolt( going );
+            // Jolt's is the velocity of a body's middle, not of its joint.
+            const JointGoing& limb = limbs[made.mJoint];
+            const vec3 turning = placed.mRotation * limb.mTurning;
+            body.mLinearVelocity =
+                ToJolt( going + placed.mRotation * limb.mVelocity + glm::cross( turning, rotation * ( tip * 0.5f ) ) );
+            body.mAngularVelocity = ToJolt( turning );
             body.mLinearDamping = 0.05f;
             body.mAngularDamping = 0.3f;
             // A chain of joints kept within its limits as it lands takes more
@@ -1517,7 +1528,7 @@ private:
             }
             const auto skinMaybe = scene.TryGet<SkinPose>( entity );
             SkinPose& skin = skinMaybe ? *skinMaybe : scene.Add<SkinPose>( entity );
-            PoseSkin( model, ragdoll.mSkeleton, ragdoll.mPoses, skin );
+            PoseSkin( model, ragdoll.mSkeleton, ragdoll.mRiding, ragdoll.mPoses, skin );
             const auto lyingMaybe = scene.TryGet<RagdollPose>( entity );
             RagdollPose& lying = lyingMaybe ? *lyingMaybe : scene.Add<RagdollPose>( entity );
             lying.mPoses = ragdoll.mPoses;
@@ -2027,6 +2038,9 @@ private:
             mWaiting[entity] = std::move( modelRef );
             return opt<AssetRef<ModelAsset>>();
         }
+        // It waits no more: a part of a body, left there, would have it made
+        // again in every step.
+        mWaiting.erase( entity );
         if ( not modelRef.TryGet() )
             return unexpected( modelRef.Entry().Error() );
         return opt<AssetRef<ModelAsset>>( std::move( modelRef ) );

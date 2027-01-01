@@ -246,6 +246,9 @@ end
 `ragdoll` ставят на ту же сущность, где `model` со скелетом и `animator`. Тела
 для костей движок делает сам. Пока `ragdoll.active` выключен, работает
 анимация; как только включится, персонаж падает из той позы, в которой был.
+Руки и ноги при этом не замирают: каждая кость начинает с той скоростью, с какой
+двигалась в анимации, и бегущий падает посреди шага. Под `character_controller`
+к этому прибавляется скорость персонажа.
 
 ```luau
 local P = props { push = vector.create( 0, 60, -260 ) }
@@ -359,6 +362,50 @@ end
 
 Слабый удар ронять не должен: для него есть
 [flinch](animation.md#рецепт-тело-поддаётся-удару).
+
+### Рецепт: вертушка сбивает и тащит
+
+Столб с перекладиной - одно тело: на корне `rigid_body` с `rigid_body.kinematic`, под ним
+дети с `capsule_collider`, лежащими на боку. Скрипт на корне только поворачивает его:
+
+```luau
+local P = props { speed = 50 }
+local L = locals { l_angle = 0 }
+type Self = typeof( P ) & typeof( L ) & { entity: entity }
+
+function on_fixed_update( self: Self, dt: number )
+    self.l_angle += math.rad( self.speed ) * dt
+    self.entity.transform.rotation = vector.create( 0, self.l_angle, 0 )
+end
+```
+
+Физика сама толкает всё, что на пути, так быстро, как перекладина там идёт. Чтобы
+она не просто выбила ноги, а понесла с собой, в момент удара отдайте телу её
+скорость:
+
+```luau
+type Self = { entity: entity }
+
+function on_start( self: Self )
+    on( "knocked", function( self: Self, whom: entity, goes: vector )
+        if whom == self.entity then
+            local ragdoll = self.entity.ragdoll
+            ragdoll.stiffness = 0.5
+            ragdoll.active = true
+            ragdoll:push( goes * ( 0.85 * ragdoll.mass ) )
+        end
+    end )
+end
+```
+
+- Низ перекладины держите в 5-10 сантиметрах от пола: лежащего она сгребёт, а не
+  переедет.
+- `on_collision` о персонаже с `character_controller` не говорит. Задела ли его
+  перекладина, считает скрипт: расстояние от оси персонажа до её отрезка. Проще, но
+  грубее - [триггер](triggers.md) со своим `rigid_body`, который крутится вместе с ней.
+
+Целый уровень на этом - `course.scene` в проекте `range`: `sweeper.luau` крутит и
+бьёт, `limp.luau` роняет и поднимает.
 
 Колени, локти и шея сгибаются как у человека, если кости названы как в Mixamo.
 Для других скелетов пределы одни на все кости: `ragdoll.swing` и

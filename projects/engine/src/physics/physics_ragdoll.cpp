@@ -252,22 +252,66 @@ Pose StandingPose( const Pose& placed, const Pose& rest, const Pose& bone, opt<v
     return standing;
 }
 
-void PoseSkin( const ModelAsset& model, const RagdollSkeleton& skeleton, vector<mat4>& poses, SkinPose& skin )
+vector<JointGoing> JointsGoing( const ModelAsset& model, OptRef<const SkinPose> skin, f32 scale )
+{
+    // A limb goes no faster: what does is a pose cut to another.
+    constexpr f32 cFastest = 15.0f;
+    constexpr f32 cFastestTurn = 30.0f;
+    const auto atMost = []( vec3 way, f32 most ) {
+        const f32 size = glm::length( way );
+        return size > most ? way * ( most / size ) : way;
+    };
+    vector<JointGoing> going( model.mJoints.size() );
+    if ( not skin or skin->mSpan <= 0.0f or skin->mMatrices.size() != going.size() or
+         skin->mBefore.size() != going.size() )
+        return going;
+    for ( size_t j = 0; j < going.size(); ++j )
+    {
+        const mat4 rest = glm::inverse( model.mJoints[j].mInverseBind );
+        const mat4 now = skin->mMatrices[j] * rest;
+        const mat4 before = skin->mBefore[j] * rest;
+        quat turn = Turn( now ) * glm::inverse( Turn( before ) );
+        // The short way round.
+        if ( turn.w < 0.0f )
+            turn = -turn;
+        const vec3 axis( turn.x, turn.y, turn.z );
+        const f32 sine = glm::length( axis );
+        going[j].mVelocity = atMost( ( Origin( now ) - Origin( before ) ) * scale / skin->mSpan, cFastest );
+        if ( sine > 1e-6f )
+            going[j].mTurning =
+                atMost( axis / sine * ( 2.0f * std::atan2( sine, turn.w ) / skin->mSpan ), cFastestTurn );
+    }
+    return going;
+}
+
+vector<mat4> FromParents( const ModelAsset& model, const vector<mat4>& poses )
+{
+    vector<mat4> from( poses.size() );
+    for ( size_t j = 0; j < from.size(); ++j )
+    {
+        const i32 parent = model.mJoints[j].mParent;
+        from[j] = parent < 0 ? poses[j] : glm::inverse( poses[static_cast<size_t>( parent )] ) * poses[j];
+    }
+    return from;
+}
+
+void PoseSkin( const ModelAsset& model,
+               const RagdollSkeleton& skeleton,
+               const vector<mat4>& riding,
+               vector<mat4>& poses,
+               SkinPose& skin )
 {
     skin.mMatrices.resize( model.mJoints.size() );
     for ( size_t j = 0; j < model.mJoints.size(); ++j )
     {
         const ModelJoint& joint = model.mJoints[j];
         const i32 bone = skeleton.mBoneOf[j];
-        // A joint that is not a bone's own hangs from its parent as at rest.
+        // A joint that is not a bone's own hangs from its parent as it did.
         const bool own = bone >= 0 and skeleton.mBones[static_cast<size_t>( bone )].mJoint == j;
         if ( bone < 0 )
             poses[j] = joint.mRest;
         else if ( not own and joint.mParent >= 0 )
-        {
-            const auto parent = static_cast<size_t>( joint.mParent );
-            poses[j] = poses[parent] * glm::inverse( model.mJoints[parent].mRest ) * joint.mRest;
-        }
+            poses[j] = poses[static_cast<size_t>( joint.mParent )] * riding[j];
         skin.mMatrices[j] = poses[j] * joint.mInverseBind;
     }
 }

@@ -1035,6 +1035,12 @@ private:
             const ModelAsset& model = *runtime.mModel.TryGet();
             const auto poseMaybe = scene.TryGet<SkinPose>( entity );
             SkinPose& skin = poseMaybe ? *poseMaybe : scene.Add<SkinPose>( entity );
+            // A paused frame is no pose after another.
+            if ( runtime.mPosedDt > 0 )
+            {
+                skin.mBefore.swap( skin.mMatrices );
+                skin.mSpan = skin.mBefore.empty() ? 0.0f : runtime.mPosedDt;
+            }
             skin.mMatrices.resize( model.mJoints.size() );
             for ( size_t j = 0; j < model.mJoints.size(); ++j )
                 skin.mMatrices[j] = runtime.mPose->mModels[j] * model.mJoints[j].mInverseBind;

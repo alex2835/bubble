@@ -158,6 +158,32 @@ TEST_CASE(
                  { "/rock/sheet: a mesh_collider never moves: left out of /rock's body - a convex_collider moves" } ) );
 }
 
+TEST_CASE( "A body whose part waited for its model is made once it is in, and not again in every step after" )
+{
+    PhysicsFixture f;
+    Scene scene;
+    PhysicsFixture::Ground( scene );
+    const Entity raft = PhysicsFixture::Place( scene, "raft", Transform{ .mPosition = { 0.0f, 1.0f, 0.0f } } );
+    scene.Add<RigidBody>( raft );
+    const Entity deck = PhysicsFixture::Place( scene, "deck", Transform{}, raft );
+    scene.Add<ConvexCollider>(
+        deck, ConvexCollider{ .mModel = f.AddModel( "models/deck.glb", MakeBox( vec3( 1.0f, 0.2f, 1.0f ) ) ) } );
+    scene.Add<Script>( raft, Script{ .mAsset = f.AddScript( "scripts/hears.luau", R"(
+        type Self = { entity: entity }
+
+        function on_collision( self: Self, other: entity, point: vector, normal: vector )
+            record( other.name )
+        end
+    )" ) } );
+    World world( f.mApp, std::move( scene ) );
+    f.Steps( world, 120 );
+    CHECK_FALSE( f.TakeRecorded().empty() );
+    // At rest it goes on touching what it touched: a body made anew would
+    // meet the ground anew.
+    f.Steps( world, 60 );
+    CHECK( f.TakeRecorded().empty() );
+}
+
 TEST_CASE( "A snapshot of a body of parts plays on as the world did" )
 {
     PhysicsFixture f;

@@ -69,10 +69,30 @@ RagdollSkeleton MakeRagdollSkeleton( const ModelAsset& model, const Ragdoll& rag
 // times its inverse bind -, or the rest when it has another length.
 vector<mat4> JointPoses( const ModelAsset& model, OptRef<const SkinPose> skin );
 
+// How a joint goes, in the model's space: its origin, metres a second, and the
+// turn about it, radians a second.
+struct JointGoing
+{
+    vec3 mVelocity{ 0.0f };
+    vec3 mTurning{ 0.0f };
+};
+
+// Each joint's, from the skin's last two poses, the model at `scale`: a leg in
+// the middle of its step, an arm in its swing. Still where there is one pose.
+vector<JointGoing> JointsGoing( const ModelAsset& model, OptRef<const SkinPose> skin, f32 scale );
+
+// Each joint from its parent, as they stand in `poses`.
+vector<mat4> FromParents( const ModelAsset& model, const vector<mat4>& poses );
+
 // The skin's matrices with the bones' joints at `poses`, in the model's
-// space, and the rest riding on them as at rest; those over the first bone
-// stand as at rest.
-void PoseSkin( const ModelAsset& model, const RagdollSkeleton& skeleton, vector<mat4>& poses, SkinPose& skin );
+// space, and the rest riding on them as they did in `riding` - FromParents as
+// it fell -: a hand on its forearm, fingers bent as they were; those over the
+// first bone stand as at rest.
+void PoseSkin( const ModelAsset& model,
+               const RagdollSkeleton& skeleton,
+               const vector<mat4>& riding,
+               vector<mat4>& poses,
+               SkinPose& skin );
 
 // Where an entity stands once its ragdoll lets go, in the world: turned
 // about the world's up as far as its first bone - the pelvis - turned from
